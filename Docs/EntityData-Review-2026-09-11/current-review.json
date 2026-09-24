@@ -17,6 +17,7 @@
   ],
   "buildCommand": "python -B apply_decisions_2026_09_25_skills.py",
   "validationCommand": "python -B validate_decisions_2026_09_25_skills.py",
+  "proposals": "proposals-2026-09-24.json",
   "runtimeBaseline": "EntityData.review.schema.json",
   "runtimeUpdated": false,
   "dataMigrated": false,
