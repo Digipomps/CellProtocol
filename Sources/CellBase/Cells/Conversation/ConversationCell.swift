@@ -196,7 +196,7 @@ public final class ConversationCell: GeneralCell, MeddleOperationAuthorizationRe
             return false
         }
         guard allowed else { return false }
-        let status = await engine.status(uuid: identity.uuid, signingFingerprint: identity.signingPublicKeyFingerprint)
+        let status = await engine.status(uuid: identity.uuid, signingFingerprint: identity.signingPublicKeyFingerprint, publicKey: identity.publicSecureKey?.compressedKey)
         switch status {
         case .accepted: break
         case .pending where path == "preview": break
@@ -208,7 +208,7 @@ public final class ConversationCell: GeneralCell, MeddleOperationAuthorizationRe
     public override func authorizationDecision(requestedAccess: String, at keypath: String, for identity: Identity) async -> CellAuthorizationDecision {
         var decision = await super.authorizationDecision(requestedAccess: requestedAccess, at: keypath, for: identity)
         if decision.allowed == false, let engine {
-            let status = await engine.status(uuid: identity.uuid, signingFingerprint: identity.signingPublicKeyFingerprint)
+            let status = await engine.status(uuid: identity.uuid, signingFingerprint: identity.signingPublicKeyFingerprint, publicKey: identity.publicSecureKey?.compressedKey)
             if let reason = status.denial {
                 decision.reasonCode = reason.rawValue
                 decision.userMessage = "Only accepted members of this conversation can do this."
@@ -224,13 +224,13 @@ public final class ConversationCell: GeneralCell, MeddleOperationAuthorizationRe
         let upstream = try await super.flow(requester: requester)
         let uuid = requester.uuid
         let fingerprint = requester.signingPublicKeyFingerprint
+        let publicKey = requester.publicSecureKey?.compressedKey
         let ownerUUID = owner.uuid
         return upstream.filter { [weak self] _ in
             guard let self else { return false }
             if uuid == ownerUUID { return true }
-            let meta = self.membership
-            guard let member = meta.acceptedMember(uuid) else { return false }
-            return member.signingPublicKeyFingerprint == nil || member.signingPublicKeyFingerprint == fingerprint
+            if case .accepted = self.membership.status(uuid: uuid, signingFingerprint: fingerprint, publicKey: publicKey) { return true }
+            return false
         }.eraseToAnyPublisher()
     }
 
@@ -250,7 +250,7 @@ public final class ConversationCell: GeneralCell, MeddleOperationAuthorizationRe
 
     private func member(for requester: Identity) async -> ConversationMember? {
         guard let engine else { return nil }
-        if case .accepted(let member) = await engine.status(uuid: requester.uuid, signingFingerprint: requester.signingPublicKeyFingerprint) {
+        if case .accepted(let member) = await engine.status(uuid: requester.uuid, signingFingerprint: requester.signingPublicKeyFingerprint, publicKey: requester.publicSecureKey?.compressedKey) {
             return member
         }
         return nil

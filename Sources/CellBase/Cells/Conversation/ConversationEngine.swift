@@ -113,14 +113,8 @@ actor ConversationEngine {
 
     // MARK: Membership
 
-    func status(uuid: String, signingFingerprint: String?) -> ConversationMemberStatus {
-        if meta.blockedUUIDs.contains(uuid) { return .blocked }
-        if let member = meta.members.first(where: { $0.uuid == uuid }) {
-            if let recorded = member.signingPublicKeyFingerprint, recorded != signingFingerprint { return .outsider }
-            return .accepted(member)
-        }
-        if meta.pendingInviteeUUIDs.contains(uuid) { return .pending }
-        return .outsider
+    func status(uuid: String, signingFingerprint: String?, publicKey: Data? = nil) -> ConversationMemberStatus {
+        meta.status(uuid: uuid, signingFingerprint: signingFingerprint, publicKey: publicKey)
     }
 
     func currentMeta() -> ConversationMeta { meta }

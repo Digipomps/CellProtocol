@@ -52,11 +52,30 @@ public struct ConversationMember: Codable, Equatable, Sendable {
     public var uuid: String
     public var displayName: String
     public var signingPublicKeyFingerprint: String?
+    /// Device identities the hosting scaffold has verified as linked to this
+    /// member's account (person link). They act as the member — read, feed and
+    /// send — and only with exactly this signing key (PDD chat-grunnmur A2).
+    public var linkedKeys: [ConversationLinkedKey]?
 
-    public init(uuid: String, displayName: String, signingPublicKeyFingerprint: String? = nil) {
+    public init(uuid: String, displayName: String, signingPublicKeyFingerprint: String? = nil,
+                linkedKeys: [ConversationLinkedKey]? = nil) {
         self.uuid = uuid
         self.displayName = displayName
         self.signingPublicKeyFingerprint = signingPublicKeyFingerprint
+        self.linkedKeys = linkedKeys
+    }
+}
+
+/// A device identity linked to a member's account: its UUID and public signing key.
+public struct ConversationLinkedKey: Codable, Equatable, Hashable, Sendable {
+    public var uuid: String
+    public var publicKey: Data
+    public var linkID: String
+
+    public init(uuid: String, publicKey: Data, linkID: String) {
+        self.uuid = uuid
+        self.publicKey = publicKey
+        self.linkID = linkID
     }
 }
 
@@ -99,6 +118,25 @@ public struct ConversationMeta: Codable, Equatable, Sendable {
     public func acceptedMember(_ uuid: String) -> ConversationMember? {
         guard !blockedUUIDs.contains(uuid) else { return nil }
         return members.first { $0.uuid == uuid }
+    }
+
+    /// How a requester stands: by its own UUID (and recorded fingerprint), or
+    /// as a device linked to a member with exactly that public key. A blocked
+    /// member's linked devices are blocked too.
+    public func status(uuid: String, signingFingerprint: String?, publicKey: Data?) -> ConversationMemberStatus {
+        if blockedUUIDs.contains(uuid) { return .blocked }
+        if let member = members.first(where: { $0.uuid == uuid }) {
+            if let recorded = member.signingPublicKeyFingerprint, recorded != signingFingerprint { return .outsider }
+            return .accepted(member)
+        }
+        if let publicKey, !publicKey.isEmpty,
+           let member = members.first(where: { member in
+               member.linkedKeys?.contains { $0.uuid == uuid && $0.publicKey == publicKey } ?? false
+           }) {
+            return blockedUUIDs.contains(member.uuid) ? .blocked : .accepted(member)
+        }
+        if pendingInviteeUUIDs.contains(uuid) { return .pending }
+        return .outsider
     }
 
     func sameMembership(as other: ConversationMeta) -> Bool {

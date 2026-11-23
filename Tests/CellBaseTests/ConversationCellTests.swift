@@ -397,6 +397,37 @@ final class ConversationCellTests: XCTestCase {
         XCTAssertNotNil(UUID(uuidString: owner?.uuid ?? ""))
     }
 
+    // MARK: A2: a member's linked device acts as the member (PDD chat-grunnmur WP10)
+
+    func testLinkedDeviceKeyReadsSubscribesAndSendsAsTheMemberAndAnImpostorDoesNot() async throws {
+        let f = try await fixture(members: 2)
+        let device = await f.vault.identity(for: "member-1-iphone", makeNewIfNotFound: true)!
+        let deviceKey = try XCTUnwrap(device.publicSecureKey?.compressedKey)
+        await assertDenied("device before it is linked") { _ = try await f.cell.get(keypath: "state", requester: device) }
+        var members = f.people.map(member)
+        members[1].linkedKeys = [ConversationLinkedKey(uuid: device.uuid, publicKey: deviceKey, linkID: "link-1")]
+        try await f.cell.applyMembership(title: "Planlegging", members: members, pendingInviteeUUIDs: [])
+
+        let events = Recorder()
+        let subscription = try await f.cell.flow(requester: device).sink(receiveCompletion: { _ in }, receiveValue: events.add)
+        defer { subscription.cancel() }
+        _ = try await send(f.cell, from: f.people[0], "til telefonen")
+        try await waitFor { events.messages.map(\.content) == ["til telefonen"] }
+        let fromDevice = try await send(f.cell, from: device, "fra telefonen")
+        XCTAssertEqual(fromDevice.message?.authorUUID, f.people[1].uuid, "a linked device writes as the member")
+        let page = try await since(f.cell, as: device, after: 0)
+        XCTAssertEqual(page.messages.count, 2)
+
+        let impostor = await MockIdentityVault().identity(for: "member-1-iphone", makeNewIfNotFound: true)!
+        let forged = Identity(device.uuid, displayName: "falsk", identityVault: impostor.identityVault)
+        forged.publicSecureKey = impostor.publicSecureKey
+        await assertDenied("same UUID, other key") { _ = try await f.cell.get(keypath: "state", requester: forged) }
+        await assertDenied("same UUID, other key, feed") { _ = try await f.cell.flow(requester: forged) }
+
+        try await f.cell.applyMembership(title: "Planlegging", members: f.people.map(member), pendingInviteeUUIDs: [])
+        await assertDenied("device after the link is gone") { _ = try await f.cell.get(keypath: "state", requester: device) }
+    }
+
     // MARK: Fixtures and helpers
 
     private struct Fixture {
