@@ -31,7 +31,6 @@ let package = Package(
         .package(url: "https://github.com/krzyzanowskim/CryptoSwift.git", from: "1.4.1"),
         .package(url: "https://github.com/OpenCombine/OpenCombine.git", from: "0.13.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "4.5.2"),
-        .package(url: "https://github.com/GiacomoLeopizzi/random-swift", from: "1.0.0"),
         .package(url: "https://github.com/vapor/vapor.git", from: "4.0.1"),
         // CellVapor explicitly retains these products so SwiftPM cannot prune
         // their security floors when this package is consumed downstream.
@@ -62,7 +61,6 @@ let package = Package(
                 .product(name: "OpenCombineFoundation", package: "OpenCombine"),
                 .product(name: "OpenCombineDispatch", package: "OpenCombine"),
                 .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "Random", package: "random-swift"),
                 .product(name: "CryptoSwift", package: "CryptoSwift"),
                 .product(name: "Collections", package: "swift-collections"),
                 .product(name: "BigInt", package: "bigint"),
