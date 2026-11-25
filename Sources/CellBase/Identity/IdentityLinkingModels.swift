@@ -291,6 +291,11 @@ public struct SameEntityIdentityLinkCredentialSubject: Codable, Equatable, Senda
     public var assuranceLevel: String
     public var validUntil: String
     public var revocationReference: String?
+    /// The passkey confirmation the approval was given with, over
+    /// `enrollmentRequestHash`. Inside the signed credential, so a host that
+    /// never saw the approval can still demand it. Absent on credentials
+    /// approved without one.
+    public var freshAuthEvidence: IdentityLinkFreshAuthEvidence?
 
     public init(
         id: String,
@@ -304,7 +309,8 @@ public struct SameEntityIdentityLinkCredentialSubject: Codable, Equatable, Senda
         assuranceSource: String,
         assuranceLevel: String,
         validUntil: String,
-        revocationReference: String? = nil
+        revocationReference: String? = nil,
+        freshAuthEvidence: IdentityLinkFreshAuthEvidence? = nil
     ) {
         self.id = id
         self.linkType = linkType
@@ -318,6 +324,7 @@ public struct SameEntityIdentityLinkCredentialSubject: Codable, Equatable, Senda
         self.assuranceLevel = assuranceLevel
         self.validUntil = validUntil
         self.revocationReference = revocationReference
+        self.freshAuthEvidence = freshAuthEvidence
     }
 }
 

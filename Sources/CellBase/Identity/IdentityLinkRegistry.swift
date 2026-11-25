@@ -28,17 +28,36 @@ public actor IdentityLinkRuntimePolicy {
 
     public private(set) var requireFreshAuthEvidence: Bool = false
     public private(set) var freshAuthVerifier: IdentityLinkFreshAuthVerifier?
+    /// purpose://candidate.entitetsutvidelse.issued-with-fresh-passkey:
+    /// who this host is. When set, the anchor uses these for every link
+    /// ceremony and admission, and ignores what the submitted envelope says
+    /// it expects. A host that sets none keeps the envelope's own values.
+    public private(set) var hostAudience: String?
+    public private(set) var hostOrigin: String?
+    /// Verifies the passkey confirmation inside a link credential shown by a
+    /// key this host has not seen before.
+    public private(set) var admissionFreshAuthVerifier: EntityLinkAdmissionFreshAuthVerifier?
 
     public init() {}
 
-    public func install(requireFreshAuthEvidence: Bool, freshAuthVerifier: IdentityLinkFreshAuthVerifier?) {
+    public func install(
+        requireFreshAuthEvidence: Bool, freshAuthVerifier: IdentityLinkFreshAuthVerifier?,
+        hostAudience: String? = nil, hostOrigin: String? = nil,
+        admissionFreshAuthVerifier: EntityLinkAdmissionFreshAuthVerifier? = nil
+    ) {
         self.requireFreshAuthEvidence = requireFreshAuthEvidence
         self.freshAuthVerifier = freshAuthVerifier
+        self.hostAudience = hostAudience
+        self.hostOrigin = hostOrigin
+        self.admissionFreshAuthVerifier = admissionFreshAuthVerifier
     }
 
     public func reset() {
         requireFreshAuthEvidence = false
         freshAuthVerifier = nil
+        hostAudience = nil
+        hostOrigin = nil
+        admissionFreshAuthVerifier = nil
     }
 }
 

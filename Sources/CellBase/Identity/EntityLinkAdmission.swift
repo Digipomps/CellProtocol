@@ -32,6 +32,10 @@ public enum EntityLinkAdmissionError: Error, Equatable, CustomStringConvertible 
     case holderMismatch
     case invalidPresentation
     case sameKeyOnBothSides
+    case unknownOrExpiredChallenge
+    case tooManyPendingChallenges
+    case missingFreshAuthEvidence
+    case invalidFreshAuthEvidence(String)
 
     /// Stable code first, for the refusal table and the other runtimes.
     public var code: String {
@@ -48,6 +52,10 @@ public enum EntityLinkAdmissionError: Error, Equatable, CustomStringConvertible 
         case .holderMismatch: return "link_presentation_holder_mismatch"
         case .invalidPresentation: return "link_presentation_invalid"
         case .sameKeyOnBothSides: return "link_credential_same_key_on_both_sides"
+        case .unknownOrExpiredChallenge: return "link_admission_challenge_unknown_or_expired"
+        case .tooManyPendingChallenges: return "link_admission_too_many_pending_challenges"
+        case .missingFreshAuthEvidence: return "link_credential_fresh_auth_missing"
+        case .invalidFreshAuthEvidence: return "link_credential_fresh_auth_invalid"
         }
     }
 
@@ -57,6 +65,7 @@ public enum EntityLinkAdmissionError: Error, Equatable, CustomStringConvertible 
         case .invalidCredentialSubject(let field): return "\(code): \(field)"
         case .domainNotApproved(let domain): return "\(code): \(domain)"
         case .expired(let at): return "\(code): \(at)"
+        case .invalidFreshAuthEvidence(let why): return "\(code): \(why)"
         default: return code
         }
     }
@@ -67,17 +76,89 @@ public enum EntityLinkAdmissionError: Error, Equatable, CustomStringConvertible 
 public struct EntityLinkAdmissionPolicy: Sendable {
     public var presentationChallenge: Data
     public var presentationDomain: String
+    /// The credential must carry a passkey confirmation over the request it
+    /// was approved for, and `freshAuthVerifier` must accept it.
+    public var requireFreshAuthEvidence: Bool
+    public var freshAuthVerifier: EntityLinkAdmissionFreshAuthVerifier?
 
-    public init(presentationChallenge: Data, presentationDomain: String) {
+    public init(
+        presentationChallenge: Data, presentationDomain: String,
+        requireFreshAuthEvidence: Bool = false, freshAuthVerifier: EntityLinkAdmissionFreshAuthVerifier? = nil
+    ) {
         self.presentationChallenge = presentationChallenge
         self.presentationDomain = presentationDomain
+        self.requireFreshAuthEvidence = requireFreshAuthEvidence
+        self.freshAuthVerifier = freshAuthVerifier
     }
 }
+
+/// The host's check of the passkey confirmation in a link credential. It gets
+/// the evidence, the signed subject it sits in and who issued the credential.
+/// What it can check depends on what the host knows about the entity's passkeys.
+public typealias EntityLinkAdmissionFreshAuthVerifier = @Sendable (
+    IdentityLinkFreshAuthEvidence, SameEntityIdentityLinkCredentialSubject, IdentityPublicKeyDescriptor
+) async throws -> Bool
 
 public struct EntityLinkAdmissionResult: Equatable, Sendable {
     public var record: IdentityLinkRecord
     public var credentialID: String
     public var presentationID: String
+}
+
+/// What a linked key sends to a host that has not seen it before.
+public struct EntityLinkAdmissionEnvelope: Codable {
+    public var challengeID: String
+    public var credential: VCClaim
+    public var presentation: VCPresentation
+    public var issuerIdentity: IdentityPublicKeyDescriptor
+
+    public init(challengeID: String, credential: VCClaim, presentation: VCPresentation, issuerIdentity: IdentityPublicKeyDescriptor) {
+        self.challengeID = challengeID
+        self.credential = credential
+        self.presentation = presentation
+        self.issuerIdentity = issuerIdentity
+    }
+}
+
+public struct EntityLinkAdmissionChallenge: Codable, Equatable, Sendable {
+    public var challengeID: String
+    public var challenge: Data
+    /// The domain the presentation must be bound to: this host, as it names itself.
+    public var domain: String
+    public var expiresAt: String
+}
+
+/// The challenges a host has handed out and not yet seen answered. Each is
+/// used once, lives five minutes, and the number waiting is bounded.
+public actor EntityLinkAdmissionChallenges {
+    public static let shared = EntityLinkAdmissionChallenges()
+    public static let lifetime: TimeInterval = 300
+    public static let capacity = 256
+
+    private var pending: [String: (challenge: Data, domain: String, expiresAt: Date)] = [:]
+
+    public init() {}
+
+    public func issue(domain: String, now: Date = Date()) throws -> EntityLinkAdmissionChallenge {
+        pending = pending.filter { $0.value.expiresAt > now }
+        guard pending.count < Self.capacity else {
+            throw EntityLinkAdmissionError.tooManyPendingChallenges
+        }
+        var generator = SystemRandomNumberGenerator()
+        let challenge = Data((0..<32).map { _ in UInt8.random(in: 0...255, using: &generator) })
+        let challengeID = UUID().uuidString
+        let expiresAt = now.addingTimeInterval(Self.lifetime)
+        pending[challengeID] = (challenge, domain, expiresAt)
+        return EntityLinkAdmissionChallenge(
+            challengeID: challengeID, challenge: challenge, domain: domain,
+            expiresAt: IdentityLinkProtocolService.iso8601(expiresAt))
+    }
+
+    /// Removes the challenge whether or not the proof that follows holds.
+    public func consume(_ challengeID: String, now: Date = Date()) -> EntityLinkAdmissionPolicy? {
+        guard let entry = pending.removeValue(forKey: challengeID), entry.expiresAt > now else { return nil }
+        return EntityLinkAdmissionPolicy(presentationChallenge: entry.challenge, presentationDomain: entry.domain)
+    }
 }
 
 public enum EntityLinkAdmission {
@@ -152,6 +233,20 @@ public enum EntityLinkAdmission {
         guard validUntil >= now else {
             throw EntityLinkAdmissionError.expired(subject.validUntil)
         }
+        if policy.requireFreshAuthEvidence {
+            guard let evidence = subject.freshAuthEvidence else {
+                throw EntityLinkAdmissionError.missingFreshAuthEvidence
+            }
+            guard evidence.challenge == subject.enrollmentRequestHash else {
+                throw EntityLinkAdmissionError.invalidFreshAuthEvidence("challenge does not match request hash")
+            }
+            guard let verifier = policy.freshAuthVerifier else {
+                throw EntityLinkAdmissionError.invalidFreshAuthEvidence("no verifier available")
+            }
+            guard (try? await verifier(evidence, subject, issuer)) == true else {
+                throw EntityLinkAdmissionError.invalidFreshAuthEvidence("verifier rejected evidence")
+            }
+        }
 
         guard presentation.type.contains("SameEntityIdentityLinkPresentation"),
               presentation.verifiableCredential?.contains(where: { $0.id == credential.id }) == true,
@@ -206,5 +301,28 @@ public enum EntityLinkAdmission {
         )
         await registry.admit(ownerUUID: owner.uuid, record: result.record)
         return result
+    }
+
+    /// The whole exchange as an anchor runs it: the challenge this host issued
+    /// is spent, then the proof is verified against it. Nothing is registered;
+    /// the anchor stores the record and registers it.
+    public static func verify(
+        envelope: EntityLinkAdmissionEnvelope,
+        owner: Identity,
+        identityDomain: String,
+        challenges: EntityLinkAdmissionChallenges = .shared,
+        registry: IdentityLinkRegistry = .shared,
+        runtimePolicy: IdentityLinkRuntimePolicy = .shared,
+        now: Date = Date()
+    ) async throws -> EntityLinkAdmissionResult {
+        guard var policy = await challenges.consume(envelope.challengeID, now: now) else {
+            throw EntityLinkAdmissionError.unknownOrExpiredChallenge
+        }
+        // A host that demands a fresh passkey for linking demands it of links made elsewhere too.
+        policy.requireFreshAuthEvidence = await runtimePolicy.requireFreshAuthEvidence
+        policy.freshAuthVerifier = await runtimePolicy.admissionFreshAuthVerifier
+        return try await verify(
+            credential: envelope.credential, presentation: envelope.presentation, issuer: envelope.issuerIdentity,
+            owner: owner, identityDomain: identityDomain, policy: policy, registry: registry, now: now)
     }
 }

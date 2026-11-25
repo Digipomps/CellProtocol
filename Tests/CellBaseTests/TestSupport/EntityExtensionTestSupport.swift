@@ -9,9 +9,21 @@ import XCTest
 enum EntityExtensionTestSupport {
     static let audience = "staging.haven.digipomps.org"
 
+    /// Builds the passkey confirmation from the request hash, as the issuing device does.
+    typealias Evidence = @Sendable (Data) -> IdentityLinkFreshAuthEvidence?
+
+    static let passkeyOverRequest: Evidence = { requestHash in
+        IdentityLinkFreshAuthEvidence(
+            method: "webauthn", challenge: requestHash, performedAt: IdentityLinkProtocolService.iso8601(Date()),
+            credentialID: Data("passkey-1".utf8), authenticatorData: Data([1]), clientDataJSON: Data("{}".utf8), signature: Data([2]))
+    }
+
+    /// `evidence` goes into the signed approval and from there into the
+    /// credential. `credentialEvidence` puts something else in the credential.
     static func completionEnvelope(
         issuer: Identity, holder: Identity, domains: [String], scopes: [String],
-        now: Date = Date(), validFor: TimeInterval = 600
+        now: Date = Date(), validFor: TimeInterval = 600, audience: String = EntityExtensionTestSupport.audience, origin: String? = nil,
+        evidence: Evidence? = nil, credentialEvidence: Evidence? = nil
     ) async throws -> IdentityLinkCompletionEnvelope {
         let descriptor = try IdentityLinkProtocolService.descriptor(for: holder)
         var request = IdentityEnrollmentRequest(
@@ -24,7 +36,7 @@ enum EntityExtensionTestSupport {
             requestedIdentityContexts: ["binding"],
             requestedScopes: scopes,
             audience: audience,
-            origin: "https://\(audience)",
+            origin: origin ?? "https://\(audience)",
             createdAt: IdentityLinkProtocolService.iso8601(now),
             expiresAt: IdentityLinkProtocolService.iso8601(now.addingTimeInterval(600)),
             nonce: Data((0..<32).map(UInt8.init)),
@@ -37,11 +49,15 @@ enum EntityExtensionTestSupport {
         request.proof = IdentityEnrollmentRequestProof(
             byIdentityUUID: holder.uuid, algorithm: descriptor.algorithm, curveType: descriptor.curveType, signature: signature
         )
+        let requestHash = try IdentityLinkProtocolService.requestHash(for: request)
         let approval = try await IdentityLinkProtocolService.approveEnrollmentRequest(
-            request, issuerIdentity: issuer, createdAt: now, expiresAt: now.addingTimeInterval(300), jti: "jti-\(UUID().uuidString)"
+            request, issuerIdentity: issuer, createdAt: now, expiresAt: now.addingTimeInterval(300), jti: "jti-\(UUID().uuidString)",
+            freshAuthEvidence: evidence?(requestHash)
         )
+        var credentialApproval = approval
+        if let credentialEvidence { credentialApproval.freshAuthEvidence = credentialEvidence(requestHash) }
         let credential = try await IdentityLinkProtocolService.issueSameEntityCredential(
-            request: request, approval: approval, issuerIdentity: issuer, validUntil: now.addingTimeInterval(validFor), revocationReference: nil
+            request: request, approval: credentialApproval, issuerIdentity: issuer, validUntil: now.addingTimeInterval(validFor), revocationReference: nil
         )
         let challenge = Data("verifier-challenge-32-bytes-2026".utf8)
         let presentation = try await IdentityLinkProtocolService.makeVerifierBoundPresentation(
@@ -98,11 +114,11 @@ enum EntityExtensionTestSupport {
     static func linkOnFirstHost(
         _ holder: Identity, into owner: Identity, issuedBy issuer: Identity? = nil, domains: [String],
         scopes: [String] = [IdentityLinkScope.sameEntity], firstHost: IdentityLinkRegistry,
-        now: Date = Date(), validFor: TimeInterval = 30 * 24 * 3600
+        now: Date = Date(), validFor: TimeInterval = 30 * 24 * 3600, evidence: Evidence? = nil
     ) async throws -> PortableLink {
         let signer = issuer ?? owner
         let envelope = try await completionEnvelope(
-            issuer: signer, holder: holder, domains: domains, scopes: scopes, now: now, validFor: validFor)
+            issuer: signer, holder: holder, domains: domains, scopes: scopes, now: now, validFor: validFor, evidence: evidence)
         let completion = try await IdentityLinkProtocolService.verifyCompletion(envelope, now: now)
         await firstHost.bindOwnerKey(ownerUUID: owner.uuid, descriptor: try IdentityLinkProtocolService.descriptor(for: owner))
         await firstHost.register(ownerUUID: owner.uuid, completion: completion)

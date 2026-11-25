@@ -149,6 +149,10 @@ public struct IdentityLinkApprovalEnvelope: Codable {
     public var freshAuthPerformedAt: String?
     public var freshAuthEvidence: IdentityLinkFreshAuthEvidence?
     public var revocationReference: String?
+    /// How long the credential the new key takes with it stays valid, when it
+    /// is to be shown to other hosts later. Unset, the credential lives as
+    /// long as the approval (five minutes by default): enough for this host only.
+    public var credentialValidUntil: String?
 
     public init(
         request: IdentityEnrollmentRequest,
@@ -161,7 +165,8 @@ public struct IdentityLinkApprovalEnvelope: Codable {
         freshAuthRequired: Bool = true,
         freshAuthPerformedAt: String? = nil,
         freshAuthEvidence: IdentityLinkFreshAuthEvidence? = nil,
-        revocationReference: String? = nil
+        revocationReference: String? = nil,
+        credentialValidUntil: String? = nil
     ) {
         self.request = request
         self.issuerType = issuerType
@@ -174,6 +179,7 @@ public struct IdentityLinkApprovalEnvelope: Codable {
         self.freshAuthPerformedAt = freshAuthPerformedAt
         self.freshAuthEvidence = freshAuthEvidence
         self.revocationReference = revocationReference
+        self.credentialValidUntil = credentialValidUntil
     }
 }
 
@@ -266,6 +272,10 @@ public enum IdentityLinkProtocolService {
         return approval
     }
 
+    /// The longest a portable link credential may live before the key has to
+    /// fetch a new one from a host that knows it.
+    public static let maxPortableCredentialLifetime: TimeInterval = 30 * 24 * 3600
+
     public static func approveEnrollment(
         _ envelope: IdentityLinkApprovalEnvelope,
         issuerIdentity: Identity,
@@ -279,6 +289,16 @@ public enum IdentityLinkProtocolService {
             expiresAt = parsed
         } else {
             expiresAt = nil
+        }
+        let credentialValidUntil: Date?
+        if let requested = envelope.credentialValidUntil {
+            guard let parsed = ISO8601DateFormatter().date(from: requested), parsed > now,
+                  parsed <= now.addingTimeInterval(maxPortableCredentialLifetime) else {
+                throw IdentityLinkCompletionError.invalidExpiry(requested)
+            }
+            credentialValidUntil = parsed
+        } else {
+            credentialValidUntil = nil
         }
         let freshAuthPerformedAt: Date?
         if let performedAt = envelope.freshAuthPerformedAt {
@@ -307,7 +327,7 @@ public enum IdentityLinkProtocolService {
             request: envelope.request,
             approval: approval,
             issuerIdentity: issuerIdentity,
-            validUntil: expiresAt ?? now.addingTimeInterval(300),
+            validUntil: credentialValidUntil ?? expiresAt ?? now.addingTimeInterval(300),
             revocationReference: envelope.revocationReference
         )
         return IdentityLinkApprovalPackage(
@@ -337,7 +357,8 @@ public enum IdentityLinkProtocolService {
             assuranceSource: approval.freshAuthRequired ? "fresh_auth_and_possession" : "possession_only",
             assuranceLevel: approval.freshAuthRequired ? "high" : "medium",
             validUntil: iso8601(validUntil),
-            revocationReference: revocationReference
+            revocationReference: revocationReference,
+            freshAuthEvidence: approval.freshAuthEvidence
         )
         var claim = try await VCClaim(
             type: "SameEntityIdentityLinkCredential",
@@ -617,6 +638,10 @@ public enum IdentityLinkProtocolService {
               subject.approvedIdentityContexts == approval.approvedIdentityContexts,
               subject.approvedScopes == approval.approvedScopes else {
             throw IdentityLinkCompletionError.invalidCredentialSubject("approval linkage")
+        }
+        // The credential may carry the passkey confirmation, never another one than the approval's.
+        guard subject.freshAuthEvidence == nil || subject.freshAuthEvidence == approval.freshAuthEvidence else {
+            throw IdentityLinkCompletionError.invalidCredentialSubject("fresh auth evidence")
         }
         try ensureNotExpired(subject.validUntil, now: now)
         return subject
