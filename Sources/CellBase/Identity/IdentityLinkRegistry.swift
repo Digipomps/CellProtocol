@@ -125,6 +125,16 @@ public actor IdentityLinkRegistry {
         linksByOwner[ownerUUID, default: [:]][completion.record.linkID] = completion.record
     }
 
+    /// A link admitted from a portable credential that `EntityLinkAdmission`
+    /// verified. A record this host already holds for the same link ID stays
+    /// as it is when it is revoked: admission never undoes a revocation.
+    public func admit(ownerUUID: String, record: IdentityLinkRecord) {
+        if let existing = linksByOwner[ownerUUID]?[record.linkID], existing.status != .active { return }
+        retireContactOperations(ownerUUID: ownerUUID, linkID: record.linkID)
+        contactRevisionsByOwner[ownerUUID, default: [:]][record.linkID] = UUID()
+        linksByOwner[ownerUUID, default: [:]][record.linkID] = record
+    }
+
     /// Gjenoppretting fra EntityAnchor sitt validerte lager. Erstatter alt for eieren.
     /// Et seal klassifiserer bare den eksakte recorden det verifiserer som genesis.
     /// Kalleren er fortsatt ansvarlig for å avvise ugyldige records før restore.
@@ -267,7 +277,7 @@ public actor IdentityLinkRegistry {
     public func activeLinks(ownerUUID: String) -> [IdentityLinkRecord] {
         let genesis = verifiedGenesisByOwner[ownerUUID]
         return (linksByOwner[ownerUUID] ?? [:]).values
-            .filter { $0.status == .active && $0 != genesis }
+            .filter { $0.status == .active && $0.isCurrent(at: Date()) && $0 != genesis }
             .sorted { $0.linkedAt < $1.linkedAt }
     }
 
@@ -278,7 +288,8 @@ public actor IdentityLinkRegistry {
         ownerUUID: String,
         requesterUUID: String,
         requesterSigningKey: Data?,
-        domain: String
+        domain: String,
+        now: Date = Date()
     ) -> IdentityLinkRecord? {
         guard let links = linksByOwner[ownerUUID], let signingKey = requesterSigningKey, !signingKey.isEmpty else {
             return nil
@@ -286,7 +297,7 @@ public actor IdentityLinkRegistry {
         if let machines = organizationMachineIdentitiesByOwner[ownerUUID], machines.contains(requesterUUID) == false {
             return nil
         }
-        for record in links.values where record.status == .active {
+        for record in links.values where record.status == .active && record.isCurrent(at: now) {
             guard record.linkedIdentity.uuid == requesterUUID,
                   record.linkedIdentity.publicKey == signingKey,
                   IdentityLinkScope.grantsSameEntity(record.approvedScopes),

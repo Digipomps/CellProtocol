@@ -84,4 +84,39 @@ enum EntityExtensionTestSupport {
         agreement.grants = [Grant(keypath: "shared", permission: "r---")]
         return await cell.addAgreement(agreement, for: subject, authorizedBy: owner)
     }
+
+    /// What a linked key carries from the host where it was linked: the
+    /// credential and who issued it.
+    struct PortableLink {
+        var credential: VCClaim
+        var issuer: IdentityPublicKeyDescriptor
+        var completion: IdentityLinkCompletionResult
+    }
+
+    /// Links `holder` into `owner` on the first host (its own registry) and
+    /// returns what the holder takes with it.
+    static func linkOnFirstHost(
+        _ holder: Identity, into owner: Identity, issuedBy issuer: Identity? = nil, domains: [String],
+        scopes: [String] = [IdentityLinkScope.sameEntity], firstHost: IdentityLinkRegistry,
+        now: Date = Date(), validFor: TimeInterval = 30 * 24 * 3600
+    ) async throws -> PortableLink {
+        let signer = issuer ?? owner
+        let envelope = try await completionEnvelope(
+            issuer: signer, holder: holder, domains: domains, scopes: scopes, now: now, validFor: validFor)
+        let completion = try await IdentityLinkProtocolService.verifyCompletion(envelope, now: now)
+        await firstHost.bindOwnerKey(ownerUUID: owner.uuid, descriptor: try IdentityLinkProtocolService.descriptor(for: owner))
+        await firstHost.register(ownerUUID: owner.uuid, completion: completion)
+        return PortableLink(credential: envelope.sameEntityCredential, issuer: envelope.issuerIdentity, completion: completion)
+    }
+
+    static let secondHostDomain = "second-host.example"
+
+    static func challenge() -> Data { Data((0..<32).map { _ in UInt8.random(in: 0...255) }) }
+
+    static func presentation(
+        of link: PortableLink, by holder: Identity, challenge: Data, domain: String = secondHostDomain
+    ) async throws -> VCPresentation {
+        try await IdentityLinkProtocolService.makeVerifierBoundPresentation(
+            credential: link.credential, holderIdentity: holder, challenge: challenge, domain: domain)
+    }
 }

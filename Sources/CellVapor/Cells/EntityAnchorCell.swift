@@ -1192,7 +1192,8 @@ public class EntityAnchorCell: GeneralCell {
             linkedAt: record.linkedAt,
             lastUsedAt: record.lastUsedAt,
             revokedAt: IdentityLinkProtocolService.iso8601(Date()),
-            revocationReference: record.revocationReference
+            revocationReference: record.revocationReference,
+            validUntil: record.validUntil
         )
         let revokedValue = try IdentityLinkProtocolService.value(from: revoked)
         try storage.set(keypath: recordKeypath, setValue: revokedValue)

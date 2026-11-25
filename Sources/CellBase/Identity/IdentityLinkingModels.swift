@@ -335,6 +335,9 @@ public struct IdentityLinkRecord: Codable, Equatable, Sendable {
     public var lastUsedAt: String?
     public var revokedAt: String?
     public var revocationReference: String?
+    /// Set on a link admitted from a portable credential: the link ends when
+    /// the credential does. A link made by the ceremony on this host has none.
+    public var validUntil: String?
 
     public init(
         linkID: String,
@@ -349,7 +352,8 @@ public struct IdentityLinkRecord: Codable, Equatable, Sendable {
         linkedAt: String,
         lastUsedAt: String? = nil,
         revokedAt: String? = nil,
-        revocationReference: String? = nil
+        revocationReference: String? = nil,
+        validUntil: String? = nil
     ) {
         self.linkID = linkID
         self.entityBinding = entityBinding
@@ -364,6 +368,14 @@ public struct IdentityLinkRecord: Codable, Equatable, Sendable {
         self.lastUsedAt = lastUsedAt
         self.revokedAt = revokedAt
         self.revocationReference = revocationReference
+        self.validUntil = validUntil
+    }
+
+    /// False once `validUntil` has passed. A record without one does not expire here.
+    public func isCurrent(at now: Date) -> Bool {
+        guard let validUntil else { return true }
+        guard let expiry = ISO8601DateFormatter().date(from: validUntil) else { return false }
+        return expiry >= now
     }
 }
 
