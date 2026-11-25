@@ -2322,6 +2322,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         var ownerProofValid: Bool
         var contracts: [Contract]
         var linkedIdentityLinkID: String? = nil
+        /// Contract UUID -> the link a contract given to another whole key of
+        /// the requester's entity was reached through.
+        var entityLinkByContract: [String: String] = [:]
     }
 
     /// Closed implementation: neither an overridden validateAccess nor a
@@ -2353,10 +2356,15 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                 linkedIdentityLinkID: link.linkID
             )
         }
+        let matches = ownerReferenceMatches ? [] : await authorizationContractMatches(for: identity)
         return AuthorizationEvidence(
             ownerReferenceMatches: ownerReferenceMatches,
             ownerProofValid: ownerProofValid,
-            contracts: ownerReferenceMatches ? [] : await authorizationContracts(for: identity)
+            contracts: matches.map(\.contract),
+            entityLinkByContract: Dictionary(
+                matches.compactMap { match in match.entityLink.map { (match.contract.uuid, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            )
         )
     }
 
@@ -2405,6 +2413,11 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                 decision.contractRef = "contract://\(contract.uuid)"
                 decision.grantRef = "grant://\(grant.uuid)"
                 decision.authorizationPolicyBinding = contract.agreement.authorizationPolicyBinding
+                if let entityLink = evidence.entityLinkByContract[contract.uuid] {
+                    decision.reasonCode = "linked_identity_agreement"
+                    decision.reason = "Requester proved control of a whole key of the entity this agreement was given to (\(entityLink); contract \(contract.uuid))."
+                    decision.userMessage = "Access granted by the entity's agreement."
+                }
             }
         }
         return decision
@@ -2469,18 +2482,49 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     }
     
     private func authorizationContracts(for identity: Identity) async -> [Contract] {
+        await authorizationContractMatches(for: identity).map(\.contract)
+    }
+
+    /// purpose://candidate.entitetsutvidelse.linked-key-under-agreement.
+    /// An agreement is given to an entity, so every whole key of that entity
+    /// may use it: the owner key and each key with a whole same-entity link in
+    /// this domain. The requester always proves its own key. A link that is
+    /// not whole inherits nothing. Returns the link description, or nil when
+    /// the two are not shown to be one entity here.
+    private func verifiedSameEntity(_ identity: Identity, as subject: Identity) async -> String? {
+        guard let match = await IdentityLinkRegistry.shared.sameEntityMatch(
+            requesterUUID: identity.uuid,
+            requesterSigningKey: identity.publicSecureKey?.compressedKey,
+            subjectUUID: subject.uuid,
+            subjectSigningKey: subject.publicSecureKey?.compressedKey,
+            domain: identityDomain
+        ) else { return nil }
+        let trustedRequester = IdentityLinkProtocolService.identity(from: match.requesterKey)
+        guard await checkIdentityOrigin(identity, against: trustedRequester) else { return nil }
+        return match.linkDescription
+    }
+
+    private func authorizationContractMatches(
+        for identity: Identity
+    ) async -> [(contract: Contract, entityLink: String?)] {
         guard !Self.isEvaluatingAuthorizationConditions else {
             return []
         }
-        var relevantContracts = [Contract]()
+        var relevantContracts = [(contract: Contract, entityLink: String?)]()
         for currentContract in await authorizationContracts() {
             guard currentContract.issuedAt > (persistedAuthorizationSnapshot().revokedBefore[currentContract.subject.uuid] ?? -.infinity) else { continue }
             guard currentContract.targetCellUUID == nil || currentContract.targetCellUUID == uuid else {
                 continue
             }
+            // The contract's own subject, or another whole key of the same entity.
+            var entityLink: String? = nil
+            if identitiesReferenceSame(currentContract.subject, identity) == false {
+                guard let link = await verifiedSameEntity(identity, as: currentContract.subject) else { continue }
+                entityLink = link
+            }
             guard await currentContract.verifyAuthorizationBinding(
                 expectedIssuer: owner,
-                expectedSubject: identity,
+                expectedSubject: entityLink == nil ? identity : currentContract.subject,
                 expectedDomain: identityDomain,
                 now: authorizationClock()
             ) else {
@@ -2500,12 +2544,16 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                     context: ConnectContext(source: nil, target: self, identity: identity)
                 )
             }
-            guard conditionsResolved,
-                  await checkIdentityOrigin(identity, against: currentContract.subject) else {
-                continue
+            guard conditionsResolved else { continue }
+            if entityLink == nil {
+                guard await checkIdentityOrigin(identity, against: currentContract.subject) else { continue }
+            } else {
+                // The link may have been revoked while the conditions were evaluated.
+                guard let link = await verifiedSameEntity(identity, as: currentContract.subject) else { continue }
+                entityLink = link
             }
             guard currentContract.issuedAt > (persistedAuthorizationSnapshot().revokedBefore[currentContract.subject.uuid] ?? -.infinity) else { continue }
-            relevantContracts.append(currentContract)
+            relevantContracts.append((currentContract, entityLink))
         }
         return relevantContracts
     }
@@ -2539,6 +2587,13 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                await checkIdentityOrigin(identity, against: trustedMember) {
                 let activeContracts = await contractsForIdentity(identity)
                 if activeContracts.isEmpty == false {
+                    identityState = .member
+                }
+            } else if contained == false {
+                // Another whole key of a member's entity is that member: the
+                // contracts below are found only after it proved its own key.
+                let entityContracts = await authorizationContractMatches(for: identity)
+                if entityContracts.contains(where: { $0.entityLink != nil }) {
                     identityState = .member
                 }
             }

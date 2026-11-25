@@ -813,6 +813,10 @@ public class EntityAnchorCell: GeneralCell {
 
     /// Resolveren spør `IdentityLinkRegistry` ved hvert oppslag; det må speile det som ligger i lageret.
     private func restoreIdentityLinkRegistry() async {
+        // The owner key is one of the entity's whole keys (agreements follow the entity).
+        if let ownerKey = try? IdentityLinkProtocolService.descriptor(for: storedOwnerIdentity) {
+            await IdentityLinkRegistry.shared.bindOwnerKey(ownerUUID: storedOwnerIdentity.uuid, descriptor: ownerKey)
+        }
         guard let recordsValue = try? storage.get(keypath: "identityLinks.records"),
               case let .object(recordsObject) = recordsValue else {
             await IdentityLinkRegistry.shared.restore(ownerUUID: storedOwnerIdentity.uuid, records: [])

@@ -95,6 +95,9 @@ public actor IdentityLinkRegistry {
     // (vault, server) that may act as them. A person never becomes the same
     // entity as an organization; people act through approvals and mandates.
     private var organizationMachineIdentitiesByOwner: [String: Set<String>] = [:]
+    // The owner key an anchor holds for its entity. Without it the owner key
+    // is not counted among the entity's whole keys in `sameEntityMatch`.
+    private var ownerKeysByOwner: [String: IdentityPublicKeyDescriptor] = [:]
 
     public init() {}
 
@@ -106,6 +109,14 @@ public actor IdentityLinkRegistry {
 
     public func isOrganization(ownerUUID: String) -> Bool {
         organizationMachineIdentitiesByOwner[ownerUUID] != nil
+    }
+
+    /// Called by the anchor that holds the entity: the owner key itself is one
+    /// of the entity's whole keys. The descriptor must be the anchor's stored
+    /// owner identity, never a value taken from a request.
+    public func bindOwnerKey(ownerUUID: String, descriptor: IdentityPublicKeyDescriptor) {
+        guard descriptor.uuid == ownerUUID, descriptor.publicKey.isEmpty == false else { return }
+        ownerKeysByOwner[ownerUUID] = descriptor
     }
 
     public func register(ownerUUID: String, completion: IdentityLinkCompletionResult) {
@@ -147,6 +158,7 @@ public actor IdentityLinkRegistry {
         linksByOwner[ownerUUID] = nil
         verifiedGenesisByOwner[ownerUUID] = nil
         organizationMachineIdentitiesByOwner[ownerUUID] = nil
+        ownerKeysByOwner[ownerUUID] = nil
     }
 
     /// Match the COMPLETE record already selected by the authenticated caller,
@@ -288,5 +300,71 @@ public actor IdentityLinkRegistry {
             return record
         }
         return nil
+    }
+
+    /// One whole key of an entity on this host: the bound owner key, or a
+    /// link that `sameEntityLink` accepts. The descriptor is the trusted key
+    /// the caller must make the presenter prove.
+    private func wholeKey(
+        ownerUUID: String, uuid: String, signingKey: Data, domain: String
+    ) -> (link: IdentityLinkRecord?, descriptor: IdentityPublicKeyDescriptor)? {
+        if let ownerKey = ownerKeysByOwner[ownerUUID], ownerKey.uuid == uuid, ownerKey.publicKey == signingKey {
+            return (nil, ownerKey)
+        }
+        if let record = sameEntityLink(ownerUUID: ownerUUID, requesterUUID: uuid, requesterSigningKey: signingKey, domain: domain) {
+            return (record, record.linkedIdentity)
+        }
+        return nil
+    }
+
+    /// purpose://candidate.entitetsutvidelse.linked-key-under-agreement:
+    /// are `requester` and `subject` two whole keys of one entity on this
+    /// host, in this domain? Fails closed like `sameEntityLink`: active links
+    /// only, same-entity scope, the domain in the link, bound to the local
+    /// anchor. Organizations are left out: a person or a machine never
+    /// inherits an organization's agreements this way. This observation grants
+    /// nothing by itself: the caller must make the requester prove
+    /// `requesterKey`, and must still find a valid contract for `subject`.
+    public func sameEntityMatch(
+        requesterUUID: String, requesterSigningKey: Data?,
+        subjectUUID: String, subjectSigningKey: Data?,
+        domain: String
+    ) -> IdentityLinkSameEntityMatch? {
+        guard let requesterKey = requesterSigningKey, requesterKey.isEmpty == false,
+              let subjectKey = subjectSigningKey, subjectKey.isEmpty == false,
+              (requesterUUID == subjectUUID && requesterKey == subjectKey) == false else {
+            return nil
+        }
+        for ownerUUID in linksByOwner.keys.sorted() where organizationMachineIdentitiesByOwner[ownerUUID] == nil {
+            guard let requester = wholeKey(ownerUUID: ownerUUID, uuid: requesterUUID, signingKey: requesterKey, domain: domain),
+                  let subject = wholeKey(ownerUUID: ownerUUID, uuid: subjectUUID, signingKey: subjectKey, domain: domain) else {
+                continue
+            }
+            return IdentityLinkSameEntityMatch(
+                ownerUUID: ownerUUID, requesterKey: requester.descriptor,
+                requesterLinkID: requester.link?.linkID, subjectLinkID: subject.link?.linkID
+            )
+        }
+        return nil
+    }
+}
+
+/// Two whole keys of one entity, as `IdentityLinkRegistry.sameEntityMatch` found them.
+public struct IdentityLinkSameEntityMatch: Equatable, Sendable {
+    public let ownerUUID: String
+    /// The trusted key the requester must prove control of.
+    public let requesterKey: IdentityPublicKeyDescriptor
+    /// Nil when the key is the owner key itself.
+    public let requesterLinkID: String?
+    public let subjectLinkID: String?
+
+    /// For the decision text: which link the decision built on.
+    public var linkDescription: String {
+        switch (requesterLinkID, subjectLinkID) {
+        case let (requester?, subject?): return "links \(requester) and \(subject)"
+        case let (requester?, nil): return "link \(requester)"
+        case let (nil, subject?): return "link \(subject)"
+        case (nil, nil): return "the owner key"
+        }
     }
 }
