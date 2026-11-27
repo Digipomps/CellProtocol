@@ -503,9 +503,25 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
               await checkIdentityOrigin(runtimeOwner, against: owner) else {
             return false
         }
+        // The requester has proven control of the owner key above. A bridge
+        // vault is only a signing proxy back to a remote peer: it must not
+        // replace a local vault already attached to the stored owner. The
+        // owner object can be shared with the local session that created this
+        // Cell; overwriting its vault with the proxy made that session unable
+        // to sign its own origin proofs (HD-0455).
+        guard Self.shouldRebindOwnerVault(existing: owner.identityVault, incoming: runtimeOwner.identityVault) else {
+            return true
+        }
         owner.identityVault = runtimeOwner.identityVault
         owner.homeVaultReference = runtimeOwner.homeVaultReference
         return true
+    }
+
+    /// A local vault is never displaced by a bridge signing proxy. Every other
+    /// combination keeps the existing per-request rebinding.
+    static func shouldRebindOwnerVault(existing: IdentityVaultProtocol?, incoming: IdentityVaultProtocol?) -> Bool {
+        guard incoming is BridgeIdentityVault, let existing else { return true }
+        return existing is BridgeIdentityVault
     }
 
     /// Returns true only when the requester references the stored owner and

@@ -54,7 +54,15 @@ final class BridgeIdentityProofAuthorization {
               identity.referencesSameSigningIdentity(as: principal),
               identity.identityVault != nil,
               !(identity.identityVault is BridgeIdentityVault),
-              vault != nil else { return }
+              vault != nil else {
+            // Static codes only: no identity, scope or challenge data is logged.
+            let code = command.identity == nil ? "no_identity"
+                : command.identity?.referencesSameSigningIdentity(as: principal) != true ? "not_principal"
+                : command.identity?.identityVault == nil ? "identity_without_vault"
+                : command.identity?.identityVault is BridgeIdentityVault ? "identity_vault_is_bridge" : "bridge_owner_without_vault"
+            CellBase.diagnosticLog("Identity proof lease skipped code=\(code) cid=\(command.cid)", domain: .bridge)
+            return
+        }
         switch command.command {
         case .description, .admit, .agreement, .feed, .get, .set, .connectEmitter,
              .absorbFlow, .removeConnecion, .dropFlow, .disconnectAll, .unsubscribeAll:
@@ -65,7 +73,11 @@ final class BridgeIdentityProofAuthorization {
         lock.withLock {
             purgeExpired(now: now, monotonic: monotonic)
             let scopes = pinnedScopes ?? Set(discoveredScope.map { [$0] } ?? [])
-            guard !scopes.isEmpty else { return }
+            guard !scopes.isEmpty else {
+                CellBase.diagnosticLog("Identity proof lease skipped code=no_scopes cid=\(command.cid)", domain: .bridge)
+                return
+            }
+            CellBase.diagnosticLog("Identity proof lease opened cid=\(command.cid) scopes=\(scopes.count) pinned=\(pinnedScopes != nil)", domain: .bridge)
             leases[command.cid] = Lease(
                 scopes: scopes,
                 expiresAt: command.command == .feed ? nil : now.addingTimeInterval(5),
@@ -76,7 +88,12 @@ final class BridgeIdentityProofAuthorization {
 
     func permit(for challenge: IdentitySigningChallenge, identity: Identity, now: Date = Date(), monotonic: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Permit? {
         guard identity.referencesSameSigningIdentity(as: principal), let vault,
-              challenge.action == "checkIdentityOrigin", challenge.audience == "GeneralCell" else { return nil }
+              challenge.action == "checkIdentityOrigin", challenge.audience == "GeneralCell" else {
+            let code = !identity.referencesSameSigningIdentity(as: principal) ? "not_principal"
+                : self.vault == nil ? "bridge_owner_without_vault" : "action_or_audience"
+            CellBase.diagnosticLog("Identity proof permit denied code=\(code)", domain: .bridge)
+            return nil
+        }
         return lock.withLock {
             purgeExpired(now: now, monotonic: monotonic)
             let scope = BridgeIdentityProofScope(domain: challenge.domain, resource: challenge.resource)
@@ -94,7 +111,15 @@ final class BridgeIdentityProofAuthorization {
                 }
                 return $0.key < $1.key
             }.first
-            guard let lease else { return nil }
+            guard let lease else {
+                let sameDomain = leases.values.contains { $0.scopes.contains { $0.domain == scope.domain } }
+                let sameResource = leases.values.contains { $0.scopes.contains { $0.resource == scope.resource } }
+                let code = leases.isEmpty ? "no_active_lease"
+                    : sameResource ? "resource_leased_under_other_domain"
+                    : sameDomain ? "domain_leased_for_other_resource" : "scope_not_leased"
+                CellBase.diagnosticLog("Identity proof permit denied code=\(code) leases=\(leases.count)", domain: .bridge)
+                return nil
+            }
             return Permit(identity: principal, vault: vault, generation: generation, commandID: lease.key, scope: scope)
         }
     }

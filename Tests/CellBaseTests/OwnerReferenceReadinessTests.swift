@@ -10,6 +10,20 @@ import Crypto
 @_spi(HAVENRuntime) @testable import CellBase
 
 final class OwnerReferenceReadinessTests: XCTestCase {
+    func testBridgeSigningProxyNeverDisplacesALocalOwnerVault() {
+        // HD-0455: a remote visit by the owner rebinds the stored owner per request.
+        // The proxy may fill an empty binding or replace another proxy, but a local
+        // vault stays, so the local session sharing the owner can still sign.
+        let local: IdentityVaultProtocol = EphemeralIdentityVault()
+        let proxy: IdentityVaultProtocol = BridgeIdentityVault(cloudBridge: nil)
+        XCTAssertFalse(GeneralCell.shouldRebindOwnerVault(existing: local, incoming: proxy))
+        XCTAssertTrue(GeneralCell.shouldRebindOwnerVault(existing: nil, incoming: proxy))
+        XCTAssertTrue(GeneralCell.shouldRebindOwnerVault(existing: proxy, incoming: proxy))
+        XCTAssertTrue(GeneralCell.shouldRebindOwnerVault(existing: proxy, incoming: local))
+        XCTAssertTrue(GeneralCell.shouldRebindOwnerVault(existing: local, incoming: EphemeralIdentityVault()))
+        XCTAssertTrue(GeneralCell.shouldRebindOwnerVault(existing: local, incoming: nil))
+    }
+
     private let vault = ReadinessTestIdentityVault()
     private var previousVault: IdentityVaultProtocol?
     private var previousDebug = false
