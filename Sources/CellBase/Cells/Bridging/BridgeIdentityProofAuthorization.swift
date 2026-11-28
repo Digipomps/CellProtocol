@@ -26,7 +26,9 @@ final class BridgeIdentityProofAuthorization {
     }
 
     private struct Lease {
-        let scopes: Set<BridgeIdentityProofScope>
+        var scopes: Set<BridgeIdentityProofScope>
+        /// First-description lease that has not yet been bound to a scope.
+        var awaitsBootstrapScope = false
         let expiresAt: Date?
         let monotonicDeadline: TimeInterval?
     }
@@ -36,17 +38,56 @@ final class BridgeIdentityProofAuthorization {
     private let vault: IdentityVaultProtocol?
     private let pinnedScopes: Set<BridgeIdentityProofScope>?
     private var discoveredScope: BridgeIdentityProofScope?
+    /// Cold lookup of an identity-unique Cell: the peer needs an origin proof
+    /// before it will answer the first description, so no scope has been
+    /// discovered yet. This bridge's own first description may then answer for
+    /// (a) the named Cell this bridge itself asked for, which the peer checks
+    /// before it creates the requester's instance, and (b) exactly one concrete
+    /// scope, fixed by the first such challenge. The description must name
+    /// scope (b) exactly and the domain of (a). That yields one peer-named
+    /// scope per bridge, as ordinary discovery does, plus the caller's own
+    /// request; it is never used when the host pinned scopes.
+    private let bootstrapResource: String?
+    private var bootstrapNamedDomain: String?
+    private var bootstrapScope: BridgeIdentityProofScope?
+    private var bootstrapSpent = false
+    private var bootstrapViolated = false
     private var leases: [Int: Lease] = [:]
     private var generation: UInt64 = 0
 
-    init(owner: Identity, scopes: [BridgeIdentityProofScope]? = nil) {
+    init(owner: Identity, scopes: [BridgeIdentityProofScope]? = nil, bootstrapResource: String? = nil) {
+        let trimmed = bootstrapResource?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.bootstrapResource = trimmed.isEmpty ? nil : trimmed
         principal = owner.publicIdentitySnapshot()
         vault = owner.identityVault is BridgeIdentityVault ? nil : owner.identityVault
         pinnedScopes = scopes.map(Set.init)
     }
 
     func discovered(domain: String, resource: String) {
-        lock.withLock { discoveredScope = BridgeIdentityProofScope(domain: domain, resource: resource) }
+        let described = BridgeIdentityProofScope(domain: domain, resource: resource)
+        var mismatchCode = "description_scope_mismatch"
+        let mismatch = lock.withLock { () -> Bool in
+            let exactDiffers = bootstrapScope.map { $0 != described } ?? false
+            let namedDomainDiffers = bootstrapNamedDomain.map { $0 != described.domain } ?? false
+            if exactDiffers || namedDomainDiffers {
+                mismatchCode = namedDomainDiffers ? "description_domain_differs_from_named_proof"
+                    : bootstrapScope?.domain != described.domain
+                    ? (bootstrapScope?.resource != described.resource ? "description_domain_and_resource_differ" : "description_domain_differs")
+                    : "description_resource_differs"
+                // The peer obtained a proof for one scope and described another.
+                // Fail closed: this bridge generation gives no further proofs.
+                bootstrapViolated = true
+                discoveredScope = nil
+                leases.removeAll()
+                return true
+            }
+            guard !bootstrapViolated else { return false }
+            discoveredScope = described
+            return false
+        }
+        if mismatch {
+            CellBase.diagnosticLog("Identity proof bootstrap rejected code=\(mismatchCode)", domain: .bridge)
+        }
     }
 
     func begin(_ command: BridgeCommand, now: Date = Date(), monotonic: TimeInterval = ProcessInfo.processInfo.systemUptime) {
@@ -72,9 +113,23 @@ final class BridgeIdentityProofAuthorization {
         }
         lock.withLock {
             purgeExpired(now: now, monotonic: monotonic)
-            let scopes = pinnedScopes ?? Set(discoveredScope.map { [$0] } ?? [])
+            var scopes = pinnedScopes ?? Set(discoveredScope.map { [$0] } ?? [])
+            if pinnedScopes == nil, let discoveredScope, let bootstrapResource {
+                // The peer resolves the caller's named Cell again inside later
+                // operations. Keep answering for that one name, in the described
+                // domain only: it is the Cell this bridge was opened for.
+                scopes.insert(BridgeIdentityProofScope(domain: discoveredScope.domain, resource: bootstrapResource))
+            }
             guard !scopes.isEmpty else {
-                CellBase.diagnosticLog("Identity proof lease skipped code=no_scopes cid=\(command.cid)", domain: .bridge)
+                guard pinnedScopes == nil, command.command == .description,
+                      !bootstrapSpent, !bootstrapViolated else {
+                    CellBase.diagnosticLog("Identity proof lease skipped code=no_scopes cid=\(command.cid)", domain: .bridge)
+                    return
+                }
+                bootstrapSpent = true
+                leases[command.cid] = Lease(scopes: [], awaitsBootstrapScope: true,
+                                            expiresAt: now.addingTimeInterval(5), monotonicDeadline: monotonic + 5)
+                CellBase.diagnosticLog("Identity proof lease opened cid=\(command.cid) code=first_description_bootstrap", domain: .bridge)
                 return
             }
             CellBase.diagnosticLog("Identity proof lease opened cid=\(command.cid) scopes=\(scopes.count) pinned=\(pinnedScopes != nil)", domain: .bridge)
@@ -97,6 +152,21 @@ final class BridgeIdentityProofAuthorization {
         return lock.withLock {
             purgeExpired(now: now, monotonic: monotonic)
             let scope = BridgeIdentityProofScope(domain: challenge.domain, resource: challenge.resource)
+            if !bootstrapViolated, let pending = leases.first(where: { $0.value.awaitsBootstrapScope }) {
+                if let bootstrapResource, scope.resource == bootstrapResource, bootstrapNamedDomain == nil,
+                   bootstrapScope.map({ $0.domain == scope.domain }) ?? true {
+                    // The peer proves the requester before creating the named Cell this bridge asked for.
+                    bootstrapNamedDomain = scope.domain
+                    leases[pending.key]?.scopes.insert(scope)
+                    CellBase.diagnosticLog("Identity proof bootstrap bound code=own_named_request cid=\(pending.key)", domain: .bridge)
+                } else if bootstrapScope == nil, scope.resource != bootstrapResource,
+                          bootstrapNamedDomain.map({ $0 == scope.domain }) ?? true {
+                    // Bind the first-description lease to the first concrete scope.
+                    bootstrapScope = scope
+                    leases[pending.key]?.scopes.insert(scope)
+                    CellBase.diagnosticLog("Identity proof bootstrap bound code=first_concrete_scope cid=\(pending.key)", domain: .bridge)
+                }
+            }
             // Prefer the authority with the longest remaining lifetime. Dictionary
             // order must not bind a streaming proof to a transient operation.
             let lease = leases.filter { $0.value.scopes.contains(scope) }.sorted {
@@ -115,6 +185,7 @@ final class BridgeIdentityProofAuthorization {
                 let sameDomain = leases.values.contains { $0.scopes.contains { $0.domain == scope.domain } }
                 let sameResource = leases.values.contains { $0.scopes.contains { $0.resource == scope.resource } }
                 let code = leases.isEmpty ? "no_active_lease"
+                    : scope.resource == bootstrapResource ? "own_named_request_in_other_domain"
                     : sameResource ? "resource_leased_under_other_domain"
                     : sameDomain ? "domain_leased_for_other_resource" : "scope_not_leased"
                 CellBase.diagnosticLog("Identity proof permit denied code=\(code) leases=\(leases.count)", domain: .bridge)
@@ -131,6 +202,10 @@ final class BridgeIdentityProofAuthorization {
             generation &+= 1
             leases.removeAll()
             discoveredScope = nil
+            bootstrapScope = nil
+            bootstrapNamedDomain = nil
+            bootstrapSpent = false
+            bootstrapViolated = false
         }
     }
 

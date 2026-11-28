@@ -23,6 +23,10 @@ extension BridgeBase {
         // nil uses the discovered direct Cell scope. An explicit list pins the
         // allowed scopes, including before discovery; [] disables local proofs.
         let identityProofScopes: [BridgeIdentityProofScope]?
+        // The named Cell this outbound bridge itself asked for (from the caller's
+        // own endpoint, never from the peer). Lets the first description answer
+        // the peer's proof for creating that named identity-unique Cell.
+        let identityProofBootstrapResource: String?
         
         public init(
             owner: Identity = Identity(),
@@ -32,7 +36,8 @@ extension BridgeBase {
             transport: BridgeTransportProtocol,
             connection: Connection,
             inboundPublisherLookupIdentity: Identity? = nil,
-            identityProofScopes: [BridgeIdentityProofScope]? = nil
+            identityProofScopes: [BridgeIdentityProofScope]? = nil,
+            identityProofBootstrapResource: String? = nil
         ) {
             self.uuid = uuid ?? UUID().uuidString
             self.owner = owner
@@ -42,6 +47,7 @@ extension BridgeBase {
             self.connection = connection
             self.inboundPublisherLookupIdentity = inboundPublisherLookupIdentity
             self.identityProofScopes = identityProofScopes
+            self.identityProofBootstrapResource = identityProofBootstrapResource
         }
         
         public init(owner: Identity = Identity(), contractTemplate: Agreement? = nil, identityDomain: String = "bridge", uuid: String? = nil, transport: BridgeTransportProtocol, identityProofScopes: [BridgeIdentityProofScope]? = nil) {
@@ -53,6 +59,7 @@ extension BridgeBase {
             self.connection = .outbound
             self.inboundPublisherLookupIdentity = nil
             self.identityProofScopes = identityProofScopes
+            self.identityProofBootstrapResource = nil
         }
         
         public func getTransport() -> BridgeTransportProtocol {transport}

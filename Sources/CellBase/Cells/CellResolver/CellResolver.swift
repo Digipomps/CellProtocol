@@ -2548,7 +2548,9 @@ public class CellResolver: CellResolverProtocol {
             contractTemplate: await Agreement(),
             uuid: cellBridgeUUID,
             transport: transport,
-            connection: .outbound
+            connection: .outbound,
+            // The caller's own logical Cell name; see BridgeIdentityProofAuthorization.
+            identityProofBootstrapResource: trimmedSlashes(endpointUrl.path)
         )
         let cellBridge = try await BridgeBase(bridgeConfig)
         return try await setupResolverBridge(cellBridge, transport: transport, endpoint: finalizedConnectionURL, diagnosticEndpoint: logicalEndpoint, identity: identity)

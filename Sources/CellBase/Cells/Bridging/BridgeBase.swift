@@ -266,7 +266,8 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         connectionStateLock = lifecycleLock
         auditor = BridgeBaseAuditor(lock: lifecycleLock)
         retirementWork = BridgeRetirementWork(lock: lifecycleLock)
-        identityProofAuthorization = BridgeIdentityProofAuthorization(owner: config.owner, scopes: config.identityProofScopes)
+        identityProofAuthorization = BridgeIdentityProofAuthorization(owner: config.owner, scopes: config.identityProofScopes,
+                                                                      bootstrapResource: config.identityProofBootstrapResource)
         bridgeLog("Bridge base initialized")
         self.owner = config.owner
         
