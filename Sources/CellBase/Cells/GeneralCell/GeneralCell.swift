@@ -517,6 +517,22 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         return true
     }
 
+    /// For the resolver only: the requester has just proven control of the owner
+    /// key for the named request that selected this Cell (fresh nonce, verified
+    /// against the key whose fingerprint equals the stored owner's). Binds the
+    /// runtime vault without a second, concrete challenge the remote requester
+    /// cannot yet be bound to.
+    func bindStoredOwnerAfterNamedRequestProof(_ runtimeOwner: Identity) -> Bool {
+        guard identitiesReferenceSame(owner, runtimeOwner), runtimeOwner.identityVault != nil else {
+            return false
+        }
+        if Self.shouldRebindOwnerVault(existing: owner.identityVault, incoming: runtimeOwner.identityVault) {
+            owner.identityVault = runtimeOwner.identityVault
+            owner.homeVaultReference = runtimeOwner.homeVaultReference
+        }
+        return true
+    }
+
     /// A local vault is never displaced by a bridge signing proxy. Every other
     /// combination keeps the existing per-request rebinding.
     static func shouldRebindOwnerVault(existing: IdentityVaultProtocol?, incoming: IdentityVaultProtocol?) -> Bool {

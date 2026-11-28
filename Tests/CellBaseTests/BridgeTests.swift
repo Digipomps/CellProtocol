@@ -1321,28 +1321,42 @@ final class BridgeTests: XCTestCase {
         XCTAssertNil(CellResolver.nonDefaultWebSocketPort(nil, scheme: "wss"))
     }
 
-    func testOwnedCompanionPolicyAcceptsOnlyExactNamesFromTheHost() throws {
+    func testOwnedCompanionPolicyAcceptsOnlyExactNamesAndOneDomainFromTheHost() throws {
         let resolver = CellResolver.sharedInstance
         let host = "companion-policy.example"
-        XCTAssertNoThrow(try resolver.registerRemoteOwnedCompanionCells(host: host, publisher: "GuestShell", companions: ["EntityAnchor"]))
-        // Removing the policy is always allowed.
-        XCTAssertNoThrow(try resolver.registerRemoteOwnedCompanionCells(host: host, publisher: "GuestShell", companions: []))
-        let invalid: [(String, String, [String])] = [
-            ("", "GuestShell", ["EntityAnchor"]),
-            (host, "", ["EntityAnchor"]),
-            (host, "Guest/Shell", ["EntityAnchor"]),
-            (host, "GuestShell", ["*"]),
-            (host, "GuestShell", ["Entity Anchor"]),
-            (host, "GuestShell", ["../EntityAnchor"]),
-            (host, "GuestShell", ["EntityAnchor", "EntityAnchor"]),
-            (host, "GuestShell", ["GuestShell"]),
-            (host, "GuestShell", [UUID().uuidString]),
-            (host, UUID().uuidString, ["EntityAnchor"]),
-            (host, "GuestShell", ["A", "B", "C", "D", "E"])
+        defer { resolver.unregisterRemoteOwnedCompanionCells(host: host, publisher: "GuestShell") }
+        XCTAssertNoThrow(try resolver.registerRemoteOwnedCompanionCells(host: host, identityDomain: "scaffold-domain",
+            publisher: "GuestShell", companions: ["EntityAnchor"]))
+        // A concrete domain can only be given for a named Cell of this policy.
+        XCTAssertNoThrow(try resolver.registerRemoteOwnedCompanionCells(host: host, identityDomain: "scaffold-domain",
+            publisher: "GuestShell", companions: ["EntityAnchor"], concreteDomains: ["EntityAnchor": "private"]))
+        for bad in [["Unlisted": "private"], ["EntityAnchor": "*"], ["EntityAnchor": ""]] {
+            XCTAssertThrowsError(try resolver.registerRemoteOwnedCompanionCells(host: host, identityDomain: "scaffold-domain",
+                publisher: "GuestShell", companions: ["EntityAnchor"], concreteDomains: bad))
+        }
+        // A second policy cannot move the host to another domain.
+        XCTAssertThrowsError(try resolver.registerRemoteOwnedCompanionCells(host: host, identityDomain: "other-domain",
+            publisher: "OtherShell", companions: [])) {
+            XCTAssertEqual($0 as? CellResolver.RemoteOwnedCompanionError, .invalidPolicy)
+        }
+        let invalid: [(String, String, String, [String])] = [
+            ("", "scaffold-domain", "GuestShell", ["EntityAnchor"]),
+            (host, "", "GuestShell", ["EntityAnchor"]),
+            (host, "*", "GuestShell", ["EntityAnchor"]),
+            (host, "scaffold-domain", "", ["EntityAnchor"]),
+            (host, "scaffold-domain", "Guest/Shell", ["EntityAnchor"]),
+            (host, "scaffold-domain", "GuestShell", ["*"]),
+            (host, "scaffold-domain", "GuestShell", ["Entity Anchor"]),
+            (host, "scaffold-domain", "GuestShell", ["../EntityAnchor"]),
+            (host, "scaffold-domain", "GuestShell", ["EntityAnchor", "EntityAnchor"]),
+            (host, "scaffold-domain", "GuestShell", ["GuestShell"]),
+            (host, "scaffold-domain", "GuestShell", [UUID().uuidString]),
+            (host, "scaffold-domain", UUID().uuidString, ["EntityAnchor"]),
+            (host, "scaffold-domain", "GuestShell", ["A", "B", "C", "D", "E"])
         ]
-        for (h, publisher, companions) in invalid {
-            XCTAssertThrowsError(try resolver.registerRemoteOwnedCompanionCells(host: h, publisher: publisher, companions: companions),
-                                 "\(publisher) \(companions)") {
+        for (h, domain, publisher, companions) in invalid {
+            XCTAssertThrowsError(try resolver.registerRemoteOwnedCompanionCells(host: h, identityDomain: domain,
+                publisher: publisher, companions: companions), "\(domain) \(publisher) \(companions)") {
                 XCTAssertEqual($0 as? CellResolver.RemoteOwnedCompanionError, .invalidPolicy)
             }
         }

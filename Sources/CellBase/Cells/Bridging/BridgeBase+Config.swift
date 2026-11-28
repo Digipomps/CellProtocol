@@ -23,10 +23,13 @@ extension BridgeBase {
         // nil uses the discovered direct Cell scope. An explicit list pins the
         // allowed scopes, including before discovery; [] disables local proofs.
         let identityProofScopes: [BridgeIdentityProofScope]?
-        // The named Cell this outbound bridge itself asked for (from the caller's
-        // own endpoint, never from the peer). Lets the first description answer
-        // the peer's proof for creating that named identity-unique Cell.
-        let identityProofBootstrapResource: String?
+        // The named Cell this outbound bridge itself asked for, in a domain from
+        // trusted host policy (never from the peer). The only scope the bridge
+        // proves before its first description; see BridgeIdentityProofAuthorization.
+        let identityProofOwnNamedRequest: BridgeIdentityProofScope?
+        // Host policy: the domain the described concrete Cell must carry, when it
+        // differs from the named request's domain.
+        let identityProofDescribedDomain: String?
         
         public init(
             owner: Identity = Identity(),
@@ -37,7 +40,8 @@ extension BridgeBase {
             connection: Connection,
             inboundPublisherLookupIdentity: Identity? = nil,
             identityProofScopes: [BridgeIdentityProofScope]? = nil,
-            identityProofBootstrapResource: String? = nil
+            identityProofOwnNamedRequest: BridgeIdentityProofScope? = nil,
+            identityProofDescribedDomain: String? = nil
         ) {
             self.uuid = uuid ?? UUID().uuidString
             self.owner = owner
@@ -47,7 +51,8 @@ extension BridgeBase {
             self.connection = connection
             self.inboundPublisherLookupIdentity = inboundPublisherLookupIdentity
             self.identityProofScopes = identityProofScopes
-            self.identityProofBootstrapResource = identityProofBootstrapResource
+            self.identityProofOwnNamedRequest = identityProofOwnNamedRequest
+            self.identityProofDescribedDomain = identityProofDescribedDomain
         }
         
         public init(owner: Identity = Identity(), contractTemplate: Agreement? = nil, identityDomain: String = "bridge", uuid: String? = nil, transport: BridgeTransportProtocol, identityProofScopes: [BridgeIdentityProofScope]? = nil) {
@@ -59,7 +64,8 @@ extension BridgeBase {
             self.connection = .outbound
             self.inboundPublisherLookupIdentity = nil
             self.identityProofScopes = identityProofScopes
-            self.identityProofBootstrapResource = nil
+            self.identityProofOwnNamedRequest = nil
+            self.identityProofDescribedDomain = nil
         }
         
         public func getTransport() -> BridgeTransportProtocol {transport}

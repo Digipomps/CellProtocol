@@ -157,6 +157,11 @@ public class CellResolver: CellResolverProtocol {
     /// Host policy: host -> named Cell -> the requester's own companion Cells
     /// that Cell reads on the same host. Exact names only, set by this process.
     private var remoteOwnedCompanionCells = [String : [String : [String]]]()
+    /// Host policy: the identity domain the host registers those named Cells in.
+    private var remoteOwnedCellDomains = [String : String]()
+    /// Host policy: host -> named Cell -> the domain its concrete Cell carries,
+    /// where that differs from the host's domain.
+    private var remoteOwnedConcreteDomains = [String : [String : String]]()
     private var remoteCellBridgeCache = [String : RemoteCellBridgeCacheEntry]()
     private var pendingRemoteCellBridgeTasks = [String : PendingRemoteCellBridgeTask]()
 #if DEBUG
@@ -1738,8 +1743,11 @@ public class CellResolver: CellResolverProtocol {
     ) async throws -> [BridgeIdentityProofScope]? {
         guard let host = endpointUrl.host else { return nil }
         let publisher = trimmedSlashes(endpointUrl.path)
-        guard let companions = withStateLock({ remoteOwnedCompanionCells[normalizedHostKey(host)]?[publisher] }),
-              !companions.isEmpty else { return nil }
+        guard let companions = withStateLock({ () -> [String]? in
+            let key = normalizedHostKey(host)
+            guard remoteOwnedCellDomains[key] != nil else { return nil }
+            return remoteOwnedCompanionCells[key]?[publisher]
+        }) else { return nil }
         var scopes: [BridgeIdentityProofScope] = []
         for name in [publisher] + companions {
             guard var components = URLComponents(url: endpointUrl, resolvingAgainstBaseURL: false) else {
@@ -1756,14 +1764,22 @@ public class CellResolver: CellResolverProtocol {
                 applyOwnedCompanionPolicy: false)
             // Check the target itself, not only its kind: the description must
             // name the requester's own signing key as owner of that concrete Cell.
-            guard let target = (probe as? BridgeBase)?.describedProofTarget,
-                  let owner = target.owner, owner.referencesSameSigningIdentity(as: requester),
-                  UUID(uuidString: target.scope.resource) != nil else {
-                CellBase.diagnosticLog("Owned companion lookup refused code=not_requesters_own_cell", domain: .bridge)
+            // Static code for which operand failed; no identity, domain or Cell ID is logged.
+            let trusted = remoteOwnNamedRequestScope(host: host, name: name)
+            let target = (probe as? BridgeBase)?.describedProofTarget
+            let refusal: String? = trusted == nil ? "policy_missing"
+                : target == nil ? "description_missing"
+                : target?.scope.domain != trusted?.describedDomain ? "description_domain_not_trusted"
+                : target?.owner == nil ? "description_owner_missing"
+                : target?.owner?.referencesSameSigningIdentity(as: requester) != true ? "description_owner_key_mismatch"
+                : UUID(uuidString: target?.scope.resource ?? "") == nil ? "described_cell_not_concrete"
+                : nil
+            guard refusal == nil, let trusted, let target else {
+                CellBase.diagnosticLog("Owned companion lookup refused code=\(refusal ?? "unknown") step=\(name == publisher ? "publisher" : "companion")", domain: .bridge)
                 throw RemoteOwnedCompanionError.notRequestersOwnCell(name)
             }
             scopes.append(target.scope)
-            scopes.append(BridgeIdentityProofScope(domain: target.scope.domain, resource: name))
+            scopes.append(trusted.request)
         }
         return scopes
     }
@@ -2124,11 +2140,14 @@ public class CellResolver: CellResolverProtocol {
                 name: reference,
                 identity: identity
             ) {
+                // A named lookup is proven as the request itself (scaffold domain and
+                // name), exactly as when the instance is first created.
+                let namedRequest = resolve.map { BridgeIdentityProofScope(domain: $0.identityDomain, resource: reference) }
                 if let cell = await auditor.loadIdentityCellInstance(
                     name: reference,
                     identity: identity
                 ) {
-                    switch try await validateIdentityUniqueOwner(cell, requester: identity) {
+                    switch try await validateIdentityUniqueOwner(cell, requester: identity, namedRequest: namedRequest) {
                     case .valid:
                         await applyLifecycleTrackingIfNeeded(
                             cell: cell,
@@ -2151,7 +2170,8 @@ public class CellResolver: CellResolverProtocol {
                     do {
                         let cell = try await loadPersonalCellFromPersistance(
                             name: reference,
-                            identity: identity
+                            identity: identity,
+                            namedRequest: namedRequest
                         )
                         await applyLifecycleTrackingIfNeeded(
                             cell: cell,
@@ -2233,7 +2253,8 @@ public class CellResolver: CellResolverProtocol {
     private func loadCellFromPersistance(uuid: String, requester: Identity) async throws -> Emit? {
         try await loadTypedEmitCell(with: uuid, requester: requester)
     }
-    private func loadPersonalCellFromPersistance(name: String, identity: Identity) async throws -> Emit {
+    private func loadPersonalCellFromPersistance(name: String, identity: Identity,
+                                                 namedRequest: BridgeIdentityProofScope? = nil) async throws -> Emit {
         guard let uuid = await auditor.loadIdentityCellUuid(name: name, identity: identity),
               tcUtility != nil || CellBase.typedCellUtility != nil else {
             throw PersonalCellPersistenceLoadError.unavailable
@@ -2252,7 +2273,7 @@ public class CellResolver: CellResolverProtocol {
         // the active requester owns the decoded Cell. Validate the stored
         // signing identity before runtime readiness, because readiness may
         // restore resolver mappings or install other process-wide state.
-        switch try await validateIdentityUniqueOwner(emitCell, requester: identity) {
+        switch try await validateIdentityUniqueOwner(emitCell, requester: identity, namedRequest: namedRequest) {
         case .valid:
             break
         case .mismatchedReference:
@@ -2611,6 +2632,7 @@ public class CellResolver: CellResolverProtocol {
                 }
             )
         }
+        let ownNamedRequest = remoteOwnNamedRequestScope(host: endpointUrl.host, name: trimmedSlashes(endpointUrl.path))
         let bridgeConfig = BridgeBase.Config(
             owner: identity,
             contractTemplate: await Agreement(),
@@ -2618,8 +2640,9 @@ public class CellResolver: CellResolverProtocol {
             transport: transport,
             connection: .outbound,
             identityProofScopes: pinnedIdentityProofScopes,
-            // The caller's own logical Cell name; see BridgeIdentityProofAuthorization.
-            identityProofBootstrapResource: trimmedSlashes(endpointUrl.path)
+            // Only for names in trusted host policy; see BridgeIdentityProofAuthorization.
+            identityProofOwnNamedRequest: ownNamedRequest?.request,
+            identityProofDescribedDomain: ownNamedRequest?.describedDomain
         )
         let cellBridge = try await BridgeBase(bridgeConfig)
         return try await setupResolverBridge(cellBridge, transport: transport, endpoint: finalizedConnectionURL, diagnosticEndpoint: logicalEndpoint, identity: identity)
@@ -3058,9 +3081,16 @@ public class CellResolver: CellResolverProtocol {
         return emitCell
     }
 
+    /// `namedRequest` is set only for a lookup by name in this scaffold's own
+    /// registered domain. A requester reaching us over a bridge then proves the
+    /// request itself, as on first creation, instead of a concrete Cell it cannot
+    /// yet know: its bridge only answers for its own named request before the
+    /// description. The key check is unchanged: a fresh nonce, verified against
+    /// the key whose fingerprint equals the stored owner's.
     private func validateIdentityUniqueOwner(
         _ emitCell: Emit,
-        requester: Identity
+        requester: Identity,
+        namedRequest: BridgeIdentityProofScope? = nil
     ) async throws -> IdentityUniqueOwnerValidation {
         let storedOwner = try await emitCell.getOwner(requester: requester)
         guard storedOwner.uuid == requester.uuid else {
@@ -3079,6 +3109,16 @@ public class CellResolver: CellResolverProtocol {
             )
         }
         if let generalCell = emitCell as? GeneralCell {
+            if let namedRequest, requester.identityVault is BridgeIdentityVault {
+                guard await requesterProvesSigningControl(
+                    requester, domain: namedRequest.domain, resource: namedRequest.resource
+                ) else {
+                    return identityUniqueOwnerAuthorityUnproven(.requesterSigningControlFailed, for: emitCell)
+                }
+                return generalCell.bindStoredOwnerAfterNamedRequestProof(requester)
+                    ? .valid
+                    : identityUniqueOwnerAuthorityUnproven(.runtimeOwnerBindingFailed, for: emitCell)
+            }
             return await generalCell.bindStoredOwnerToRuntimeIdentity(requester)
                 ? .valid
                 : identityUniqueOwnerAuthorityUnproven(
@@ -3217,29 +3257,65 @@ public class CellResolver: CellResolverProtocol {
 
     /// Declares that the requester's own named `publisher` Cell on `host` reads
     /// the requester's own named `companions` there (for example its entity
-    /// anchor), which then ask the same requester for an identity-origin proof.
+    /// anchor), and that the host registers these Cells in `identityDomain`.
     ///
-    /// A `cell://host/publisher` lookup then first resolves each of these names
-    /// as the requester, requires every description to name the requester's own
-    /// signing key as owner, and opens the bridge with exactly those concrete
-    /// Cells pinned as proof scopes. Nothing the peer says can add a scope, and
-    /// no other name, host or identity is covered. Passing no companions removes
-    /// the policy. Names come from trusted host configuration, never from a peer.
-    public func registerRemoteOwnedCompanionCells(host: String, publisher: String, companions: [String]) throws {
+    /// Before any description, a bridge to one of these names proves only its
+    /// own named request in that domain; the peer chooses neither. A
+    /// `cell://host/publisher` lookup first resolves each name as the requester,
+    /// requires every description to name that domain and the requester's own
+    /// signing key as owner, and then opens the bridge with exactly those
+    /// concrete Cells pinned as proof scopes. No other name, host, domain or
+    /// identity is covered. All values come from trusted host configuration.
+    ///
+    /// `concreteDomains` names, per Cell, the domain its concrete instance
+    /// carries when that is not `identityDomain` (a generic Cell type keeps its
+    /// own domain). The description must carry exactly the expected domain.
+    public func registerRemoteOwnedCompanionCells(host: String, identityDomain: String,
+                                                  publisher: String, companions: [String],
+                                                  concreteDomains: [String: String] = [:]) throws {
         let host = normalizedHostKey(host)
         func valid(_ name: String) -> Bool {
             !name.isEmpty && name.utf8.count <= 128 && UUID(uuidString: name) == nil
                 && name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }
         }
-        guard !host.isEmpty, valid(publisher), companions.count <= 4,
+        guard !host.isEmpty, valid(identityDomain), valid(publisher), companions.count <= 4,
               companions.allSatisfy(valid), Set(companions).count == companions.count,
-              !companions.contains(publisher) else { throw RemoteOwnedCompanionError.invalidPolicy }
-        withStateLock {
-            if companions.isEmpty {
-                remoteOwnedCompanionCells[host]?[publisher] = nil
-            } else {
-                remoteOwnedCompanionCells[host, default: [:]][publisher] = companions
+              !companions.contains(publisher),
+              concreteDomains.allSatisfy({ ([publisher] + companions).contains($0.key) && valid($0.value) })
+        else { throw RemoteOwnedCompanionError.invalidPolicy }
+        try withStateLock {
+            // One domain per host: a second policy cannot silently retarget the first.
+            if let existing = remoteOwnedCellDomains[host], existing != identityDomain,
+               remoteOwnedCompanionCells[host]?.isEmpty == false {
+                throw RemoteOwnedCompanionError.invalidPolicy
             }
+            remoteOwnedCellDomains[host] = identityDomain
+            remoteOwnedCompanionCells[host, default: [:]][publisher] = companions
+            for (name, domain) in concreteDomains { remoteOwnedConcreteDomains[host, default: [:]][name] = domain }
+        }
+    }
+
+    public func unregisterRemoteOwnedCompanionCells(host: String, publisher: String) {
+        let host = normalizedHostKey(host)
+        withStateLock {
+            remoteOwnedCompanionCells[host]?[publisher] = nil
+            if remoteOwnedCompanionCells[host]?.isEmpty != false {
+                remoteOwnedCompanionCells[host] = nil
+                remoteOwnedCellDomains[host] = nil
+                remoteOwnedConcreteDomains[host] = nil
+            }
+        }
+    }
+
+    /// The trusted own-named-request scope for `name` on `host`, if host policy names it.
+    private func remoteOwnNamedRequestScope(host: String?, name: String) -> (request: BridgeIdentityProofScope, describedDomain: String)? {
+        guard let host else { return nil }
+        let key = normalizedHostKey(host)
+        return withStateLock {
+            guard let domain = remoteOwnedCellDomains[key], let policy = remoteOwnedCompanionCells[key],
+                  policy[name] != nil || policy.values.contains(where: { $0.contains(name) }) else { return nil }
+            return (BridgeIdentityProofScope(domain: domain, resource: name),
+                    remoteOwnedConcreteDomains[key]?[name] ?? domain)
         }
     }
 

@@ -280,7 +280,8 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         auditor = BridgeBaseAuditor(lock: lifecycleLock)
         retirementWork = BridgeRetirementWork(lock: lifecycleLock)
         identityProofAuthorization = BridgeIdentityProofAuthorization(owner: config.owner, scopes: config.identityProofScopes,
-                                                                      bootstrapResource: config.identityProofBootstrapResource)
+                                                                      ownNamedRequest: config.identityProofOwnNamedRequest,
+                                                                      describedDomain: config.identityProofDescribedDomain)
         bridgeLog("Bridge base initialized")
         self.owner = config.owner
         
@@ -1297,7 +1298,8 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
     
     private func configure(from description: AnyCell) {
         withDescriptionStateLock {
-            identityProofAuthorization.discovered(domain: description.identityDomain, resource: description.uuid)
+            identityProofAuthorization.discovered(domain: description.identityDomain, resource: description.uuid,
+                                                  owner: description.owner)
             descriptionState = DescriptionState(
                 uuid: description.uuid,
                 agreementTemplate: description.agreementTemplate,
