@@ -154,6 +154,9 @@ public class CellResolver: CellResolverProtocol {
     var transports = [String : BridgeTransportProtocol.Type]() // TODO: move this to auditor?
     private var remoteCellHostRoutes = [String : RemoteCellHostRoute]()
     private var remoteCellHostRouteGenerations = [String : UInt64]()
+    /// Host policy: host -> named Cell -> the requester's own companion Cells
+    /// that Cell reads on the same host. Exact names only, set by this process.
+    private var remoteOwnedCompanionCells = [String : [String : [String]]]()
     private var remoteCellBridgeCache = [String : RemoteCellBridgeCacheEntry]()
     private var pendingRemoteCellBridgeTasks = [String : PendingRemoteCellBridgeTask]()
 #if DEBUG
@@ -1575,9 +1578,22 @@ public class CellResolver: CellResolverProtocol {
         endpointUrl: URL,
         requester: Identity,
         requiredRemoteRoute: RemoteCellHostRoute? = nil,
-        requiredRemoteRouteGeneration: UInt64? = nil
+        requiredRemoteRouteGeneration: UInt64? = nil,
+        pinnedIdentityProofScopes: [BridgeIdentityProofScope]? = nil,
+        applyOwnedCompanionPolicy: Bool = true
     ) async throws -> Emit {
         try Task.checkCancellation()
+        if applyOwnedCompanionPolicy, pinnedIdentityProofScopes == nil,
+           let scopes = try await ownedCompanionProofScopes(
+               for: endpointUrl, requester: requester,
+               requiredRemoteRoute: requiredRemoteRoute,
+               requiredRemoteRouteGeneration: requiredRemoteRouteGeneration) {
+            return try await emitCellAtRemoteCellEndpoint(
+                endpointUrl: endpointUrl, requester: requester,
+                requiredRemoteRoute: requiredRemoteRoute,
+                requiredRemoteRouteGeneration: requiredRemoteRouteGeneration,
+                pinnedIdentityProofScopes: scopes, applyOwnedCompanionPolicy: false)
+        }
         let logicalEndpoint = endpointUrl.absoluteString
         let principal = try await proveRemoteBridgePrincipal(
             requester,
@@ -1591,11 +1607,17 @@ public class CellResolver: CellResolverProtocol {
                 requiring: requiredRemoteRoute,
                 generation: requiredRemoteRouteGeneration
             )
-            let cacheKey = remoteCellBridgeCacheKey(
+            let unpinnedCacheKey = remoteCellBridgeCacheKey(
                 endpoint: logicalEndpoint,
                 principal: principal,
                 routeSnapshot: routeSnapshot
             )
+            // Pins are part of the bridge's identity, as for pinned WebSocket lookups.
+            let cacheKey = pinnedIdentityProofScopes.map { pins in
+                unpinnedCacheKey + "|pinned-identity-proof-v1|" + Set(pins).map {
+                    cacheKeyComponent(cacheKeyComponent($0.domain) + cacheKeyComponent($0.resource))
+                }.sorted().joined(separator: "|")
+            } ?? unpinnedCacheKey
 
             if let cachedBridge = withStateLock({ remoteCellBridgeCache[cacheKey]?.emit }),
                let cachedBase = cachedBridge as? BridgeBase,
@@ -1630,7 +1652,8 @@ public class CellResolver: CellResolverProtocol {
                         for: endpointUrl,
                         logicalEndpoint: logicalEndpoint,
                         principal: principal,
-                        routeSnapshot: routeSnapshot
+                        routeSnapshot: routeSnapshot,
+                        pinnedIdentityProofScopes: pinnedIdentityProofScopes
                     )
                 }
                 let pending = PendingRemoteCellBridgeTask(
@@ -1703,18 +1726,62 @@ public class CellResolver: CellResolverProtocol {
         }
     }
 
+    /// Resolves the requester's own named Cell and its declared companions on
+    /// the host, checks that each is owned by the requester's key, and returns
+    /// their concrete Cells (and the caller's own names in the described domain)
+    /// as the exact proof scopes. nil when no policy covers this endpoint.
+    private func ownedCompanionProofScopes(
+        for endpointUrl: URL,
+        requester: Identity,
+        requiredRemoteRoute: RemoteCellHostRoute?,
+        requiredRemoteRouteGeneration: UInt64?
+    ) async throws -> [BridgeIdentityProofScope]? {
+        guard let host = endpointUrl.host else { return nil }
+        let publisher = trimmedSlashes(endpointUrl.path)
+        guard let companions = withStateLock({ remoteOwnedCompanionCells[normalizedHostKey(host)]?[publisher] }),
+              !companions.isEmpty else { return nil }
+        var scopes: [BridgeIdentityProofScope] = []
+        for name in [publisher] + companions {
+            guard var components = URLComponents(url: endpointUrl, resolvingAgainstBaseURL: false) else {
+                throw CellResolverError.invalidRemoteCellReference(endpoint: endpointUrl.absoluteString)
+            }
+            components.path = "/" + name
+            guard let probeURL = components.url else {
+                throw CellResolverError.invalidRemoteCellReference(endpoint: endpointUrl.absoluteString)
+            }
+            let probe = try await emitCellAtRemoteCellEndpoint(
+                endpointUrl: probeURL, requester: requester,
+                requiredRemoteRoute: requiredRemoteRoute,
+                requiredRemoteRouteGeneration: requiredRemoteRouteGeneration,
+                applyOwnedCompanionPolicy: false)
+            // Check the target itself, not only its kind: the description must
+            // name the requester's own signing key as owner of that concrete Cell.
+            guard let target = (probe as? BridgeBase)?.describedProofTarget,
+                  let owner = target.owner, owner.referencesSameSigningIdentity(as: requester),
+                  UUID(uuidString: target.scope.resource) != nil else {
+                CellBase.diagnosticLog("Owned companion lookup refused code=not_requesters_own_cell", domain: .bridge)
+                throw RemoteOwnedCompanionError.notRequestersOwnCell(name)
+            }
+            scopes.append(target.scope)
+            scopes.append(BridgeIdentityProofScope(domain: target.scope.domain, resource: name))
+        }
+        return scopes
+    }
+
     private func makeCurrentRemoteCellBridgeEmit(
         for endpointUrl: URL,
         logicalEndpoint: String,
         principal: ProvenRemoteBridgePrincipal,
-        routeSnapshot: RemoteCellHostRouteSnapshot
+        routeSnapshot: RemoteCellHostRouteSnapshot,
+        pinnedIdentityProofScopes: [BridgeIdentityProofScope]? = nil
     ) async throws -> Emit {
         try Task.checkCancellation()
         let bridge = try await makeRemoteCellBridgeEmit(
             for: endpointUrl,
             logicalEndpoint: logicalEndpoint,
             principal: principal,
-            routeSnapshot: routeSnapshot
+            routeSnapshot: routeSnapshot,
+            pinnedIdentityProofScopes: pinnedIdentityProofScopes
         )
         do {
             try Task.checkCancellation()
@@ -2491,7 +2558,8 @@ public class CellResolver: CellResolverProtocol {
         for endpointUrl: URL,
         logicalEndpoint: String,
         principal: ProvenRemoteBridgePrincipal,
-        routeSnapshot: RemoteCellHostRouteSnapshot
+        routeSnapshot: RemoteCellHostRouteSnapshot,
+        pinnedIdentityProofScopes: [BridgeIdentityProofScope]? = nil
     ) async throws -> Emit {
         guard let host = endpointUrl.host else {
             throw CellResolverError.invalidRemoteCellReference(endpoint: logicalEndpoint)
@@ -2549,6 +2617,7 @@ public class CellResolver: CellResolverProtocol {
             uuid: cellBridgeUUID,
             transport: transport,
             connection: .outbound,
+            identityProofScopes: pinnedIdentityProofScopes,
             // The caller's own logical Cell name; see BridgeIdentityProofAuthorization.
             identityProofBootstrapResource: trimmedSlashes(endpointUrl.path)
         )
@@ -3138,6 +3207,40 @@ public class CellResolver: CellResolverProtocol {
 
     public func registerRemoteCellHost(_ host: String, route: RemoteCellHostRoute = RemoteCellHostRoute()) {
         _ = installRemoteCellHostRoute(host, route: route)
+    }
+
+    public enum RemoteOwnedCompanionError: Error, Equatable {
+        case invalidPolicy
+        /// A named Cell was not described, or is not owned by the requester's key.
+        case notRequestersOwnCell(String)
+    }
+
+    /// Declares that the requester's own named `publisher` Cell on `host` reads
+    /// the requester's own named `companions` there (for example its entity
+    /// anchor), which then ask the same requester for an identity-origin proof.
+    ///
+    /// A `cell://host/publisher` lookup then first resolves each of these names
+    /// as the requester, requires every description to name the requester's own
+    /// signing key as owner, and opens the bridge with exactly those concrete
+    /// Cells pinned as proof scopes. Nothing the peer says can add a scope, and
+    /// no other name, host or identity is covered. Passing no companions removes
+    /// the policy. Names come from trusted host configuration, never from a peer.
+    public func registerRemoteOwnedCompanionCells(host: String, publisher: String, companions: [String]) throws {
+        let host = normalizedHostKey(host)
+        func valid(_ name: String) -> Bool {
+            !name.isEmpty && name.utf8.count <= 128 && UUID(uuidString: name) == nil
+                && name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }
+        }
+        guard !host.isEmpty, valid(publisher), companions.count <= 4,
+              companions.allSatisfy(valid), Set(companions).count == companions.count,
+              !companions.contains(publisher) else { throw RemoteOwnedCompanionError.invalidPolicy }
+        withStateLock {
+            if companions.isEmpty {
+                remoteOwnedCompanionCells[host]?[publisher] = nil
+            } else {
+                remoteOwnedCompanionCells[host, default: [:]][publisher] = companions
+            }
+        }
     }
 
     @discardableResult

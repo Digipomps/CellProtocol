@@ -1321,6 +1321,33 @@ final class BridgeTests: XCTestCase {
         XCTAssertNil(CellResolver.nonDefaultWebSocketPort(nil, scheme: "wss"))
     }
 
+    func testOwnedCompanionPolicyAcceptsOnlyExactNamesFromTheHost() throws {
+        let resolver = CellResolver.sharedInstance
+        let host = "companion-policy.example"
+        XCTAssertNoThrow(try resolver.registerRemoteOwnedCompanionCells(host: host, publisher: "GuestShell", companions: ["EntityAnchor"]))
+        // Removing the policy is always allowed.
+        XCTAssertNoThrow(try resolver.registerRemoteOwnedCompanionCells(host: host, publisher: "GuestShell", companions: []))
+        let invalid: [(String, String, [String])] = [
+            ("", "GuestShell", ["EntityAnchor"]),
+            (host, "", ["EntityAnchor"]),
+            (host, "Guest/Shell", ["EntityAnchor"]),
+            (host, "GuestShell", ["*"]),
+            (host, "GuestShell", ["Entity Anchor"]),
+            (host, "GuestShell", ["../EntityAnchor"]),
+            (host, "GuestShell", ["EntityAnchor", "EntityAnchor"]),
+            (host, "GuestShell", ["GuestShell"]),
+            (host, "GuestShell", [UUID().uuidString]),
+            (host, UUID().uuidString, ["EntityAnchor"]),
+            (host, "GuestShell", ["A", "B", "C", "D", "E"])
+        ]
+        for (h, publisher, companions) in invalid {
+            XCTAssertThrowsError(try resolver.registerRemoteOwnedCompanionCells(host: h, publisher: publisher, companions: companions),
+                                 "\(publisher) \(companions)") {
+                XCTAssertEqual($0 as? CellResolver.RemoteOwnedCompanionError, .invalidPolicy)
+            }
+        }
+    }
+
     func testCellResolverAutomaticRemoteRoutesUseCleartextOnlyForLoopback() async throws {
         let previousWebSocketSecurityPolicy = CellBase.webSocketSecurityPolicy
         CellBase.webSocketSecurityPolicy = .developmentOnlyInsecureAllowed
