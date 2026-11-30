@@ -2162,12 +2162,25 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     /// Same registry constraints and cryptographic proof for preflight and
     /// ordinary authorization. A registry record alone never proves key control.
     private func verifiedSameEntityLink(for identity: Identity) async -> IdentityLinkRecord? {
-        guard let link = await IdentityLinkRegistry.shared.sameEntityLink(
-            ownerUUID: owner.uuid,
-            requesterUUID: identity.uuid,
-            requesterSigningKey: identity.publicSecureKey?.compressedKey,
-            domain: identityDomain
-        ) else { return nil }
+        let found: IdentityLinkRecord?
+        if let ownerKey = try? IdentityLinkProtocolService.descriptor(for: owner) {
+            // The entity with this cell's owner key, not anyone under the same UUID.
+            found = await IdentityLinkRegistry.shared.sameEntityLink(
+                owner: ownerKey,
+                requesterUUID: identity.uuid,
+                requesterSigningKey: identity.publicSecureKey?.compressedKey,
+                domain: identityDomain
+            )
+        } else {
+            // An owner reference that names no key: only the UUID is known.
+            found = await IdentityLinkRegistry.shared.sameEntityLink(
+                ownerUUID: owner.uuid,
+                requesterUUID: identity.uuid,
+                requesterSigningKey: identity.publicSecureKey?.compressedKey,
+                domain: identityDomain
+            )
+        }
+        guard let link = found else { return nil }
         let trustedIdentity = IdentityLinkProtocolService.identity(from: link.linkedIdentity)
         guard await checkIdentityOrigin(identity, against: trustedIdentity) else { return nil }
         return link

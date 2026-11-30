@@ -320,7 +320,7 @@ public enum EntityLinkAdmission {
             credential: credential, presentation: presentation, issuer: issuer, owner: owner,
             identityDomain: identityDomain, policy: policy, registry: registry, now: now
         )
-        await registry.admit(ownerUUID: owner.uuid, record: result.record)
+        await registry.admit(owner: try IdentityLinkProtocolService.descriptor(for: owner), record: result.record)
         return result
     }
 

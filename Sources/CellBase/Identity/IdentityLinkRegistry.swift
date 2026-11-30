@@ -139,12 +139,124 @@ public actor IdentityLinkRegistry {
         organizationMachineIdentitiesByOwner[ownerUUID] != nil
     }
 
-    /// Called by the anchor that holds the entity: the owner key itself is one
-    /// of the entity's whole keys. The descriptor must be the anchor's stored
-    /// owner identity, never a value taken from a request.
+    // MARK: Which entity
+
+    /// A UUID is a name anyone can write down, so an entity is filed here by
+    /// its owner key: UUID and signing key together. An anchor made for
+    /// another key under the same UUID is another entity. It can neither read
+    /// nor replace what this one holds.
+    ///
+    /// The methods that take `owner:` are the ones an anchor and a cell use.
+    /// The methods that take only `ownerUUID:` remain for hosts and tests that
+    /// know only the UUID. Given a bare UUID they go to the owner key last
+    /// bound to it with `bindOwnerKey`, else to what is filed under the bare
+    /// name, else to the owner key an anchor most recently filed for it. They
+    /// are name lookups, not proof of who owns what.
+    public static func ownerRef(_ owner: IdentityPublicKeyDescriptor) -> String {
+        owner.uuid + "#" + owner.publicKey.base64EncodedString()
+    }
+
+    private static func plainUUID(_ ownerRef: String) -> String {
+        ownerRef.firstIndex(of: "#").map { String(ownerRef[..<$0]) } ?? ownerRef
+    }
+
+    private var latestRefByUUID: [String: String] = [:]
+
+    private var boundKeyByUUID: [String: IdentityPublicKeyDescriptor] = [:]
+
+    private func resolved(_ owner: String) -> String {
+        if owner.contains("#") { return owner }
+        if linksByOwner[owner] != nil { return owner }
+        if let bound = boundKeyByUUID[owner] { return Self.ownerRef(bound) }
+        return latestRefByUUID[owner] ?? owner
+    }
+
+    /// The owner key of one filing: the key in the name, or for what is
+    /// filed under a bare UUID the key last bound to it with `bindOwnerKey`.
+    private func ownerKey(of filing: String) -> IdentityPublicKeyDescriptor? {
+        filing.contains("#") ? ownerKeysByOwner[filing] : boundKeyByUUID[filing]
+    }
+
+    /// For a host that files under the bare UUID: names the owner key of
+    /// that filing. The last key named counts. The descriptor must be an owner
+    /// identity the host itself holds, never a value taken from a request.
+    /// Anchors do not call this: they file under their own owner key.
     public func bindOwnerKey(ownerUUID: String, descriptor: IdentityPublicKeyDescriptor) {
-        guard descriptor.uuid == ownerUUID, descriptor.publicKey.isEmpty == false else { return }
-        ownerKeysByOwner[ownerUUID] = descriptor
+        guard ownerUUID == descriptor.uuid || ownerUUID == Self.ownerRef(descriptor),
+              file(descriptor) != nil else { return }
+        boundKeyByUUID[descriptor.uuid] = descriptor
+    }
+
+    private func file(_ owner: IdentityPublicKeyDescriptor) -> String? {
+        guard owner.uuid.isEmpty == false, owner.publicKey.isEmpty == false else { return nil }
+        let ref = Self.ownerRef(owner)
+        ownerKeysByOwner[ref] = owner
+        latestRefByUUID[owner.uuid] = ref
+        return ref
+    }
+
+    /// The anchor's writes: the write of the same name below, filed under the
+    /// anchor's own owner key. False, and nothing written, for an owner that
+    /// shows no key.
+    @discardableResult
+    public func register(owner: IdentityPublicKeyDescriptor, completion: IdentityLinkCompletionResult) -> Bool {
+        guard let ref = file(owner) else { return false }
+        register(ownerUUID: ref, completion: completion)
+        return true
+    }
+
+    @discardableResult
+    public func admit(owner: IdentityPublicKeyDescriptor, record: IdentityLinkRecord) -> Bool {
+        guard let ref = file(owner) else { return false }
+        admit(ownerUUID: ref, record: record)
+        return true
+    }
+
+    @discardableResult
+    public func restore(owner: IdentityPublicKeyDescriptor, records: [IdentityLinkRecord], genesisSeal: EntityGenesisSeal? = nil) -> Bool {
+        guard let ref = file(owner) else { return false }
+        restore(ownerUUID: ref, records: records, genesisSeal: genesisSeal)
+        return true
+    }
+
+    @discardableResult
+    public func revoke(owner: IdentityPublicKeyDescriptor, linkID: String, revokedAt: String) -> Bool {
+        guard let ref = file(owner) else { return false }
+        revoke(ownerUUID: ref, linkID: linkID, revokedAt: revokedAt)
+        return true
+    }
+
+    public func acceptStatus(owner: IdentityPublicKeyDescriptor, envelope: EntityLinkStatusEnvelope, now: Date? = nil) async throws {
+        guard let ref = file(owner) else { throw EntityLinkStatusError.ownerKeyUnknown }
+        try await exactAcceptStatus(ownerUUID: ref, envelope: envelope, now: now)
+    }
+
+    public func standing(of record: IdentityLinkRecord, owner: IdentityPublicKeyDescriptor, now: Date? = nil) -> EntityLinkStanding {
+        standing(of: record, ownerUUID: Self.ownerRef(owner), now: now)
+    }
+
+    /// What a cell asks: is the requester a whole key of the entity with
+    /// exactly this owner key? Looks under the owner key, and under the bare
+    /// UUID only when what is filed there is not bound to another key.
+    public func sameEntityLink(
+        owner: IdentityPublicKeyDescriptor,
+        requesterUUID: String,
+        requesterSigningKey: Data?,
+        domain: String,
+        now: Date? = nil
+    ) -> IdentityLinkRecord? {
+        guard owner.uuid.isEmpty == false, owner.publicKey.isEmpty == false else { return nil }
+        if let link = exactSameEntityLink(
+            ownerUUID: Self.ownerRef(owner), requesterUUID: requesterUUID,
+            requesterSigningKey: requesterSigningKey, domain: domain, now: now) {
+            return link
+        }
+        // What a host filed under the bare UUID never counts for another
+        // owner key than the one the host bound to that filing.
+        if let bound = boundKeyByUUID[owner.uuid], bound.publicKey != owner.publicKey { return nil }
+        return exactSameEntityLink(
+            ownerUUID: owner.uuid, requesterUUID: requesterUUID,
+            requesterSigningKey: requesterSigningKey, domain: domain, now: now)
     }
 
     /// Takes a status list for the entity after verifying it against the
@@ -152,7 +264,11 @@ public actor IdentityLinkRegistry {
     /// an authority designated before the one held, is refused: nobody can
     /// roll the entity back to a time before a revocation.
     public func acceptStatus(ownerUUID: String, envelope: EntityLinkStatusEnvelope, now: Date? = nil) async throws {
-        guard let ownerKey = ownerKeysByOwner[ownerUUID] else {
+        try await exactAcceptStatus(ownerUUID: resolved(ownerUUID), envelope: envelope, now: now)
+    }
+
+    private func exactAcceptStatus(ownerUUID: String, envelope: EntityLinkStatusEnvelope, now: Date? = nil) async throws {
+        guard let ownerKey = ownerKey(of: ownerUUID) else {
             throw EntityLinkStatusError.ownerKeyUnknown
         }
         let issuedAt = try await EntityLinkStatus.verify(envelope, ownerKey: ownerKey, now: now ?? clock())
@@ -169,13 +285,17 @@ public actor IdentityLinkRegistry {
     }
 
     public func heldStatus(ownerUUID: String) -> EntityLinkStatusEnvelope? {
-        statusByOwner[ownerUUID]?.envelope
+        statusByOwner[resolved(ownerUUID)]?.envelope
     }
 
     /// Whether this host may use `record` right now. A link made by the
     /// ceremony here needs no list. An admitted one needs a list at most ten
     /// minutes old that names its credential.
     public func standing(of record: IdentityLinkRecord, ownerUUID: String, now: Date? = nil) -> EntityLinkStanding {
+        exactStanding(of: record, ownerUUID: resolved(ownerUUID), now: now)
+    }
+
+    private func exactStanding(of record: IdentityLinkRecord, ownerUUID: String, now: Date? = nil) -> EntityLinkStanding {
         guard let credentialID = EntityLinkAdmission.credentialID(forAdmittedLinkID: record.linkID) else {
             return .madeHere
         }
@@ -204,14 +324,15 @@ public actor IdentityLinkRegistry {
                       IdentityLinkScope.grantsSameEntity(record.approvedScopes),
                       record.approvedDomains.contains(domain),
                       record.entityBinding.mode == .localEntityAnchor else { continue }
-                let standing = standing(of: record, ownerUUID: ownerUUID, now: now)
-                if standing.usable == false { return (ownerUUID, record, standing) }
+                let standing = exactStanding(of: record, ownerUUID: ownerUUID, now: now)
+                if standing.usable == false { return (Self.plainUUID(ownerUUID), record, standing) }
             }
         }
         return nil
     }
 
-    public func register(ownerUUID: String, completion: IdentityLinkCompletionResult) {
+    public func register(ownerUUID named: String, completion: IdentityLinkCompletionResult) {
+        let ownerUUID = resolved(named)
         retireContactOperations(ownerUUID: ownerUUID, linkID: completion.record.linkID)
         contactRevisionsByOwner[ownerUUID, default: [:]][completion.record.linkID] = UUID()
         linksByOwner[ownerUUID, default: [:]][completion.record.linkID] = completion.record
@@ -220,7 +341,8 @@ public actor IdentityLinkRegistry {
     /// A link admitted from a portable credential that `EntityLinkAdmission`
     /// verified. A record this host already holds for the same link ID stays
     /// as it is when it is revoked: admission never undoes a revocation.
-    public func admit(ownerUUID: String, record: IdentityLinkRecord) {
+    public func admit(ownerUUID named: String, record: IdentityLinkRecord) {
+        let ownerUUID = resolved(named)
         if let existing = linksByOwner[ownerUUID]?[record.linkID], existing.status != .active { return }
         retireContactOperations(ownerUUID: ownerUUID, linkID: record.linkID)
         contactRevisionsByOwner[ownerUUID, default: [:]][record.linkID] = UUID()
@@ -230,7 +352,8 @@ public actor IdentityLinkRegistry {
     /// Gjenoppretting fra EntityAnchor sitt validerte lager. Erstatter alt for eieren.
     /// Et seal klassifiserer bare den eksakte recorden det verifiserer som genesis.
     /// Kalleren er fortsatt ansvarlig for å avvise ugyldige records før restore.
-    public func restore(ownerUUID: String, records: [IdentityLinkRecord], genesisSeal: EntityGenesisSeal? = nil) {
+    public func restore(ownerUUID named: String, records: [IdentityLinkRecord], genesisSeal: EntityGenesisSeal? = nil) {
+        let ownerUUID = resolved(named)
         var byLinkID: [String: IdentityLinkRecord] = [:]
         for record in records {
             byLinkID[record.linkID] = record
@@ -246,7 +369,8 @@ public actor IdentityLinkRegistry {
         }
     }
 
-    public func revoke(ownerUUID: String, linkID: String, revokedAt: String) {
+    public func revoke(ownerUUID named: String, linkID: String, revokedAt: String) {
+        let ownerUUID = resolved(named)
         guard var record = linksByOwner[ownerUUID]?[linkID] else { return }
         retireContactOperations(ownerUUID: ownerUUID, linkID: linkID)
         contactRevisionsByOwner[ownerUUID, default: [:]][linkID] = UUID()
@@ -255,13 +379,19 @@ public actor IdentityLinkRegistry {
         linksByOwner[ownerUUID]?[linkID] = record
     }
 
-    public func clear(ownerUUID: String) {
-        retireContactOperations(ownerUUID: ownerUUID)
-        linksByOwner[ownerUUID] = nil
-        verifiedGenesisByOwner[ownerUUID] = nil
-        organizationMachineIdentitiesByOwner[ownerUUID] = nil
-        ownerKeysByOwner[ownerUUID] = nil
-        statusByOwner[ownerUUID] = nil
+    /// Given a bare UUID: everything filed under that name, for every owner key.
+    public func clear(ownerUUID named: String) {
+        organizationMachineIdentitiesByOwner[named] = nil
+        latestRefByUUID[Self.plainUUID(named)] = nil
+        boundKeyByUUID[Self.plainUUID(named)] = nil
+        let filed = Set(linksByOwner.keys).union(ownerKeysByOwner.keys).union(statusByOwner.keys)
+        for ownerUUID in filed where ownerUUID == named || (named.contains("#") == false && ownerUUID.hasPrefix(named + "#")) {
+            retireContactOperations(ownerUUID: ownerUUID)
+            linksByOwner[ownerUUID] = nil
+            verifiedGenesisByOwner[ownerUUID] = nil
+            ownerKeysByOwner[ownerUUID] = nil
+            statusByOwner[ownerUUID] = nil
+        }
     }
 
     /// Match the COMPLETE record already selected by the authenticated caller,
@@ -271,8 +401,9 @@ public actor IdentityLinkRegistry {
     /// original authenticated evidence/key/home/install/request binding by its
     /// owner. After this capture retain it; a stale attach cannot be recovered
     /// by recapturing a new revision on the same operation.
-    public func contactOperationRevision(ownerUUID: String,
+    public func contactOperationRevision(ownerUUID named: String,
         matching expectedRecord: IdentityLinkRecord) -> IdentityLinkContactRevision? {
+        let ownerUUID = resolved(named)
         guard expectedRecord.status == .active,
               linksByOwner[ownerUUID]?[expectedRecord.linkID] == expectedRecord,
               let generation = contactRevisionsByOwner[ownerUUID]?[expectedRecord.linkID] else { return nil }
@@ -367,7 +498,8 @@ public actor IdentityLinkRegistry {
 
     /// Aktive innmeldingslenker. Verifisert genesis-eierskap er ikke en innmelding,
     /// men forblir tilgjengelig for autorisasjon gjennom `sameEntityLink`.
-    public func activeLinks(ownerUUID: String) -> [IdentityLinkRecord] {
+    public func activeLinks(ownerUUID named: String) -> [IdentityLinkRecord] {
+        let ownerUUID = resolved(named)
         let genesis = verifiedGenesisByOwner[ownerUUID]
         return (linksByOwner[ownerUUID] ?? [:]).values
             .filter { $0.status == .active && $0.isCurrent(at: clock()) && $0 != genesis }
@@ -384,11 +516,23 @@ public actor IdentityLinkRegistry {
         domain: String,
         now: Date? = nil
     ) -> IdentityLinkRecord? {
+        exactSameEntityLink(
+            ownerUUID: resolved(ownerUUID), requesterUUID: requesterUUID,
+            requesterSigningKey: requesterSigningKey, domain: domain, now: now)
+    }
+
+    private func exactSameEntityLink(
+        ownerUUID: String,
+        requesterUUID: String,
+        requesterSigningKey: Data?,
+        domain: String,
+        now: Date? = nil
+    ) -> IdentityLinkRecord? {
         let now = now ?? clock()
         guard let links = linksByOwner[ownerUUID], let signingKey = requesterSigningKey, !signingKey.isEmpty else {
             return nil
         }
-        if let machines = organizationMachineIdentitiesByOwner[ownerUUID], machines.contains(requesterUUID) == false {
+        if let machines = organizationMachineIdentitiesByOwner[Self.plainUUID(ownerUUID)], machines.contains(requesterUUID) == false {
             return nil
         }
         for record in links.values where record.status == .active && record.isCurrent(at: now) {
@@ -401,7 +545,7 @@ public actor IdentityLinkRegistry {
                   // only a link bound to the local anchor opens the entity itself.
                   record.entityBinding.mode == .localEntityAnchor,
                   // purpose://candidate.entitetsutvidelse.status-list
-                  standing(of: record, ownerUUID: ownerUUID, now: now).usable else {
+                  exactStanding(of: record, ownerUUID: ownerUUID, now: now).usable else {
                 continue
             }
             return record
@@ -415,10 +559,10 @@ public actor IdentityLinkRegistry {
     private func wholeKey(
         ownerUUID: String, uuid: String, signingKey: Data, domain: String
     ) -> (link: IdentityLinkRecord?, descriptor: IdentityPublicKeyDescriptor)? {
-        if let ownerKey = ownerKeysByOwner[ownerUUID], ownerKey.uuid == uuid, ownerKey.publicKey == signingKey {
+        if let ownerKey = ownerKey(of: ownerUUID), ownerKey.uuid == uuid, ownerKey.publicKey == signingKey {
             return (nil, ownerKey)
         }
-        if let record = sameEntityLink(ownerUUID: ownerUUID, requesterUUID: uuid, requesterSigningKey: signingKey, domain: domain) {
+        if let record = exactSameEntityLink(ownerUUID: ownerUUID, requesterUUID: uuid, requesterSigningKey: signingKey, domain: domain) {
             return (record, record.linkedIdentity)
         }
         return nil
@@ -442,7 +586,7 @@ public actor IdentityLinkRegistry {
               (requesterUUID == subjectUUID && requesterKey == subjectKey) == false else {
             return nil
         }
-        for ownerUUID in linksByOwner.keys.sorted() where organizationMachineIdentitiesByOwner[ownerUUID] == nil {
+        for ownerUUID in linksByOwner.keys.sorted() where organizationMachineIdentitiesByOwner[Self.plainUUID(ownerUUID)] == nil {
             guard let requester = wholeKey(ownerUUID: ownerUUID, uuid: requesterUUID, signingKey: requesterKey, domain: domain),
                   let subject = wholeKey(ownerUUID: ownerUUID, uuid: subjectUUID, signingKey: subjectKey, domain: domain) else {
                 continue

@@ -795,13 +795,14 @@ public class EntityAnchorCell: GeneralCell {
 
     /// Resolveren spør `IdentityLinkRegistry` ved hvert oppslag; det må speile det som ligger i lageret.
     private func restoreIdentityLinkRegistry() async {
-        // The owner key is one of the entity's whole keys (agreements follow the entity).
-        if let ownerKey = try? IdentityLinkProtocolService.descriptor(for: storedOwnerIdentity) {
-            await IdentityLinkRegistry.shared.bindOwnerKey(ownerUUID: storedOwnerIdentity.uuid, descriptor: ownerKey)
-        }
+        // The owner key is one of the entity's whole keys (agreements follow the
+        // entity). Everything this anchor writes to the registry is written
+        // under that key: an anchor for another key under the same UUID, or for
+        // an owner that shows no signing key, changes nothing there.
+        guard let ownerKey = linkRegistryOwner else { return }
         guard let recordsValue = try? storage.get(keypath: "identityLinks.records"),
               case let .object(recordsObject) = recordsValue else {
-            await IdentityLinkRegistry.shared.restore(ownerUUID: storedOwnerIdentity.uuid, records: [])
+            await IdentityLinkRegistry.shared.restore(owner: ownerKey, records: [])
             return
         }
         let seal = loadGenesisSeal()
@@ -814,7 +815,20 @@ public class EntityAnchorCell: GeneralCell {
                 guard let seal else { return false }
                 return (try? EntityGenesisService.verify(seal: seal, record: record)) != nil
             }
-        await IdentityLinkRegistry.shared.restore(ownerUUID: storedOwnerIdentity.uuid, records: records, genesisSeal: seal)
+        await IdentityLinkRegistry.shared.restore(owner: ownerKey, records: records, genesisSeal: seal)
+    }
+
+    private var linkRegistryOwner: IdentityPublicKeyDescriptor? {
+        try? IdentityLinkProtocolService.descriptor(for: storedOwnerIdentity)
+    }
+
+    /// The owner key everything this anchor writes to the registry is filed
+    /// under. An owner that shows no signing key has no links.
+    private func requireLinkRegistryOwner() throws -> IdentityPublicKeyDescriptor {
+        guard let ownerKey = linkRegistryOwner else {
+            throw IdentityLinkCompletionError.missingRequiredContext("ownerIdentity")
+        }
+        return ownerKey
     }
     
     public override func encode(to encoder: Encoder) throws {
@@ -1175,7 +1189,7 @@ public class EntityAnchorCell: GeneralCell {
         try storage.set(keypath: proofKeypath, setValue: proofValue)
         try storage.set(keypath: replayKeypath, setValue: .string(result.approvalJTI))
         try await saveKeypathStorage(entity: storage)
-        await IdentityLinkRegistry.shared.register(ownerUUID: storedOwnerIdentity.uuid, completion: result)
+        await IdentityLinkRegistry.shared.register(owner: try requireLinkRegistryOwner(), completion: result)
         pushIdentityLinkEvent(keypath: recordKeypath, value: recordValue, requester: requester)
 
         return .object([
@@ -1221,7 +1235,7 @@ public class EntityAnchorCell: GeneralCell {
         // issuer of the credential may itself be a key admitted here. The list
         // proves itself against the owner key this host knows, whoever hands it in.
         if let status = envelope.status {
-            try await IdentityLinkRegistry.shared.acceptStatus(ownerUUID: storedOwnerIdentity.uuid, envelope: status)
+            try await IdentityLinkRegistry.shared.acceptStatus(owner: try requireLinkRegistryOwner(), envelope: status)
         }
         let result = try await EntityLinkAdmission.verify(
             envelope: envelope, owner: storedOwnerIdentity, identityDomain: identityDomain)
@@ -1243,7 +1257,7 @@ public class EntityAnchorCell: GeneralCell {
             "admittedAt": .string(result.record.linkedAt)
         ]))
         try await saveKeypathStorage(entity: storage)
-        await IdentityLinkRegistry.shared.admit(ownerUUID: storedOwnerIdentity.uuid, record: result.record)
+        await IdentityLinkRegistry.shared.admit(owner: try requireLinkRegistryOwner(), record: result.record)
         pushIdentityLinkEvent(keypath: recordKeypath, value: recordValue, requester: requester)
         return .object([
             "status": .string("admitted"),
@@ -1299,7 +1313,7 @@ public class EntityAnchorCell: GeneralCell {
                       EntityGenesisService.isGenesisLink(record.linkID) == false else { continue }
                 if let admitted = EntityLinkAdmission.credentialID(forAdmittedLinkID: record.linkID) {
                     // A link this host itself only knows from another host is passed on while it holds.
-                    let standing = await IdentityLinkRegistry.shared.standing(of: record, ownerUUID: storedOwnerIdentity.uuid)
+                    let standing = await IdentityLinkRegistry.shared.standing(of: record, owner: try requireLinkRegistryOwner())
                     if standing.usable { valid.append(admitted) }
                 } else if case let .string(credentialID)? = try? storage.get(keypath: "proofs.identityLinks.\(key).credentialID") {
                     valid.append(credentialID)
@@ -1315,7 +1329,7 @@ public class EntityAnchorCell: GeneralCell {
 
     private func acceptLinkStatus(value: ValueType) async throws -> ValueType {
         let envelope = try decodeValue(value, as: EntityLinkStatusEnvelope.self)
-        try await IdentityLinkRegistry.shared.acceptStatus(ownerUUID: storedOwnerIdentity.uuid, envelope: envelope)
+        try await IdentityLinkRegistry.shared.acceptStatus(owner: try requireLinkRegistryOwner(), envelope: envelope)
         return .object(["status": .string("accepted"), "issuedAt": .string(envelope.list.issuedAt)])
     }
 
@@ -1358,7 +1372,7 @@ public class EntityAnchorCell: GeneralCell {
         try storage.set(keypath: recordKeypath, setValue: revokedValue)
         try storage.set(keypath: "proofs.identityLinks.\(recordKey).record", setValue: revokedValue)
         try await saveKeypathStorage(entity: storage)
-        await IdentityLinkRegistry.shared.revoke(ownerUUID: storedOwnerIdentity.uuid, linkID: record.linkID, revokedAt: revoked.revokedAt ?? "")
+        await IdentityLinkRegistry.shared.revoke(owner: try requireLinkRegistryOwner(), linkID: record.linkID, revokedAt: revoked.revokedAt ?? "")
         pushIdentityLinkEvent(keypath: recordKeypath, value: revokedValue, requester: requester)
         return .object([
             "status": .string("revoked"),

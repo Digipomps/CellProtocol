@@ -119,8 +119,9 @@ public enum EntityAnchorLinkGuard {
            ownerDescriptor.curveType == candidate.curveType {
             return true
         }
-        guard let link = await registry.sameEntityLink(
-            ownerUUID: owner.uuid,
+        guard let ownerKey = try? IdentityLinkProtocolService.descriptor(for: owner),
+              let link = await registry.sameEntityLink(
+            owner: ownerKey,
             requesterUUID: candidate.uuid,
             requesterSigningKey: candidate.publicKey,
             domain: identityDomain
