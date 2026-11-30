@@ -202,5 +202,27 @@ final class EntityAnchorOwnerKeyBindingTests: XCTestCase {
             requesterSigningKey: mallory.accomplice.publicSecureKey?.compressedKey, domain: "private")
         XCTAssertNil(viaBareName)
     }
+
+    func testAHostThatHoldsTheOwnerKeyListsThatOwnersLinksOnly() async throws {
+        let registry = IdentityLinkRegistry()
+        let entity = await SimulatedEntity.make("listing")
+        let phone = await entity.identity("phone")
+        let ownerKey = try IdentityLinkProtocolService.descriptor(for: entity.owner)
+        let completion = try await IdentityLinkProtocolService.verifyCompletion(
+            try await Support.completionEnvelope(issuer: entity.owner, holder: phone, domains: ["private"], scopes: [IdentityLinkScope.sameEntity]))
+        await registry.register(owner: ownerKey, completion: completion)
+
+        // An anchor for another key under the same UUID files after the owner's.
+        let mallory = await squatter(on: entity.owner.uuid)
+        let otherKey = try IdentityLinkProtocolService.descriptor(for: mallory.owner)
+        let theirs = try await IdentityLinkProtocolService.verifyCompletion(
+            try await Support.completionEnvelope(issuer: mallory.owner, holder: mallory.accomplice, domains: ["private"], scopes: [IdentityLinkScope.sameEntity]))
+        await registry.register(owner: otherKey, completion: theirs)
+
+        let owners = await registry.activeLinks(owner: ownerKey)
+        XCTAssertEqual(owners.map(\.linkID), [completion.record.linkID])
+        let others = await registry.activeLinks(owner: otherKey)
+        XCTAssertEqual(others.map(\.linkID), [theirs.record.linkID])
+    }
 }
 #endif

@@ -10,6 +10,16 @@ public enum IdentityLinkScope {
     /// Navnet tidlige fixtures og Binding brukte; behandles likt med `same_entity`.
     public static let legacyEntityAuth = "entity-auth"
 
+    /// purpose://candidate.entitetsutvidelse.one-vocabulary
+    /// The one list: every scope a link can carry that CellBase acts on. A
+    /// surface that lets a person ask for or approve a link offers these and
+    /// no others. A scope outside the list is carried in the record and
+    /// gives nothing.
+    public static let enforced = [sameEntity]
+
+    /// Older spellings of a scope in `enforced`, read and never offered.
+    public static let legacySpellings = [legacyEntityAuth: sameEntity]
+
     public static func grantsSameEntity(_ scopes: [String]) -> Bool {
         scopes.contains(sameEntity) || scopes.contains(legacyEntityAuth)
     }
@@ -233,6 +243,13 @@ public actor IdentityLinkRegistry {
 
     public func standing(of record: IdentityLinkRecord, owner: IdentityPublicKeyDescriptor, now: Date? = nil) -> EntityLinkStanding {
         standing(of: record, ownerUUID: Self.ownerRef(owner), now: now)
+    }
+
+    /// The active links of the entity with exactly this owner key. A host that
+    /// holds the owner identity asks this way, never by the UUID alone.
+    public func activeLinks(owner: IdentityPublicKeyDescriptor) -> [IdentityLinkRecord] {
+        guard owner.uuid.isEmpty == false, owner.publicKey.isEmpty == false else { return [] }
+        return exactActiveLinks(ownerUUID: Self.ownerRef(owner))
     }
 
     /// What a cell asks: is the requester a whole key of the entity with
@@ -499,7 +516,10 @@ public actor IdentityLinkRegistry {
     /// Aktive innmeldingslenker. Verifisert genesis-eierskap er ikke en innmelding,
     /// men forblir tilgjengelig for autorisasjon gjennom `sameEntityLink`.
     public func activeLinks(ownerUUID named: String) -> [IdentityLinkRecord] {
-        let ownerUUID = resolved(named)
+        exactActiveLinks(ownerUUID: resolved(named))
+    }
+
+    private func exactActiveLinks(ownerUUID: String) -> [IdentityLinkRecord] {
         let genesis = verifiedGenesisByOwner[ownerUUID]
         return (linksByOwner[ownerUUID] ?? [:]).values
             .filter { $0.status == .active && $0.isCurrent(at: clock()) && $0 != genesis }
