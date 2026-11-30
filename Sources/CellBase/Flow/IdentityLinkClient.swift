@@ -24,7 +24,7 @@ public enum IdentityLinkClientError: Error, LocalizedError, Equatable {
 }
 
 public enum IdentityLinkClient {
-    public static let defaultScopes = ["entity.same"]
+    public static let defaultScopes = IdentityLinkScope.enforced
 
     /// A signed enrollment request naming `identity` as the new identity.
     public static func makeEnrollmentRequest(

@@ -43,7 +43,7 @@ final class IdentityLinkClientTests: XCTestCase {
         let request = try await request(for: agent)
         XCTAssertEqual(request.newIdentity.uuid, agent.uuid)
         XCTAssertEqual(request.proof?.byIdentityUUID, agent.uuid)
-        XCTAssertEqual(request.requestedScopes, ["entity.same"])
+        XCTAssertEqual(request.requestedScopes, [IdentityLinkScope.sameEntity])
         _ = try await IdentityLinkProtocolService.validateEnrollmentRequest(request)
     }
 
