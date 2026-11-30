@@ -127,6 +127,27 @@ enum EntityExtensionTestSupport {
 
     static let secondHostDomain = "second-host.example"
 
+    /// What the entity's home says right now, as the next host receives it:
+    /// `homeKey` is the status key the owner pointed out an hour ago.
+    static func homeStatus(
+        of owner: Identity, valid: [String], signedBy homeKey: Identity, at now: Date = Date()
+    ) async throws -> EntityLinkStatusEnvelope {
+        EntityLinkStatusEnvelope(
+            designation: try await EntityLinkStatus.designate(
+                authority: try IdentityLinkProtocolService.descriptor(for: homeKey), owner: owner,
+                now: Date(timeIntervalSince1970: 1_790_000_000)),
+            list: try await EntityLinkStatus.issue(ownerUUID: owner.uuid, validCredentialIDs: valid, authority: homeKey, now: now))
+    }
+
+    /// The next host takes a fresh list from the entity's home naming `valid`.
+    static func nextHostHears(
+        of owner: Identity, valid: [String], signedBy homeKey: Identity, registry: IdentityLinkRegistry = .shared
+    ) async throws {
+        await registry.bindOwnerKey(ownerUUID: owner.uuid, descriptor: try IdentityLinkProtocolService.descriptor(for: owner))
+        try await registry.acceptStatus(
+            ownerUUID: owner.uuid, envelope: try await homeStatus(of: owner, valid: valid, signedBy: homeKey))
+    }
+
     static func challenge() -> Data { Data((0..<32).map { _ in UInt8.random(in: 0...255) }) }
 
     static func presentation(

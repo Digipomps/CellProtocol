@@ -322,6 +322,9 @@ public class EntityAnchorCell: GeneralCell {
             "identityLinks.completeEnrollment",
             "identityLinks.admissionChallenge",
             "identityLinks.admit",
+            "identityLinks.designateStatusAuthority",
+            "identityLinks.statusList",
+            "identityLinks.acceptStatus",
             "identityLinks.revoke"
         ] {
             await addInterceptForSet(requester: owner, key: identityLinkAction, setValueIntercept: { [weak self] keypath, value, requester in
@@ -575,6 +578,9 @@ public class EntityAnchorCell: GeneralCell {
         await registerExploreContract(requester: requester, key: "identityLinks.completeEnrollment", method: .set, input: ExploreContract.schema(type: "object"), returns: identityLinkResult, permissions: ["-w--"], required: true, flowEffects: [identityLinkEffect], description: .string("Completes a previously approved identity enrollment."))
         await registerExploreContract(requester: requester, key: "identityLinks.admissionChallenge", method: .set, input: .null, returns: identityLinkResult, permissions: ["-w--"], required: false, description: .string("Issues a one-time challenge for presenting a link credential made on another host."))
         await registerExploreContract(requester: requester, key: "identityLinks.admit", method: .set, input: ExploreContract.schema(type: "object"), returns: identityLinkResult, permissions: ["-w--"], required: false, flowEffects: [identityLinkEffect], description: .string("Admits a key that shows a same-entity link credential issued by this entity on another host."))
+        await registerExploreContract(requester: requester, key: "identityLinks.designateStatusAuthority", method: .set, input: .null, returns: identityLinkResult, permissions: ["-w--"], required: false, description: .string("The owner key points out this host's status key as the one that signs the entity's link status lists."))
+        await registerExploreContract(requester: requester, key: "identityLinks.statusList", method: .set, input: .null, returns: identityLinkResult, permissions: ["-w--"], required: false, description: .string("Issues a signed list of the link credentials the entity stands by right now."))
+        await registerExploreContract(requester: requester, key: "identityLinks.acceptStatus", method: .set, input: ExploreContract.schema(type: "object"), returns: identityLinkResult, permissions: ["-w--"], required: false, description: .string("Takes a signed link status list issued where the entity's links are kept. Links admitted from other hosts are usable only while one is at most ten minutes old."))
         await registerExploreContract(requester: requester, key: "identityLinks.revoke", method: .set, input: ExploreContract.oneOfSchema(options: [ExploreContract.schema(type: "string"), ExploreContract.objectSchema(properties: ["linkID": ExploreContract.schema(type: "string")], requiredKeys: ["linkID"])]), returns: identityLinkResult, permissions: ["-w--"], required: true, flowEffects: [identityLinkEffect], description: .string("Revokes an exact identity link."))
         await registerExploreContract(requester: requester, key: "reloadStorage", method: .get, input: .null, returns: ExploreContract.schema(type: "string"), permissions: [], required: false, description: .string("Legacy owner-only compatibility trigger that reloads persisted storage."))
         let flowPlacementResult = ExploreContract.schema(type: "object", description: "Flow placement state: sources, venues and the decision for each source and purpose.")
@@ -1153,9 +1159,15 @@ public class EntityAnchorCell: GeneralCell {
             case "identityLinks.completeEnrollment":
                 return try await completeIdentityEnrollment(value: value, requester: requester)
             case "identityLinks.admissionChallenge":
-                return try await issueLinkAdmissionChallenge()
+                return try await issueLinkAdmissionChallenge(requester: requester)
             case "identityLinks.admit":
                 return try await admitIdentityLink(value: value, requester: requester)
+            case "identityLinks.designateStatusAuthority":
+                return try await designateLinkStatusAuthority(requester: requester)
+            case "identityLinks.statusList":
+                return try await issueLinkStatusList()
+            case "identityLinks.acceptStatus":
+                return try await acceptLinkStatus(value: value)
             case "identityLinks.revoke":
                 return try await revokeIdentityLink(value: value, requester: requester)
             default:
@@ -1269,9 +1281,25 @@ public class EntityAnchorCell: GeneralCell {
     // purpose://candidate.entitetsutvidelse.credential-admits
     // A key linked into this entity on another host shows the credential it
     // was issued there. All rules are in EntityLinkAdmission.
-    private func issueLinkAdmissionChallenge() async throws -> ValueType {
+    //
+    // Kjetil 2026-11-30: these two entries, and only these, are open to any
+    // key. A key this host has never seen has no agreement to come in on, and
+    // what it hands in proves itself: a credential signed by the entity, a
+    // presentation signed by the key over this host's own challenge, and a
+    // status list signed by the authority the owner key pointed out. Nothing
+    // is read or changed for a caller whose proof does not hold.
+    public static let openLinkAdmissionEntries: Set<String> = [
+        "identityLinks.admissionChallenge", "identityLinks.admit"
+    ]
+
+    public override func validateCellSpecificAccess(_ requestedAccess: String, at keypath: String, for identity: Identity) async -> Bool {
+        requestedAccess == "-w--" && Self.openLinkAdmissionEntries.contains(keypath)
+    }
+
+    private func issueLinkAdmissionChallenge(requester: Identity) async throws -> ValueType {
         let hostAudience = await IdentityLinkRuntimePolicy.shared.hostAudience
-        let challenge = try await EntityLinkAdmissionChallenges.shared.issue(domain: hostAudience ?? identityDomain)
+        let asking = requester.uuid + ":" + (requester.publicSecureKey?.compressedKey?.base64EncodedString() ?? "")
+        let challenge = try await EntityLinkAdmissionChallenges.shared.issue(domain: hostAudience ?? identityDomain, requester: asking)
         return .object([
             "status": .string("challenge"),
             "admissionChallenge": try IdentityLinkProtocolService.value(from: challenge)
@@ -1280,6 +1308,12 @@ public class EntityAnchorCell: GeneralCell {
 
     private func admitIdentityLink(value: ValueType, requester: Identity) async throws -> ValueType {
         let envelope = try decodeValue(value, as: EntityLinkAdmissionEnvelope.self)
+        // The list the key carries from the entity's home is taken first: the
+        // issuer of the credential may itself be a key admitted here. The list
+        // proves itself against the owner key this host knows, whoever hands it in.
+        if let status = envelope.status {
+            try await IdentityLinkRegistry.shared.acceptStatus(ownerUUID: storedOwnerIdentity.uuid, envelope: status)
+        }
         let result = try await EntityLinkAdmission.verify(
             envelope: envelope, owner: storedOwnerIdentity, identityDomain: identityDomain)
         let recordKey = safeIdentityLinkKey(result.record.linkID)
@@ -1307,6 +1341,73 @@ public class EntityAnchorCell: GeneralCell {
             "record": recordValue,
             "recordKeypath": .string(recordKeypath)
         ])
+    }
+
+    // purpose://candidate.entitetsutvidelse.status-list
+    // All rules are in EntityLinkStatus and IdentityLinkRegistry.
+    private static let linkStatusAuthorityContext = "entity-link-status"
+    private static let linkStatusAuthorityKeypath = "identityLinks.statusAuthority"
+
+    private func linkStatusAuthorityIdentity() async throws -> Identity {
+        guard let authority = await CellBase.defaultIdentityVault?.identity(
+            for: Self.linkStatusAuthorityContext, makeNewIfNotFound: true) else {
+            throw EntityLinkStatusError.signingFailed
+        }
+        return authority
+    }
+
+    private func designateLinkStatusAuthority(requester: Identity) async throws -> ValueType {
+        // Only the owner key itself points out who vouches for the entity's links.
+        let provesOwnership = await requesterProvesOwnership(requester)
+        guard requester.uuid == storedOwnerIdentity.uuid, provesOwnership else {
+            throw EntityLinkStatusError.designationNotSignedByOwner
+        }
+        let authority = try await linkStatusAuthorityIdentity()
+        let designation = try await EntityLinkStatus.designate(
+            authority: try IdentityLinkProtocolService.descriptor(for: authority), owner: requester)
+        let value = try IdentityLinkProtocolService.value(from: designation)
+        try storage.set(keypath: Self.linkStatusAuthorityKeypath, setValue: value)
+        try await saveKeypathStorage(entity: storage)
+        return .object(["status": .string("designated"), "statusAuthority": value])
+    }
+
+    private func issueLinkStatusList() async throws -> ValueType {
+        guard let stored = try? storage.get(keypath: Self.linkStatusAuthorityKeypath),
+              let designation = try? decodeValue(stored, as: EntityLinkStatusAuthority.self) else {
+            throw EntityLinkStatusError.designationNotSignedByOwner
+        }
+        let authority = try await linkStatusAuthorityIdentity()
+        guard authority.uuid == designation.authority.uuid,
+              authority.publicSecureKey?.compressedKey == designation.authority.publicKey else {
+            throw EntityLinkStatusError.listNotSignedByAuthority
+        }
+        var valid: [String] = []
+        if case let .object(records)? = try? storage.get(keypath: "identityLinks.records") {
+            let now = Date()
+            for (key, recordValue) in records {
+                guard let record = try? decodeValue(recordValue, as: IdentityLinkRecord.self),
+                      record.status == .active, record.isCurrent(at: now),
+                      EntityGenesisService.isGenesisLink(record.linkID) == false else { continue }
+                if let admitted = EntityLinkAdmission.credentialID(forAdmittedLinkID: record.linkID) {
+                    // A link this host itself only knows from another host is passed on while it holds.
+                    let standing = await IdentityLinkRegistry.shared.standing(of: record, ownerUUID: storedOwnerIdentity.uuid)
+                    if standing.usable { valid.append(admitted) }
+                } else if case let .string(credentialID)? = try? storage.get(keypath: "proofs.identityLinks.\(key).credentialID") {
+                    valid.append(credentialID)
+                }
+            }
+        }
+        let envelope = EntityLinkStatusEnvelope(
+            designation: designation,
+            list: try await EntityLinkStatus.issue(
+                ownerUUID: storedOwnerIdentity.uuid, validCredentialIDs: valid, authority: authority))
+        return .object(["status": .string("statusList"), "linkStatus": try IdentityLinkProtocolService.value(from: envelope)])
+    }
+
+    private func acceptLinkStatus(value: ValueType) async throws -> ValueType {
+        let envelope = try decodeValue(value, as: EntityLinkStatusEnvelope.self)
+        try await IdentityLinkRegistry.shared.acceptStatus(ownerUUID: storedOwnerIdentity.uuid, envelope: envelope)
+        return .object(["status": .string("accepted"), "issuedAt": .string(envelope.list.issuedAt)])
     }
 
     private func revokeIdentityLink(value: ValueType, requester: Identity) async throws -> ValueType {

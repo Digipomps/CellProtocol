@@ -111,12 +111,19 @@ public struct EntityLinkAdmissionEnvelope: Codable {
     public var credential: VCClaim
     public var presentation: VCPresentation
     public var issuerIdentity: IdentityPublicKeyDescriptor
+    /// The entity's current status list, carried by the key itself from the
+    /// host where its link is kept. The host verifies it like any other list.
+    public var status: EntityLinkStatusEnvelope?
 
-    public init(challengeID: String, credential: VCClaim, presentation: VCPresentation, issuerIdentity: IdentityPublicKeyDescriptor) {
+    public init(
+        challengeID: String, credential: VCClaim, presentation: VCPresentation,
+        issuerIdentity: IdentityPublicKeyDescriptor, status: EntityLinkStatusEnvelope? = nil
+    ) {
         self.challengeID = challengeID
         self.credential = credential
         self.presentation = presentation
         self.issuerIdentity = issuerIdentity
+        self.status = status
     }
 }
 
@@ -129,26 +136,34 @@ public struct EntityLinkAdmissionChallenge: Codable, Equatable, Sendable {
 }
 
 /// The challenges a host has handed out and not yet seen answered. Each is
-/// used once, lives five minutes, and the number waiting is bounded.
+/// used once, lives five minutes, and the number waiting is bounded: in all,
+/// and for each key that asks. Any key may ask, so one key must not be able
+/// to take all of them.
 public actor EntityLinkAdmissionChallenges {
     public static let shared = EntityLinkAdmissionChallenges()
     public static let lifetime: TimeInterval = 300
     public static let capacity = 256
+    public static let capacityPerRequester = 4
 
-    private var pending: [String: (challenge: Data, domain: String, expiresAt: Date)] = [:]
+    private var pending: [String: (challenge: Data, domain: String, expiresAt: Date, requester: String?)] = [:]
 
     public init() {}
 
-    public func issue(domain: String, now: Date = Date()) throws -> EntityLinkAdmissionChallenge {
+    public func issue(domain: String, requester: String? = nil, now: Date = Date()) throws -> EntityLinkAdmissionChallenge {
         pending = pending.filter { $0.value.expiresAt > now }
         guard pending.count < Self.capacity else {
             throw EntityLinkAdmissionError.tooManyPendingChallenges
+        }
+        if let requester {
+            guard pending.values.filter({ $0.requester == requester }).count < Self.capacityPerRequester else {
+                throw EntityLinkAdmissionError.tooManyPendingChallenges
+            }
         }
         var generator = SystemRandomNumberGenerator()
         let challenge = Data((0..<32).map { _ in UInt8.random(in: 0...255, using: &generator) })
         let challengeID = UUID().uuidString
         let expiresAt = now.addingTimeInterval(Self.lifetime)
-        pending[challengeID] = (challenge, domain, expiresAt)
+        pending[challengeID] = (challenge, domain, expiresAt, requester)
         return EntityLinkAdmissionChallenge(
             challengeID: challengeID, challenge: challenge, domain: domain,
             expiresAt: IdentityLinkProtocolService.iso8601(expiresAt))
@@ -167,6 +182,12 @@ public enum EntityLinkAdmission {
     /// The link ID an admitted credential gets on every host: one credential, one link.
     public static func linkID(forCredentialID credentialID: String) -> String {
         admittedLinkIDPrefix + credentialID
+    }
+
+    /// The credential an admitted link came from; nil for a link made by the ceremony on this host.
+    public static func credentialID(forAdmittedLinkID linkID: String) -> String? {
+        guard linkID.hasPrefix(admittedLinkIDPrefix) else { return nil }
+        return String(linkID.dropFirst(admittedLinkIDPrefix.count))
     }
 
     /// Verifies without registering. Use `admit` to make the link usable here.

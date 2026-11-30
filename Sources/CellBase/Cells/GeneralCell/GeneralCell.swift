@@ -2420,6 +2420,26 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                 }
             }
         }
+        // purpose://candidate.entitetsutvidelse.status-list: say why a linked
+        // key was refused when the reason is this host's status list.
+        if decision.allowed == false,
+           let blocked = await IdentityLinkRegistry.shared.blockedAdmittedLink(
+               requesterUUID: identity.uuid,
+               requesterSigningKey: identity.publicSecureKey?.compressedKey,
+               domain: identityDomain),
+           let code = blocked.standing.reasonCode {
+            decision.reasonCode = code
+            switch blocked.standing {
+            case .notOnList:
+                decision.reason = "The requester's link (\(blocked.record.linkID)) is not on the entity's current status list."
+                decision.userMessage = "This device is no longer linked to the entity."
+                decision.requiredAction = "link_device_again"
+            default:
+                decision.reason = "This host holds no status list for the entity that is at most ten minutes old, so the requester's link (\(blocked.record.linkID)) cannot be used."
+                decision.userMessage = "This host could not confirm that the device is still linked. Try again when it has reached the entity's home."
+                decision.requiredAction = "present_fresh_link_status_list"
+            }
+        }
         return decision
     }
 

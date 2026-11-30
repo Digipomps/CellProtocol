@@ -119,6 +119,7 @@ final class EntityAnchorLinkAdmissionTests: XCTestCase {
             let anchor = await scaffold.anchor(owner: entity.owner)
             try await seal(anchor, owner: entity.owner)
             let phone = await entity.identity("phone")
+            let homeKey = await entity.identity("home-host-status-key")
             // Linked on the first host; this host's registry has never seen it.
             let link = try await Support.linkOnFirstHost(
                 phone, into: entity.owner, domains: [anchor.identityDomain], firstHost: IdentityLinkRegistry())
@@ -128,13 +129,15 @@ final class EntityAnchorLinkAdmissionTests: XCTestCase {
 
             await IdentityLinkRuntimePolicy.shared.install(
                 requireFreshAuthEvidence: false, freshAuthVerifier: nil, hostAudience: "second-host.example", hostOrigin: "https://second-host.example")
-            let issued = try await challenge(from: anchor, requester: entity.owner)
+            // The phone itself asks and answers: no key this host knows takes part.
+            let issued = try await challenge(from: anchor, requester: phone)
             XCTAssertEqual(issued.domain, "second-host.example", "\(tag): the host names itself, the presenter does not")
             let envelope = EntityLinkAdmissionEnvelope(
                 challengeID: issued.challengeID, credential: link.credential,
                 presentation: try await Support.presentation(of: link, by: phone, challenge: issued.challenge, domain: issued.domain),
-                issuerIdentity: link.issuer)
-            let admitted = try await send(envelope, to: anchor, requester: entity.owner)
+                issuerIdentity: link.issuer,
+                status: try await Support.homeStatus(of: entity.owner, valid: [link.credential.id], signedBy: homeKey))
+            let admitted = try await send(envelope, to: anchor, requester: phone)
             XCTAssertEqual(admitted["status"], .string("admitted"), "\(tag): \(admitted)")
             let record = try JSONDecoder().decode(
                 IdentityLinkRecord.self, from: JSONEncoder().encode(try XCTUnwrap(admitted["record"])))
@@ -142,19 +145,24 @@ final class EntityAnchorLinkAdmissionTests: XCTestCase {
             XCTAssertEqual(record.linkedIdentity.uuid, phone.uuid, tag)
 
             let after = await anchor.authorizationDecision(requestedAccess: "r---", at: "person", for: phone)
+            print("ENTITY-EXTENSION portable-admit \(scaffold) phone alone: allowed=\(after.allowed) code=\(after.reasonCode ?? "-")")
             XCTAssertTrue(after.allowed, "\(tag): \(after.reason)")
             XCTAssertEqual(after.reasonCode, "linked_identity_proof", tag)
 
             // The same envelope again is refused: its challenge is spent.
-            assertRefused(try await send(envelope, to: anchor, requester: entity.owner),
+            assertRefused(try await send(envelope, to: anchor, requester: phone),
                           code: "link_admission_challenge_unknown_or_expired", tag)
 
-            // After a restart the host still knows the phone, without the credential being shown again.
+            // After a restart the host still knows the link. It needs the entity's word again before using it:
+            // a status list is not kept across a restart.
             await IdentityLinkRegistry.shared.clear(ownerUUID: entity.owner.uuid)
             let restored = try scaffold.restart(anchor)
             try await restored.installCellRuntimeBindingsForAccess()
             let links = await IdentityLinkRegistry.shared.activeLinks(ownerUUID: entity.owner.uuid)
             XCTAssertTrue(links.contains(record), tag)
+            let unheard = await restored.authorizationDecision(requestedAccess: "r---", at: "person", for: phone)
+            XCTAssertEqual(unheard.reasonCode, "linked_identity_status_list_stale", tag)
+            try await Support.nextHostHears(of: entity.owner, valid: [link.credential.id], signedBy: homeKey)
             let restoredDecision = await restored.authorizationDecision(requestedAccess: "r---", at: "person", for: phone)
             XCTAssertTrue(restoredDecision.allowed, "\(tag) after restart: \(restoredDecision.reason)")
 
@@ -162,12 +170,72 @@ final class EntityAnchorLinkAdmissionTests: XCTestCase {
             let revoked = try await restored.set(keypath: "identityLinks.revoke", value: .string(record.linkID), requester: entity.owner)
             guard case let .object(revokedObject)? = revoked else { return XCTFail("\(tag): no revoke result") }
             XCTAssertEqual(revokedObject["status"], .string("revoked"), tag)
-            let again = try await present(link, by: phone, to: restored, requester: entity.owner)
+            let again = try await present(link, by: phone, to: restored, requester: phone)
             XCTAssertEqual(again["status"], .string("error"), "\(tag): \(again)")
             let afterRevocation = await restored.authorizationDecision(requestedAccess: "r---", at: "person", for: phone)
             XCTAssertFalse(afterRevocation.allowed, tag)
 
             await IdentityLinkRuntimePolicy.shared.reset()
+            await IdentityLinkRegistry.shared.clear(ownerUUID: entity.owner.uuid)
+        }
+    }
+
+    /// Kjetil 2026-11-30: two entries are open to any key. Nothing else is,
+    /// and a proof that does not hold changes nothing.
+    func testOnlyTheTwoAdmissionEntriesAreOpenToAKeyTheHostDoesNotKnow() async throws {
+        for scaffold in Scaffold.allCases {
+            let tag = "[\(scaffold.rawValue)] open entries"
+            let entity = await SimulatedEntity.make("A-\(scaffold)")
+            let anchor = await scaffold.anchor(owner: entity.owner)
+            try await seal(anchor, owner: entity.owner)
+            let stranger = await SimulatedEntity.make("B-\(scaffold)")
+            let strangersPhone = await stranger.identity("phone")
+
+            // Everything else under identityLinks stays shut, for reading and for writing.
+            for closed in ["identityLinks.revoke", "identityLinks.completeEnrollment", "identityLinks.approveEnrollment",
+                           "identityLinks.genesis", "identityLinks.designateStatusAuthority", "identityLinks.statusList",
+                           "identityLinks.acceptStatus", "identityLinks.records.anything", "person.headline"] {
+                let write = await anchor.authorizationDecision(requestedAccess: "-w--", at: closed, for: stranger.owner)
+                XCTAssertFalse(write.allowed, "\(tag): \(closed) write")
+                let read = await anchor.authorizationDecision(requestedAccess: "r---", at: closed, for: stranger.owner)
+                XCTAssertFalse(read.allowed, "\(tag): \(closed) read")
+            }
+            for open in ["identityLinks.admissionChallenge", "identityLinks.admit"] {
+                let write = await anchor.authorizationDecision(requestedAccess: "-w--", at: open, for: stranger.owner)
+                XCTAssertTrue(write.allowed, "\(tag): \(open) write")
+                let read = await anchor.authorizationDecision(requestedAccess: "r---", at: open, for: stranger.owner)
+                XCTAssertFalse(read.allowed, "\(tag): \(open) read")
+            }
+
+            // The stranger gets a challenge, and a credential its own entity issued gets it nowhere.
+            let foreign = try await Support.linkOnFirstHost(
+                strangersPhone, into: stranger.owner, domains: [anchor.identityDomain], firstHost: IdentityLinkRegistry())
+            let storedBefore = try await anchor.get(keypath: "identityLinks", requester: entity.owner)
+            assertRefused(try await present(foreign, by: strangersPhone, to: anchor, requester: strangersPhone),
+                          code: "link_credential_issuer_is_not_the_entity", tag)
+            // Nor does a status list its own entity signed, handed in beside the proof.
+            let issued = try await challenge(from: anchor, requester: strangersPhone)
+            let withOwnList = EntityLinkAdmissionEnvelope(
+                challengeID: issued.challengeID, credential: foreign.credential,
+                presentation: try await Support.presentation(of: foreign, by: strangersPhone, challenge: issued.challenge, domain: issued.domain),
+                issuerIdentity: foreign.issuer,
+                status: try await Support.homeStatus(of: stranger.owner, valid: [foreign.credential.id], signedBy: strangersPhone))
+            assertRefused(try await send(withOwnList, to: anchor, requester: strangersPhone), code: "link_status_wrong_entity", tag)
+            let storedAfter = try await anchor.get(keypath: "identityLinks", requester: entity.owner)
+            XCTAssertEqual(try CanonicalPayloadEncoder.data(for: storedAfter), try CanonicalPayloadEncoder.data(for: storedBefore), tag)
+            let held = await IdentityLinkRegistry.shared.heldStatus(ownerUUID: entity.owner.uuid)
+            XCTAssertNil(held, tag)
+            let decision = await anchor.authorizationDecision(requestedAccess: "r---", at: "person", for: strangersPhone)
+            XCTAssertFalse(decision.allowed, tag)
+
+            // One key cannot take all the challenges the host is willing to keep waiting.
+            var refusedAt: Int?
+            for attempt in 1...(EntityLinkAdmissionChallenges.capacityPerRequester + 2) {
+                let result = try await anchor.set(keypath: "identityLinks.admissionChallenge", value: .null, requester: stranger.owner)
+                if case let .object(object)? = result, object["status"] == .string("error") { refusedAt = attempt; break }
+            }
+            XCTAssertEqual(refusedAt, EntityLinkAdmissionChallenges.capacityPerRequester + 1, tag)
+            _ = try await challenge(from: anchor, requester: entity.owner)
             await IdentityLinkRegistry.shared.clear(ownerUUID: entity.owner.uuid)
         }
     }

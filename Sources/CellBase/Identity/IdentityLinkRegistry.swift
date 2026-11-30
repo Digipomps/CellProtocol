@@ -117,6 +117,15 @@ public actor IdentityLinkRegistry {
     // The owner key an anchor holds for its entity. Without it the owner key
     // is not counted among the entity's whole keys in `sameEntityMatch`.
     private var ownerKeysByOwner: [String: IdentityPublicKeyDescriptor] = [:]
+    /// purpose://candidate.entitetsutvidelse.status-list: the newest verified
+    /// status list per entity, with who the owner key pointed out to sign it.
+    private var statusByOwner: [String: (envelope: EntityLinkStatusEnvelope, issuedAt: Date)] = [:]
+    /// The registry's clock. Tests move it; nothing else sets it.
+    private var clock: @Sendable () -> Date = { Date() }
+
+    func setClock(_ clock: @escaping @Sendable () -> Date) {
+        self.clock = clock
+    }
 
     public init() {}
 
@@ -136,6 +145,70 @@ public actor IdentityLinkRegistry {
     public func bindOwnerKey(ownerUUID: String, descriptor: IdentityPublicKeyDescriptor) {
         guard descriptor.uuid == ownerUUID, descriptor.publicKey.isEmpty == false else { return }
         ownerKeysByOwner[ownerUUID] = descriptor
+    }
+
+    /// Takes a status list for the entity after verifying it against the
+    /// owner key this host already knows. A list older than the one held, or
+    /// an authority designated before the one held, is refused: nobody can
+    /// roll the entity back to a time before a revocation.
+    public func acceptStatus(ownerUUID: String, envelope: EntityLinkStatusEnvelope, now: Date? = nil) async throws {
+        guard let ownerKey = ownerKeysByOwner[ownerUUID] else {
+            throw EntityLinkStatusError.ownerKeyUnknown
+        }
+        let issuedAt = try await EntityLinkStatus.verify(envelope, ownerKey: ownerKey, now: now ?? clock())
+        if let held = statusByOwner[ownerUUID] {
+            if held.envelope.designation != envelope.designation,
+               envelope.designation.designatedAt <= held.envelope.designation.designatedAt {
+                throw EntityLinkStatusError.designationOlderThanHeld
+            }
+            guard issuedAt >= held.issuedAt else {
+                throw EntityLinkStatusError.listOlderThanHeld
+            }
+        }
+        statusByOwner[ownerUUID] = (envelope, issuedAt)
+    }
+
+    public func heldStatus(ownerUUID: String) -> EntityLinkStatusEnvelope? {
+        statusByOwner[ownerUUID]?.envelope
+    }
+
+    /// Whether this host may use `record` right now. A link made by the
+    /// ceremony here needs no list. An admitted one needs a list at most ten
+    /// minutes old that names its credential.
+    public func standing(of record: IdentityLinkRecord, ownerUUID: String, now: Date? = nil) -> EntityLinkStanding {
+        guard let credentialID = EntityLinkAdmission.credentialID(forAdmittedLinkID: record.linkID) else {
+            return .madeHere
+        }
+        let now = now ?? clock()
+        guard let held = statusByOwner[ownerUUID],
+              now.timeIntervalSince(held.issuedAt) <= EntityLinkStatus.maxAge,
+              held.issuedAt <= now.addingTimeInterval(EntityLinkStatus.clockSkew) else {
+            return .noFreshList
+        }
+        return held.envelope.list.validCredentialIDs.contains(credentialID) ? .onFreshList : .notOnList
+    }
+
+    /// For the decision text when a linked key is refused: the admitted
+    /// whole link that would have matched, and why it cannot be used now.
+    /// Grants nothing.
+    public func blockedAdmittedLink(
+        requesterUUID: String, requesterSigningKey: Data?, domain: String, now: Date? = nil
+    ) -> (ownerUUID: String, record: IdentityLinkRecord, standing: EntityLinkStanding)? {
+        guard let signingKey = requesterSigningKey, signingKey.isEmpty == false else { return nil }
+        let now = now ?? clock()
+        for ownerUUID in linksByOwner.keys.sorted() {
+            for record in (linksByOwner[ownerUUID] ?? [:]).values.sorted(by: { $0.linkID < $1.linkID })
+            where record.status == .active && record.isCurrent(at: now) {
+                guard record.linkedIdentity.uuid == requesterUUID,
+                      record.linkedIdentity.publicKey == signingKey,
+                      IdentityLinkScope.grantsSameEntity(record.approvedScopes),
+                      record.approvedDomains.contains(domain),
+                      record.entityBinding.mode == .localEntityAnchor else { continue }
+                let standing = standing(of: record, ownerUUID: ownerUUID, now: now)
+                if standing.usable == false { return (ownerUUID, record, standing) }
+            }
+        }
+        return nil
     }
 
     public func register(ownerUUID: String, completion: IdentityLinkCompletionResult) {
@@ -188,6 +261,7 @@ public actor IdentityLinkRegistry {
         verifiedGenesisByOwner[ownerUUID] = nil
         organizationMachineIdentitiesByOwner[ownerUUID] = nil
         ownerKeysByOwner[ownerUUID] = nil
+        statusByOwner[ownerUUID] = nil
     }
 
     /// Match the COMPLETE record already selected by the authenticated caller,
@@ -296,7 +370,7 @@ public actor IdentityLinkRegistry {
     public func activeLinks(ownerUUID: String) -> [IdentityLinkRecord] {
         let genesis = verifiedGenesisByOwner[ownerUUID]
         return (linksByOwner[ownerUUID] ?? [:]).values
-            .filter { $0.status == .active && $0.isCurrent(at: Date()) && $0 != genesis }
+            .filter { $0.status == .active && $0.isCurrent(at: clock()) && $0 != genesis }
             .sorted { $0.linkedAt < $1.linkedAt }
     }
 
@@ -308,8 +382,9 @@ public actor IdentityLinkRegistry {
         requesterUUID: String,
         requesterSigningKey: Data?,
         domain: String,
-        now: Date = Date()
+        now: Date? = nil
     ) -> IdentityLinkRecord? {
+        let now = now ?? clock()
         guard let links = linksByOwner[ownerUUID], let signingKey = requesterSigningKey, !signingKey.isEmpty else {
             return nil
         }
@@ -324,7 +399,9 @@ public actor IdentityLinkRegistry {
                   // purpose://candidate.entitetsdata.authorization-resolves-entity:
                   // pairwise and blinded bindings prove membership to *others*;
                   // only a link bound to the local anchor opens the entity itself.
-                  record.entityBinding.mode == .localEntityAnchor else {
+                  record.entityBinding.mode == .localEntityAnchor,
+                  // purpose://candidate.entitetsutvidelse.status-list
+                  standing(of: record, ownerUUID: ownerUUID, now: now).usable else {
                 continue
             }
             return record

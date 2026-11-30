@@ -54,6 +54,13 @@ final class EntityLinkAdmissionTests: XCTestCase {
         XCTAssertEqual(admitted.record.linkedIdentity.uuid, phone.uuid)
         XCTAssertNotNil(admitted.record.validUntil)
 
+        // Admitted is not yet usable: the host also needs the entity's word that the link still stands.
+        let unheard = await cell.authorizationDecision(requestedAccess: "r---", at: "secret", for: phone)
+        XCTAssertFalse(unheard.allowed)
+        XCTAssertEqual(unheard.reasonCode, "linked_identity_status_list_stale")
+        let homeKey = await vault.makeIdentity(displayName: "first-host-status-key")
+        try await Support.nextHostHears(of: alice, valid: [link.credential.id], signedBy: homeKey)
+
         let after = await cell.authorizationDecision(requestedAccess: "r---", at: "secret", for: phone)
         print("ENTITY-EXTENSION portable-admit after: allowed=\(after.allowed) code=\(after.reasonCode ?? "-")")
         XCTAssertTrue(after.allowed, after.reason)
@@ -87,6 +94,9 @@ final class EntityLinkAdmissionTests: XCTestCase {
                 issuer: tabletLink.issuer, owner: alice, identityDomain: cell.identityDomain,
                 policy: EntityLinkAdmissionPolicy(presentationChallenge: early, presentationDomain: Support.secondHostDomain))
         }
+        // The entity's home stands by both links.
+        let homeKey = await vault.makeIdentity(displayName: "first-host-status-key")
+        try await Support.nextHostHears(of: alice, valid: [phoneLink.credential.id, tabletLink.credential.id], signedBy: homeKey)
         for (link, holder) in [(phoneLink, phone), (tabletLink, tablet)] {
             let challenge = Support.challenge()
             try await EntityLinkAdmission.admit(
@@ -177,20 +187,23 @@ final class EntityLinkAdmissionTests: XCTestCase {
         let phone = await vault.makeIdentity(displayName: "alice-phone")
         defer { Task { await IdentityLinkRegistry.shared.clear(ownerUUID: alice.uuid) } }
         let link = try await Support.linkOnFirstHost(
-            phone, into: alice, domains: ["private"], firstHost: IdentityLinkRegistry(), validFor: 3600)
+            phone, into: alice, domains: ["private"], firstHost: IdentityLinkRegistry(), validFor: 300)
         let challenge = Support.challenge()
         let admitted = try await EntityLinkAdmission.admit(
             credential: link.credential, presentation: try await Support.presentation(of: link, by: phone, challenge: challenge),
             issuer: link.issuer, owner: alice, identityDomain: "private",
             policy: EntityLinkAdmissionPolicy(presentationChallenge: challenge, presentationDomain: Support.secondHostDomain))
         let key = admitted.record.linkedIdentity.publicKey
+        let homeKey = await vault.makeIdentity(displayName: "first-host-status-key")
+        try await Support.nextHostHears(of: alice, valid: [link.credential.id], signedBy: homeKey)
 
         let now = await IdentityLinkRegistry.shared.sameEntityLink(
             ownerUUID: alice.uuid, requesterUUID: phone.uuid, requesterSigningKey: key, domain: "private")
         XCTAssertNotNil(now)
         let afterExpiry = await IdentityLinkRegistry.shared.sameEntityLink(
             ownerUUID: alice.uuid, requesterUUID: phone.uuid, requesterSigningKey: key, domain: "private",
-            now: Date().addingTimeInterval(3700))
+            // The status list is still fresh then; it is the credential that has run out.
+            now: Date().addingTimeInterval(400))
         XCTAssertNil(afterExpiry)
     }
 
