@@ -265,18 +265,17 @@ public actor OrganizationVault {
         custodian: OrganizationKeyCustodian,
         store: OrganizationVaultStore? = nil
     ) async throws {
-        func refuse(_ reason: OrganizationVaultSnapshotError) -> OrganizationVaultError { .snapshotRefused(reason) }
         guard snapshot.schema == OrganizationVaultSnapshot.currentSchema else {
-            throw refuse(.unsupportedSchema(snapshot.schema))
+            throw OrganizationVaultError.snapshotRefused(.unsupportedSchema(snapshot.schema))
         }
         let seal = snapshot.seal
-        guard try seal.sealHash() == expectedSealHash else { throw refuse(.sealNotExpected) }
+        guard try seal.sealHash() == expectedSealHash else { throw OrganizationVaultError.snapshotRefused(.sealNotExpected) }
         try seal.verify(initialPolicy: snapshot.initialPolicy)
         guard try await custodian.publicKey() == seal.custodianKey else {
             throw OrganizationVaultError.custodianKeyMismatch
         }
         guard snapshot.credentialType == credentialType else {
-            throw refuse(.credentialTypeNotExpected(snapshot.credentialType))
+            throw OrganizationVaultError.snapshotRefused(.credentialTypeNotExpected(snapshot.credentialType))
         }
         let current: GovernancePolicy
         do {
@@ -292,7 +291,7 @@ public actor OrganizationVault {
         var previous: Data?
         for (index, entry) in snapshot.journal.enumerated() {
             guard entry.sequence == index + 1, entry.previousEntryHash == previous else {
-                throw refuse(.journalBroken)
+                throw OrganizationVaultError.snapshotRefused(.journalBroken)
             }
             previous = try entry.entryHash()
         }
@@ -304,11 +303,11 @@ public actor OrganizationVault {
                       signature: snapshot.journalSignatures[index],
                       messageData: try Self.journalSigningData(entry),
                       descriptor: seal.custodianKey) else {
-                throw refuse(.journalEntryNotSignedByCustodian(sequence: entry.sequence))
+                throw OrganizationVaultError.snapshotRefused(.journalEntryNotSignedByCustodian(sequence: entry.sequence))
             }
         }
         guard snapshot.journalSignatures.count == snapshot.journal.count else {
-            throw refuse(.journalEntryNotSignedByCustodian(sequence: snapshot.journal.count + 1))
+            throw OrganizationVaultError.snapshotRefused(.journalEntryNotSignedByCustodian(sequence: snapshot.journal.count + 1))
         }
         let firstList = OrganizationRoleStatusList(
             organizationAnchorID: seal.anchorID, issuerDID: issuerDID, sequence: 1,
@@ -321,7 +320,7 @@ public actor OrganizationVault {
               first.payloadSummary == Self.genesisSummary,
               first.approverUUIDs == seal.founders.map(\.uuid).sorted(),
               first.payloadHash == (try firstList.payloadHash()) else {
-            throw refuse(.journalDoesNotStartAtGenesis)
+            throw OrganizationVaultError.snapshotRefused(.journalDoesNotStartAtGenesis)
         }
 
         // Every later entry is re-derived from the owners' signed approvals,
@@ -329,14 +328,14 @@ public actor OrganizationVault {
         // chain alone can be recomputed by anyone; the approvals cannot.
         let later = Array(snapshot.journal.dropFirst())
         guard later.count == snapshot.bundles.count else {
-            throw refuse(.journalEntryNotBackedByApprovals(sequence: min(later.count, snapshot.bundles.count) + 2))
+            throw OrganizationVaultError.snapshotRefused(.journalEntryNotBackedByApprovals(sequence: min(later.count, snapshot.bundles.count) + 2))
         }
         var inForce = snapshot.initialPolicy
         var pendingAmendments = snapshot.amendments[...]
         var nonces = Set<Data>()
         for (entry, bundle) in zip(later, snapshot.bundles) {
             let proposal = bundle.proposal
-            let unbacked = refuse(.journalEntryNotBackedByApprovals(sequence: entry.sequence))
+            let unbacked = OrganizationVaultError.snapshotRefused(.journalEntryNotBackedByApprovals(sequence: entry.sequence))
             guard proposal.organizationAnchorID == seal.anchorID,
                   proposal.actionClass == entry.actionClass,
                   Self.approvedActionClasses.contains(entry.actionClass),
@@ -355,18 +354,18 @@ public actor OrganizationVault {
                 guard let amendment = pendingAmendments.popFirst(), amendment.bundle == bundle,
                       entry.payloadHash == (try amendment.policy.policyHash()),
                       entry.signatureHash == OrganizationHashing.sha256(Data()) else {
-                    throw refuse(.amendmentsDoNotMatchJournal)
+                    throw OrganizationVaultError.snapshotRefused(.amendmentsDoNotMatchJournal)
                 }
                 inForce = amendment.policy
             }
         }
-        guard pendingAmendments.isEmpty, inForce == current else { throw refuse(.amendmentsDoNotMatchJournal) }
+        guard pendingAmendments.isEmpty, inForce == current else { throw OrganizationVaultError.snapshotRefused(.amendmentsDoNotMatchJournal) }
 
         // The status list is the latest one the journal knows, signed by the
         // custodian key. Its sequence counts the lists the vault has signed.
-        guard let list = snapshot.statusList else { throw refuse(.statusListMissing) }
+        guard let list = snapshot.statusList else { throw OrganizationVaultError.snapshotRefused(.statusListMissing) }
         guard list.organizationAnchorID == seal.anchorID, list.issuerDID == issuerDID, list.signatureIsValid() else {
-            throw refuse(.statusListNotSignedByCustodian)
+            throw OrganizationVaultError.snapshotRefused(.statusListNotSignedByCustodian)
         }
         let lists = snapshot.journal.filter {
             $0.actionClass == OrganizationActionClass.roleStatusPublish || $0.actionClass == OrganizationActionClass.roleRevoke
@@ -374,7 +373,7 @@ public actor OrganizationVault {
         guard lists.count == list.sequence, let latest = lists.last,
               latest.payloadHash == (try list.payloadHash()),
               latest.signatureHash == OrganizationHashing.sha256(list.signature ?? Data()) else {
-            throw refuse(.statusListDoesNotMatchJournal)
+            throw OrganizationVaultError.snapshotRefused(.statusListDoesNotMatchJournal)
         }
 
         // Every credential is one the journal says was signed, verifies under
@@ -394,21 +393,21 @@ public actor OrganizationVault {
                   let entry = issuedEntries.first(where: {
                       $0.payloadHash == payloadHash && $0.signatureHash == signatureHash && accounted.contains($0.sequence) == false
                   }) else {
-                throw refuse(.credentialsDoNotMatchJournal)
+                throw OrganizationVaultError.snapshotRefused(.credentialsDoNotMatchJournal)
             }
             guard Self.issuerDID(of: claim) == issuerDID, claim.type.contains(credentialType),
                   claim.proof.verificationMethod == seal.custodianKey.uuid,
                   (try? await claim.verify()) == true else {
-                throw refuse(.credentialNotSignedByCustodian(claim.id))
+                throw OrganizationVaultError.snapshotRefused(.credentialNotSignedByCustodian(claim.id))
             }
             guard case .string(let named)? = claim.credentialSubject[OrganizationRoleCredential.Field.policyHash],
                   policyHashes.contains(named) else {
-                throw refuse(.credentialUnderUnknownPolicy(claim.id))
+                throw OrganizationVaultError.snapshotRefused(.credentialUnderUnknownPolicy(claim.id))
             }
             accounted.insert(entry.sequence)
             issued[claim.id] = claim
         }
-        guard issued.count == issuedEntries.count else { throw refuse(.credentialsDoNotMatchJournal) }
+        guard issued.count == issuedEntries.count else { throw OrganizationVaultError.snapshotRefused(.credentialsDoNotMatchJournal) }
 
         self.seal = seal
         self.displayName = seal.displayName
