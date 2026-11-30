@@ -23,6 +23,14 @@ public enum OrganizationActionClass {
     public static let policyAmend = "policy.amend"
 
     public static let roleActions = [roleIssue, roleRevoke, roleStatusPublish]
+    /// Admit a member: sign a membership credential (role `member`).
+    /// Separate from `role.issue` so a moderator can admit members without
+    /// being able to give any other role (purpose://candidate.medlemsbevis-gruppe.moderator-admits).
+    public static let membershipAdmit = "membership.admit"
+    /// Revoke membership credentials, and only those.
+    public static let membershipRevoke = "membership.revoke"
+
+    public static let membershipActions = [membershipAdmit, membershipRevoke]
 }
 
 /// How many distinct owners an action needs.
@@ -67,12 +75,16 @@ public struct OwnerQuorum: Codable, Equatable, Sendable {
 public enum OwnershipAgreementError: Error, Equatable, Sendable {
     case noOwners
     case duplicateOwner(String)
+    case duplicateModerator(String)
     case quorumCannotBeMet(rule: String, ownerCount: Int)
 }
 
 public struct OwnershipAgreement: Codable, Equatable, Sendable {
     public static let rolesRuleID = "roller"
     public static let governanceRuleID = "styring"
+    /// Present only in a policy that admits members: moderators alone, or
+    /// owners by the roles quorum.
+    public static let membershipRuleID = "medlemskap"
     /// Evidence kind that records which template built a policy version.
     public static let evidenceKind = "ownershipAgreement"
 
@@ -99,8 +111,11 @@ public struct OwnershipAgreement: Codable, Equatable, Sendable {
 
     public static let templates = [rolesOneGovernanceAll, allTwo, oneAlone, twoOfThree]
 
-    /// The two signing rules this agreement stands for, for `ownerCount` owners.
-    public func signingRules(ownerCount: Int) throws -> [SigningRule] {
+    /// The signing rules this agreement stands for, for `ownerCount` owners.
+    /// With `admitsMembers` a third rule lets one moderator, or the owners by
+    /// the roles quorum, admit and revoke members. Without it the rules, and
+    /// so the policy hash, are exactly what they were before membership.
+    public func signingRules(ownerCount: Int, admitsMembers: Bool = false) throws -> [SigningRule] {
         guard let rolesRequired = roles.required(ownerCount: ownerCount) else {
             throw OwnershipAgreementError.quorumCannotBeMet(rule: Self.rolesRuleID, ownerCount: ownerCount)
         }
@@ -118,7 +133,16 @@ public struct OwnershipAgreement: Codable, Equatable, Sendable {
                 anyOf: [ApprovalClause(requirements: [RoleCount(role: .owner, minimum: governanceRequired)])],
                 actionClasses: [OrganizationActionClass.policyAmend]
             ),
-        ]
+        ] + (admitsMembers ? [
+            SigningRule(
+                ruleID: Self.membershipRuleID,
+                anyOf: [
+                    ApprovalClause(requirements: [RoleCount(role: .moderator, minimum: 1)]),
+                    ApprovalClause(requirements: [RoleCount(role: .owner, minimum: rolesRequired)]),
+                ],
+                actionClasses: OrganizationActionClass.membershipActions
+            ),
+        ] : [])
     }
 }
 
@@ -133,21 +157,33 @@ public extension GovernancePolicy {
         agreement: OwnershipAgreement,
         evidence: [PolicyEvidenceReference] = [],
         validFrom: String,
-        ownerValidFrom: [String: String] = [:]
+        ownerValidFrom: [String: String] = [:],
+        moderators: [IdentityPublicKeyDescriptor] = [],
+        admitsMembers: Bool = false
     ) throws -> GovernancePolicy {
         guard owners.isEmpty == false else { throw OwnershipAgreementError.noOwners }
         var seen = Set<String>()
         for owner in owners where seen.insert(owner.uuid).inserted == false {
             throw OwnershipAgreementError.duplicateOwner(owner.uuid)
         }
+        var seenModerators = Set<String>()
+        for moderator in moderators where seenModerators.insert(moderator.uuid).inserted == false {
+            throw OwnershipAgreementError.duplicateModerator(moderator.uuid)
+        }
+        // An owner who is also a moderator is one member with both roles.
+        var members = owners.map {
+            OrganizationMember(identity: $0, roles: seenModerators.contains($0.uuid) ? [.owner, .moderator] : [.owner],
+                               validFrom: ownerValidFrom[$0.uuid] ?? validFrom)
+        }
+        members += moderators.filter { seen.contains($0.uuid) == false }.map {
+            OrganizationMember(identity: $0, roles: [.moderator], validFrom: ownerValidFrom[$0.uuid] ?? validFrom)
+        }
         return GovernancePolicy(
             policyID: policyID,
             version: version,
             previousPolicyHash: previousPolicyHash,
-            members: owners.map {
-                OrganizationMember(identity: $0, roles: [.owner], validFrom: ownerValidFrom[$0.uuid] ?? validFrom)
-            },
-            rules: try agreement.signingRules(ownerCount: owners.count),
+            members: members,
+            rules: try agreement.signingRules(ownerCount: owners.count, admitsMembers: admitsMembers || moderators.isEmpty == false),
             amendmentRuleID: OwnershipAgreement.governanceRuleID,
             evidence: [PolicyEvidenceReference(kind: OwnershipAgreement.evidenceKind, reference: agreement.templateID)] + evidence,
             validFrom: validFrom
@@ -157,5 +193,10 @@ public extension GovernancePolicy {
     /// Owners in this policy version.
     var owners: [IdentityPublicKeyDescriptor] {
         members.filter { $0.roles.contains(.owner) }.map(\.identity)
+    }
+
+    /// Moderators in this policy version.
+    var moderators: [IdentityPublicKeyDescriptor] {
+        members.filter { $0.roles.contains(.moderator) }.map(\.identity)
     }
 }

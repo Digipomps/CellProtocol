@@ -556,6 +556,7 @@ final class InteropFixturesV1Tests: XCTestCase {
         cases.append(contentsOf: try await extendCompletionCases(request: request, approval: approval))
         cases.append(contentsOf: try genesisCases())
         cases.append(contentsOf: try await organizationCases())
+        cases.append(contentsOf: try await membershipCases())
 
         return cases
     }
