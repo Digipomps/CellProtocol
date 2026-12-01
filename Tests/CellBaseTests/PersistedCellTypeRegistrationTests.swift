@@ -36,6 +36,10 @@ final class PersistedCellTypeRegistrationTests: XCTestCase {
 
     private final class NotCodable {}
 
+    // A subclass whose metatype can travel in a superclass-typed variable.
+    private class UpcastBase: Codable {}
+    private final class UpcastDerived: UpcastBase {}
+
     private var previousVault: IdentityVaultProtocol?
     private var previousResolver: CellResolverProtocol?
     private var previousGlobalTypedCellUtility: TypedCellProtocol?
@@ -209,6 +213,164 @@ final class PersistedCellTypeRegistrationTests: XCTestCase {
         }
         // The idempotent form accepts the type the strict form registered.
         XCTAssertNoThrow(try utility.registerIfNeeded(name: name, type: SharedPersistedCell.self))
+    }
+
+    // MARK: - A refused name has no decoder side effect
+
+    func testRefusedDuplicateNameRegistersNoDecoder() async throws {
+        let resolver = makeResolver()
+        try await resolver.addCellResolve(
+            name: "Vault",
+            cellScope: .template,
+            identityDomain: "private",
+            type: SharedPersistedCell.self
+        )
+
+        do {
+            try await addPersistentResolve("Vault", type: SecondNamespace.CollidingCell.self, to: resolver)
+            XCTFail("A taken endpoint name must be refused")
+        } catch ResolverAuditor.AuditorError.duplicatedEndpointName {
+            // Expected.
+        }
+
+        // The refused type owns no coding name: the other type with the same
+        // unqualified name can still be registered and stored.
+        try await addPersistentResolve("Colliders", type: FirstNamespace.CollidingCell.self, to: resolver)
+        let stored = await resolver.auditor.loadNamedResolve("Colliders")
+        XCTAssertNotNil(stored)
+    }
+
+    func testRefusedDuplicateNameLeavesStrictRegisterFree() async throws {
+        let resolver = makeResolver()
+        try await addPersistentResolve("Shared", type: SharedPersistedCell.self, to: resolver)
+
+        do {
+            try await addPersistentResolve("Shared", type: FirstNamespace.CollidingCell.self, to: resolver)
+            XCTFail("A taken endpoint name must be refused")
+        } catch ResolverAuditor.AuditorError.duplicatedEndpointName {
+            // Expected.
+        }
+
+        let utility = try XCTUnwrap(resolver.tcUtility)
+        XCTAssertNoThrow(try utility.register(
+            name: String(describing: FirstNamespace.CollidingCell.self),
+            type: FirstNamespace.CollidingCell.self
+        ))
+    }
+
+    func testDuplicateNameIsReportedBeforeAMissingUtility() async throws {
+        let resolver = makeResolver(storage: nil)
+        try await resolver.addCellResolve(
+            name: "Existing",
+            cellScope: .template,
+            identityDomain: "private",
+            type: SharedPersistedCell.self
+        )
+
+        do {
+            try await addPersistentResolve("Existing", type: SharedPersistedCell.self, to: resolver)
+            XCTFail("A taken endpoint name must be refused")
+        } catch {
+            // Callers match this error by its description to tolerate a repeat.
+            XCTAssertEqual(String(describing: error), "duplicatedEndpointName")
+        }
+    }
+
+    func testDuplicateNameIsReportedBeforeACodingNameCollision() async throws {
+        let resolver = makeResolver()
+        try await addPersistentResolve("Collider", type: FirstNamespace.CollidingCell.self, to: resolver)
+
+        do {
+            try await addPersistentResolve("Collider", type: SecondNamespace.CollidingCell.self, to: resolver)
+            XCTFail("A taken endpoint name must be refused")
+        } catch {
+            XCTAssertEqual(String(describing: error), "duplicatedEndpointName")
+        }
+    }
+
+    // MARK: - Recorded identity follows the decoder
+
+    func testUpcastMetatypeIsRecordedAsTheTypeItDecodes() throws {
+        let utility = TypedCellUtility(storage: InMemoryTypedCellStorage())
+        let upcast: UpcastBase.Type = UpcastDerived.self
+        let name = String(describing: UpcastDerived.self)
+
+        // Installs a decoder for `UpcastBase`, whatever the variable holds.
+        try utility.register(name: name, type: upcast)
+
+        // The subclass is therefore not registered: accepting it silently
+        // would decode its persisted cells as the superclass.
+        XCTAssertThrowsError(try utility.registerIfNeeded(name: name, type: UpcastDerived.self)) { error in
+            guard case TypedCellUtilityError.duplicatedCodingName = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        // The same static type again is a repeat, not a collision.
+        XCTAssertNoThrow(try utility.registerIfNeeded(name: name, type: upcast))
+        XCTAssertNoThrow(try utility.registerIfNeeded(name: name, type: UpcastBase.self))
+    }
+
+    // MARK: - Concurrent registration
+
+    func testConcurrentFirstRegistrationsOfOneTypeNeverThrow() {
+        let name = String(describing: SharedPersistedCell.self)
+        let failures = FailureCounter()
+
+        for _ in 0..<200 {
+            let utility = TypedCellUtility(storage: InMemoryTypedCellStorage())
+            DispatchQueue.concurrentPerform(iterations: 16) { index in
+                do {
+                    try utility.registerIfNeeded(name: name, type: SharedPersistedCell.self)
+                    try utility.registerIfNeeded(name: "\(name)-\(index)", type: SharedPersistedCell.self)
+                } catch {
+                    failures.increment()
+                }
+                // A load reads the decoder table while others write it.
+                _ = utility.loadTypedEmitCellResult(with: "absent-\(index)")
+            }
+        }
+
+        XCTAssertEqual(failures.value, 0)
+    }
+
+    func testConcurrentPersistentResolvesOfOneTypeAreAllStored() async throws {
+        let resolver = makeResolver()
+        let names = (0..<24).map { "Concurrent\($0)" }
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for name in names {
+                group.addTask {
+                    try await resolver.addCellResolve(
+                        name: name,
+                        cellScope: .template,
+                        persistency: .persistant,
+                        identityDomain: "private",
+                        type: SharedPersistedCell.self
+                    )
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        let stored = await resolver.auditor.namedResolves().map(\.name).sorted()
+        XCTAssertEqual(stored, names.sorted())
+    }
+}
+
+private final class FailureCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
     }
 }
 
