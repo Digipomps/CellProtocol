@@ -271,9 +271,19 @@ actor ResolverAuditor {
     }
     
     func storeNamedResolve(resolve: CellResolve) throws {
+        try storeNamedResolve(resolve: resolve, beforeStore: {})
+    }
+
+    /// Stores the resolve as one step: the name is checked first, then
+    /// `beforeStore` runs, then the resolve is stored. A taken name throws
+    /// before `beforeStore` has any effect, and a throwing `beforeStore`
+    /// leaves no resolve behind. Nothing here suspends, so no other caller
+    /// can take the name in between.
+    func storeNamedResolve(resolve: CellResolve, beforeStore: () throws -> Void) throws {
         if namedCellResolves[resolve.name] != nil {
             throw AuditorError.duplicatedEndpointName
         }
+        try beforeStore()
         CellBase.diagnosticLog("Adding resolve: \(resolve.name)", domain: .resolver)
         namedCellResolves[resolve.name] = resolve
     }
