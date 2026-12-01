@@ -2687,19 +2687,31 @@ public class CellResolver: CellResolverProtocol {
             identityDomain: identityDomain,
             resolver: self
         )
-        try await auditor.storeNamedResolve(resolve: resolve)
-        
+        // Register the decoder first: a failure here must not leave a stored
+        // resolve behind that can never load its persisted cells.
         if persistency == .persistant {
-            if let codableType = type as? Codable.Type {
-                guard let tcUtility = tcUtility else {
-                    throw CellSetupError.missingPersistanceUtility
-                }
-                
-                try tcUtility.register(
-                    name: String(describing: type.self),
-                    type: codableType)
-            }
+            try registerPersistedCellType(type)
         }
+        try await auditor.storeNamedResolve(resolve: resolve)
+    }
+
+    /// Registers the decoder for a persisted cell type under its coding name,
+    /// `String(describing: type)`.
+    ///
+    /// Idempotent: one type may back several persistent resolves, and each
+    /// `addCellResolve` registers it again. Two different types that share a
+    /// coding name still throw, because only one of them could be decoded.
+    /// A type that is not `Codable` has no persisted form and is left alone.
+    public func registerPersistedCellType(_ type: Any.Type) throws {
+        guard let codableType = type as? Codable.Type else {
+            return
+        }
+        guard let tcUtility = tcUtility else {
+            throw CellSetupError.missingPersistanceUtility
+        }
+        try tcUtility.registerIfNeeded(
+            name: String(describing: type),
+            type: codableType)
     }
 
     public func refreshNamedResolveOwnersFromCurrentVault() async {
