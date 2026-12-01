@@ -10,6 +10,9 @@ enum TypedCellUtilityError: Error {
 
 public class TypedCellUtility: TypedCellProtocol {
     private var decoder = CellJSONCoder()
+    /// Guards `decoder`. Registration can run while another thread registers
+    /// or loads, and the coder is a value type with no protection of its own.
+    private let decoderLock = NSLock()
     var storage: CellStorage
     
     required public init(storage: CellStorage) {
@@ -18,6 +21,8 @@ public class TypedCellUtility: TypedCellProtocol {
     
     public func register<T: Codable> (name: String, type: T.Type) throws {
         CellBase.diagnosticLog("TypedCellUtility registering \(name) as \(type)", domain: .lifecycle)
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
         try decoder.register(name: name, type: type)
     }
     
@@ -25,7 +30,17 @@ public class TypedCellUtility: TypedCellProtocol {
     /// the same coding name is a no-op. A different type under a taken name
     /// still throws.
     public func registerIfNeeded<T: Codable> (name: String, type: T.Type) throws {
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
         try decoder.registerIfNeeded(name: name, type: type)
+    }
+
+    /// A copy of the decoder table, taken under the lock. Decoding itself
+    /// runs on the copy, outside the lock.
+    private func decoderSnapshot() -> CellJSONCoder {
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
+        return decoder
     }
 
     private static var utility: TypedCellProtocol? {
@@ -55,7 +70,7 @@ public class TypedCellUtility: TypedCellProtocol {
 
     public func loadTypedEmitCellResult(with uuid: String) -> TypedCellLoadResult {
         do {
-            return .loaded(try storage.loadEmitCell(with: uuid, decoder: decoder))
+            return .loaded(try storage.loadEmitCell(with: uuid, decoder: decoderSnapshot()))
         } catch {
             logLoadFailure(error, location: "uuid:\(uuid)")
             return Self.isMissingStoredCell(error) ? .missing : .unavailable
@@ -71,7 +86,7 @@ public class TypedCellUtility: TypedCellProtocol {
 
     public func loadTypedEmitCellResult(at path: String) -> TypedCellLoadResult {
         do {
-            return .loaded(try storage.loadEmitCell(at: path, decoder: decoder))
+            return .loaded(try storage.loadEmitCell(at: path, decoder: decoderSnapshot()))
         } catch {
             logLoadFailure(error, location: "path:\(path)")
             return Self.isMissingStoredCell(error) ? .missing : .unavailable
