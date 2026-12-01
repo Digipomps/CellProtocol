@@ -22,7 +22,9 @@ public struct CellJSONCoder {
             throw TypedCellUtilityError.duplicatedCodingName
         }
         CellBase.diagnosticLog("CellJSONCoder registering decoder for \(name) as \(type)", domain: .lifecycle)
-        registeredTypes[name] = ObjectIdentifier(type)
+        // `T`, not the metatype value: a subclass metatype passed through a
+        // superclass-typed variable still gets the superclass decoder below.
+        registeredTypes[name] = ObjectIdentifier(T.self)
         decoders[name] = { context in
             try context.container.decode(T.self, forKey: context.key)
         }
@@ -32,7 +34,7 @@ public struct CellJSONCoder {
     /// name. A different type under the same name is still a collision and
     /// throws `duplicatedCodingName`, because only one decoder can own a name.
     mutating func registerIfNeeded<T: Codable> (name: String, type: T.Type) throws {
-        if decoders[name] != nil, registeredTypes[name] == ObjectIdentifier(type) {
+        if decoders[name] != nil, registeredTypes[name] == ObjectIdentifier(T.self) {
             return
         }
         try register(name: name, type: type)
