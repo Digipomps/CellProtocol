@@ -21,6 +21,13 @@ public class TypedCellUtility: TypedCellProtocol {
         try decoder.register(name: name, type: type)
     }
     
+    /// Idempotent form of `register`: registering the same type again under
+    /// the same coding name is a no-op. A different type under a taken name
+    /// still throws.
+    public func registerIfNeeded<T: Codable> (name: String, type: T.Type) throws {
+        try decoder.registerIfNeeded(name: name, type: type)
+    }
+
     private static var utility: TypedCellProtocol? {
         guard let typedCellUtility = CellBase.typedCellUtility else {
             CellBase.diagnosticLog("TypedCellUtility missing from CellBase.typedCellUtility", domain: .lifecycle)
