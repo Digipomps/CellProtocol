@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
+
+import Foundation
+
+// The names a group's two cells share with their callers. Cell keys are
+// relative to the reference label: a surface that references the group cell
+// with label `group` reads `group.state`, and the cell registers `state`.
+// Nothing here names a group: which cells these are is in `GroupNames`.
+
+/// Keys of the cell that holds a group's organization vault. Reference label
+/// `vault`.
+public enum OrganizationVaultCellContract {
+    /// Surface path = `label + "." + key`.
+    public static let label = "vault"
+
+    // Owner proof only. No template grant covers these keys.
+    public static let state = "state"
+    public static let ledger = "ledger"
+    public static let genesis = "genesis"
+    public static let propose = "propose"
+    public static let sign = "sign"
+    public static let ownerOnlyReads: Set<String> = [state, ledger]
+    public static let ownerOnlyMutations: Set<String> = [genesis, propose, sign]
+
+    // Operator template: the node owner, and nobody else.
+    public static let operatorAdmission = "admission.operator"
+    public static let operateState = "operate.state"
+    public static let operateStop = "operate.stop"
+    public static let operateResume = "operate.resume"
+    /// The three grants of the operator template. It reads no owner names,
+    /// roles or journal.
+    public static let operatorKeys: [String] = [operateState, operateStop, operateResume]
+}
+
+/// Keys of the cell the owners of a group act through. Reference label `group`.
+public enum GroupEntityContract {
+    /// Surface path = `label + "." + key`.
+    public static let label = "group"
+
+    // Open before admission. Both require proof of key control.
+    public static let admission = "admission.admitted"
+    public static let describeIdentity = "identity.describe"
+
+    public static let state = "state"
+    public static let log = "log"
+    public static let genesisSeal = "genesis.seal"
+
+    public static let genesisCreate = "genesis.create"
+    public static let proposalCreate = "proposal.create"
+    /// Asks the cell for the single-use nonce an approval or a rejection of
+    /// one proposal must be answered with. Owners only.
+    public static let proposalChallenge = "proposal.challenge"
+    public static let proposalApprove = "proposal.approve"
+    public static let proposalReject = "proposal.reject"
+    public static let ownerPropose = "owner.propose"
+    public static let agreementPropose = "agreement.propose"
+    public static let agreementTemplateSet = "agreement.template.set"
+    public static let roleRevoke = "role.revoke"
+    public static let roleNew = "role.new"
+    public static let newRoleRecipientSet = "newRole.recipient.set"
+    public static let newRoleValidUntilSet = "newRole.validUntil.set"
+    public static let newRoleRoleSet = "newRole.role.set"
+    public static let newRoleCohortSet = "newRole.cohort.set"
+    public static let newRoleSubmit = "newRole.submit"
+    public static let newRoleCancel = "newRole.cancel"
+
+    /// Answered before an Agreement exists.
+    public static let openKeys: [String] = [admission, describeIdentity]
+    /// Granted `r---` by the template.
+    public static let readKeys: [String] = [state, log, genesisSeal]
+    /// Granted `-w--` by the template.
+    public static let writeKeys: [String] = [
+        genesisCreate,
+        proposalCreate,
+        proposalChallenge,
+        proposalApprove,
+        proposalReject,
+        ownerPropose,
+        agreementPropose,
+        agreementTemplateSet,
+        roleRevoke,
+        roleNew,
+        newRoleRecipientSet,
+        newRoleValidUntilSet,
+        newRoleRoleSet,
+        newRoleCohortSet,
+        newRoleSubmit,
+        newRoleCancel,
+    ]
+
+    /// What a purpose a set payload names may end in, after the group's own
+    /// purpose prefix.
+    public static let purposeNames: [String] = [
+        "owns-cells",
+        "vault",
+        "genesis",
+        "owners",
+        "roles",
+        "revoke",
+        "approve",
+        "owner-surface",
+        "ownership-agreement",
+        "owner-onboarding",
+    ]
+
+    /// A set payload may carry `purposeRef`. Anything outside this set is
+    /// refused with `purpose_unknown`. The prefix is the group's own, from
+    /// its definition.
+    public static func acceptedPurposes(prefix: String) -> Set<String> {
+        Set(purposeNames.map { prefix + $0 })
+    }
+
+    public static let unknownPurpose = "purpose://prompt.unknown"
+}
+
+/// Fixed refusal codes. No case carries a value, so nothing from an unverified
+/// snapshot can reach a reader.
+public enum GroupEntityRefusal: String, Codable, Sendable, CaseIterable {
+    case deploymentMissing = "deployment_missing"
+    case cellOwnerUnavailable = "cell_owner_unavailable"
+    case cellOwnerNotExpected = "cell_owner_not_expected"
+    case custodianUnavailable = "custodian_unavailable"
+    case custodianKeyNotExpected = "custodian_key_not_expected"
+    case softwareKeyNotAllowed = "software_key_not_allowed"
+    case snapshotMissing = "snapshot_missing"
+    case snapshotUndecodable = "snapshot_undecodable"
+    case snapshotSchemaUnsupported = "snapshot_schema_unsupported"
+    case sealNotExpected = "seal_not_expected"
+    case credentialTypeNotExpected = "credential_type_not_expected"
+    case policyChainInvalid = "policy_chain_invalid"
+    case journalInvalid = "journal_invalid"
+    case statusListInvalid = "status_list_invalid"
+    case credentialsInvalid = "credentials_invalid"
+    case custodianKeyMismatch = "custodian_key_mismatch"
+    case restoreFailed = "restore_failed"
+    case cellStorageMissing = "cell_storage_missing"
+    case cellStorageUnavailable = "cell_storage_unavailable"
+    case cellRestoreRejected = "cell_restore_rejected"
+    case logUndecodable = "log_undecodable"
+    case vaultBehindGroupLog = "vault_behind_group_log"
+    case vaultUnreachable = "vault_unreachable"
+
+    // Many groups on one node.
+    case groupBindingMismatch = "group_binding_mismatch"
+    case notRegistered = "not_registered"
+    case definitionConflict = "definition_conflict"
+    case vaultBindingMismatch = "vault_binding_mismatch"
+    case storageMissing = "storage_missing"
+    case ledgerUnavailable = "ledger_unavailable"
+    case ledgerInvalid = "ledger_invalid"
+    case keyStoreNotDurable = "key_store_not_durable"
+    case creationClosed = "creation_closed"
+    case creationLimit = "creation_limit"
+    case displayNameTaken = "display_name_taken"
+    case ownerDescriptorLabelDiffers = "owner_descriptor_label_differs"
+    case hostAlreadyAttached = "host_already_attached"
+
+    /// Maps what restoring a vault can throw to a fixed code. The associated
+    /// values of the errors (a schema string, a credential id) are dropped
+    /// here: they come from the stored snapshot. Anything unknown is
+    /// `restore_failed`.
+    public init(_ error: Error) {
+        if let error = error as? OrganizationVaultError {
+            self = Self.code(for: error)
+        } else if let error = error as? OrganizationVaultSnapshotError {
+            self = Self.code(for: error)
+        } else if error is OrganizationGenesisError || error is GovernancePolicyChainError {
+            self = .policyChainInvalid
+        } else if error is Swift.DecodingError {
+            self = .snapshotUndecodable
+        } else {
+            self = .restoreFailed
+        }
+    }
+
+    private static func code(for error: OrganizationVaultError) -> GroupEntityRefusal {
+        switch error {
+        case .custodianKeyMismatch:
+            return .custodianKeyMismatch
+        case .snapshotRefused(let reason):
+            return code(for: reason)
+        case .amendment:
+            return .policyChainInvalid
+        case .proposalForOtherOrganization,
+             .nonceAlreadyUsed,
+             .payloadDoesNotMatchApprovedHash,
+             .summaryDoesNotMatchPayload,
+             .actionClassMismatch,
+             .refused,
+             .unknownCredential,
+             .credentialAlreadyIssued,
+             .credentialNotForThisVault,
+             .signingInProgress,
+             .stateNotStored:
+            return .restoreFailed
+        }
+    }
+
+    private static func code(for error: OrganizationVaultSnapshotError) -> GroupEntityRefusal {
+        switch error {
+        case .unsupportedSchema:
+            return .snapshotSchemaUnsupported
+        case .sealNotExpected:
+            return .sealNotExpected
+        case .credentialTypeNotExpected:
+            return .credentialTypeNotExpected
+        case .journalBroken,
+             .journalEntryNotSignedByCustodian,
+             .journalDoesNotStartAtGenesis,
+             .journalEntryNotBackedByApprovals:
+            return .journalInvalid
+        case .amendmentsDoNotMatchJournal:
+            return .policyChainInvalid
+        case .statusListMissing,
+             .statusListNotSignedByCustodian,
+             .statusListDoesNotMatchJournal:
+            return .statusListInvalid
+        case .credentialNotSignedByCustodian,
+             .credentialsDoNotMatchJournal,
+             .credentialUnderUnknownPolicy:
+            return .credentialsInvalid
+        }
+    }
+}
+
+/// Schemas both cells' Explore contracts use.
+enum GroupEntitySchema {
+    /// A field that is always present and may hold nothing: the stated type,
+    /// or null.
+    static func nullable(_ type: String, description: String? = nil) -> ValueType {
+        ExploreContract.oneOfSchema(
+            options: [ExploreContract.schema(type: type), ExploreContract.schema(type: "null")],
+            description: description
+        )
+    }
+}
