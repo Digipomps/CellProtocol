@@ -676,11 +676,13 @@ class GroupEntityCellTestCase: GroupVaultCellTestCase {
         _ stage: GroupStage,
         to subject: Identity,
         role: String = "student",
+        validUntil: String = "2027-06-30T00:00:00Z",
         approvers: [Identity]? = nil
     ) async throws -> String {
         let deciders = approvers ?? [stage.founder]
         let created = try await createProposal(
-            try roleRequest(subject: subject, role: role), in: stage.group, as: try XCTUnwrap(deciders.first))
+            try roleRequest(subject: subject, role: role, validUntil: validUntil),
+            in: stage.group, as: try XCTUnwrap(deciders.first))
         var last: Object = [:]
         for approver in deciders {
             last = try await decide(created, in: stage.group, as: approver)

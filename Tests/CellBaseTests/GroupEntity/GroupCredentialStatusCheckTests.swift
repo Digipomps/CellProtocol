@@ -14,6 +14,7 @@ import CellBaseTestSupport
 //   no list, or an old one                   testWithoutAFreshListTheAnswerIsUnknown
 //   another anchor or issuer                 testACredentialAskedForUnderAnotherAnchorOrIssuerIsNotValid
 //   not a role credential, or altered        testAnAlteredCredentialOrOneThatIsNotARoleIsNeverValid
+//   expired, or issued after now             testAnExpiredOrNotYetIssuedCredentialIsNeverValid
 final class GroupCredentialStatusCheckTests: GroupHostStartTestCase {
 
     private struct Issued {
@@ -24,10 +25,14 @@ final class GroupCredentialStatusCheckTests: GroupHostStartTestCase {
         var issuerDID: String
     }
 
-    private func issued() async throws -> Issued {
+    /// Far enough ahead that the credentials of this suite are in force
+    /// whenever it runs: the mirror's age counts on the process clock.
+    static let farValidUntil = "2099-06-30T00:00:00Z"
+
+    private func issued(validUntil: String = farValidUntil) async throws -> Issued {
         let stage = try await startStage()
         let ada = try await identity("student:ada")
-        let credentialID = try await issueRoleThroughTheGroup(stage, to: ada)
+        let credentialID = try await issueRoleThroughTheGroup(stage, to: ada, validUntil: validUntil)
         return Issued(
             stage: stage, holder: ada, credentialID: credentialID,
             credential: try await credential(credentialID, of: stage, heldBy: ada),
@@ -60,7 +65,7 @@ final class GroupCredentialStatusCheckTests: GroupHostStartTestCase {
 
         // Another credential of the group stays valid on that list.
         let grace = try await identity("student:grace")
-        let graceID = try await issueRoleThroughTheGroup(issued.stage, to: grace)
+        let graceID = try await issueRoleThroughTheGroup(issued.stage, to: grace, validUntil: Self.farValidUntil)
         let graceCredential = try await credential(graceID, of: issued.stage, heldBy: grace)
         let graceStatus = await check(graceCredential, issued)
         XCTAssertEqual(graceStatus.decision, .valid)
@@ -140,5 +145,50 @@ final class GroupCredentialStatusCheckTests: GroupHostStartTestCase {
         // The unaltered credential is still valid.
         let original = await check(issued.credential, issued)
         XCTAssertEqual(original.decision, .valid)
+    }
+
+    func testAnExpiredOrNotYetIssuedCredentialIsNeverValid() async throws {
+        // A role that ends a minute from now on the process clock, which is
+        // the clock the mirror's age counts on.
+        let ends = Date().addingTimeInterval(60)
+        let until = IdentityLinkProtocolService.iso8601(ends)
+        let issued = try await issued(validUntil: until)
+        XCTAssertEqual(
+            issued.credential.credentialSubject[OrganizationRoleCredential.Field.validUntil], .string(until))
+        let inForce = await check(issued.credential, issued, now: ends.addingTimeInterval(-30))
+        XCTAssertEqual(inForce.decision, .valid)
+
+        // Never revoked, the mirror still fresh: past validUntil it is not
+        // good to act on.
+        let afterEnd = ends.addingTimeInterval(60)
+        let expired = await check(issued.credential, issued, now: afterEnd)
+        XCTAssertEqual(expired.decision, .expired)
+        XCTAssertFalse(expired.isValid)
+        let mirror = await CredentialStatusRegistry.shared.statusDetail(
+            issuerDID: issued.issuerDID, credentialID: issued.credentialID, now: afterEnd)
+        XCTAssertEqual(mirror.decision, .valid, "the mirror alone would have let it through")
+
+        // Asked before the issuer's clock says it was issued, beyond the
+        // allowance for clocks that differ.
+        let early = issued.credential.issuanceDate
+            .addingTimeInterval(-GroupCredentialStatusCheck.issuanceClockAllowance - 60)
+        let notYet = await check(issued.credential, issued, now: early)
+        XCTAssertEqual(notYet.decision, .notYetValid)
+        let withinAllowance = await check(
+            issued.credential, issued,
+            now: issued.credential.issuanceDate.addingTimeInterval(-GroupCredentialStatusCheck.issuanceClockAllowance + 60))
+        XCTAssertNotEqual(withinAllowance.decision, .notYetValid)
+
+        // A bare date ends no later than the day it names begins, in UTC;
+        // anything else is not read, and a credential without a readable
+        // end is not valid.
+        XCTAssertEqual(
+            GroupCredentialStatusCheck.validUntil("2027-06-30"),
+            ISO8601DateFormatter().date(from: "2027-06-30T00:00:00Z"))
+        XCTAssertNil(GroupCredentialStatusCheck.validUntil("30.06.2027"))
+        var unreadable = issued.credential
+        unreadable.credentialSubject[OrganizationRoleCredential.Field.validUntil] = nil
+        let withoutEnd = await check(unreadable, issued, now: ends.addingTimeInterval(-30))
+        XCTAssertNotEqual(withoutEnd.decision, .valid)
     }
 }
