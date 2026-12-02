@@ -9,6 +9,9 @@ import XCTest
 //   seal hash from the definition alone  testExpectedSealHashIsDerivedFromTheDefinitionAlone
 //   strict keys, no operatorKey          testFileWithOperatorKeyOrAnyUnknownKeyIsRefused
 //   every field is checked               testFileThatDoesNotDecodeIsRefused, testEachTextFieldIsChecked
+//   limits bound code points             testLengthLimitsCountCodePointsNotCharacters
+//   invisible and too-new characters     testTextThatShowsNothingOrIsTooNewIsRefused
+//   null is not absent                   testNullIsNotAbsent
 //   one owner = one key                  testDuplicateFoundersAreRefused
 //   group key is not the cell owner      testCustodianAsCellOwnerOrFounderIsRefused
 //   genesis window                       testGenesisIsClosedUnlessTheFileOpensADatedWindow
@@ -53,11 +56,16 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         XCTAssertEqual(loaded, definition)
         XCTAssertEqual(try loaded.expectedSealHash(), expected)
 
-        // The identity vault is not an input: another identity that claims to
-        // be the custodian changes nothing.
-        let replacement = try await identity("another custodian")
+        // The identity vault is not an input: another identity under the
+        // custodian context changes nothing.
+        var replacement = try await identity("another custodian")
         XCTAssertNotEqual(try descriptor(replacement), definition.custodianKey)
+        await identityVault.addIdentity(identity: &replacement, for: definition.anchor.custodianContext)
+        let inVault = await identityVault.identity(for: definition.anchor.custodianContext, makeNewIfNotFound: false)
+        XCTAssertEqual(inVault?.uuid, replacement.uuid)
+        XCTAssertNotEqual(inVault?.uuid, definition.custodianKey.uuid)
         XCTAssertEqual(try definition.expectedSealHash(), expected)
+        XCTAssertEqual(try GroupDefinition(validating: definition.draft).expectedSealHash(), expected)
 
         // Founder signatures are not part of the hash, and the signed seal is
         // the one policy version 1 verifies.
@@ -235,7 +243,11 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             bad["credentialType"] = type
             try assertRefused(.invalidCredentialType, bad)
         }
-        for zone in ["", "Europe/Atlantis"] {
+        // An IANA name as the database writes it, or UTC. An abbreviation or
+        // an offset is not a name every runtime reads the same way.
+        for zone in ["", "Europe/Atlantis", "PST", "CET", "GMT", "GMT+0100", "utc", "europe/oslo", "Europe/", "/Oslo",
+                     "Europe/Oslo ", "Europe//Oslo", "Europe/Os lo", "Európe/Oslo", "1/2",
+                     "America/Argentina/Buenos_Aires/Centro", "A/" + String(repeating: "b", count: 63)] {
             var bad = good
             bad["timeZoneID"] = zone
             try assertRefused(.invalidTimeZone, bad)
@@ -274,6 +286,11 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         var silencedKeyNote = good
         silencedKeyNote["messages"] = ["key.note.software": " "]
         try assertRefused(.invalidMessages(.emptySentence(.keyNoteSoftware)), silencedKeyNote)
+        silencedKeyNote["messages"] = ["key.note.software": "."]
+        try assertRefused(.invalidMessages(.sentenceTooShort(.keyNoteSoftware)), silencedKeyNote)
+        var vaguePreview = good
+        vaguePreview["messages"] = ["new-role.preview": "Confirm routine renewal."]
+        try assertRefused(.invalidMessages(.missingPlaceholder(.newRolePreview)), vaguePreview)
 
         // Keys: a descriptor that names nothing is refused where it stands.
         var emptyKey = descriptorJSON(definition.custodianKey)
@@ -302,6 +319,160 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
     }
 
     // MARK: One owner = one key
+
+    /// Every limit is a number of Unicode scalars. Counted as a reader counts
+    /// characters, a letter with a million combining marks is one.
+    func testLengthLimitsCountCodePointsNotCharacters() async throws {
+        let definition = try makeDefinition(try await makeParties())
+        let mark = "\u{0301}"
+        func marked(_ base: String, scalars: Int) -> String {
+            base + String(repeating: mark, count: scalars - base.unicodeScalars.count)
+        }
+        XCTAssertEqual(marked("A", scalars: 121).count, 1, "one character to a reader")
+        XCTAssertEqual(marked("A", scalars: 121).unicodeScalars.count, 121)
+
+        func verdict(_ change: (inout GroupDefinition.Draft) -> Void) -> GroupDefinitionError? {
+            var draft = definition.draft
+            change(&draft)
+            do {
+                _ = try GroupDefinition(validating: draft)
+                return nil
+            } catch {
+                return error as? GroupDefinitionError
+            }
+        }
+        XCTAssertNil(verdict { $0.displayName = marked("A", scalars: GroupDefinition.maximumDisplayNameLength) })
+        XCTAssertEqual(verdict { $0.displayName = marked("A", scalars: GroupDefinition.maximumDisplayNameLength + 1) }, .invalidDisplayName)
+        XCTAssertEqual(verdict { $0.displayName = marked("A", scalars: 2_000_000) }, .invalidDisplayName)
+
+        XCTAssertNil(verdict { $0.credentialType = marked("T", scalars: GroupDefinition.maximumCredentialTypeLength) })
+        XCTAssertEqual(verdict { $0.credentialType = marked("T", scalars: GroupDefinition.maximumCredentialTypeLength + 1) }, .invalidCredentialType)
+
+        let prefix = GroupDefinition.purposeScheme + "p"
+        XCTAssertNil(verdict { $0.purposePrefix = marked(prefix, scalars: GroupDefinition.maximumPurposePrefixLength) })
+        XCTAssertEqual(verdict { $0.purposePrefix = marked(prefix, scalars: GroupDefinition.maximumPurposePrefixLength + 1) }, .invalidPurposePrefix)
+
+        XCTAssertNil(verdict { $0.custodianKey.uuid = marked("u", scalars: GroupDefinition.maximumKeyUUIDLength) })
+        XCTAssertEqual(
+            verdict { $0.custodianKey.uuid = marked("u", scalars: GroupDefinition.maximumKeyUUIDLength + 1) },
+            .invalidKeyDescriptor(field: "custodianKey"))
+        XCTAssertEqual(
+            verdict { $0.founders[0].uuid = marked("u", scalars: GroupDefinition.maximumKeyUUIDLength + 1) },
+            .invalidKeyDescriptor(field: "founders"))
+
+        // Roles: the id under an open catalogue, the id and label in a closed one.
+        XCTAssertTrue(GroupRoleCatalogue.open.allows(marked("a", scalars: GroupRoleCatalogue.maximumIDLength)))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows(marked("a", scalars: GroupRoleCatalogue.maximumIDLength + 1)))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows(marked("a", scalars: 100_000)))
+        XCTAssertNil(verdict { $0.initialRoles = .closed([GroupRole(id: "a", label: marked("L", scalars: GroupRoleCatalogue.maximumLabelLength))]) })
+        XCTAssertEqual(
+            verdict { $0.initialRoles = .closed([GroupRole(id: "a", label: marked("L", scalars: GroupRoleCatalogue.maximumLabelLength + 1))]) },
+            .invalidRoleCatalogue)
+        XCTAssertEqual(
+            verdict { $0.initialRoles = .closed([GroupRole(id: marked("a", scalars: GroupRoleCatalogue.maximumIDLength + 1), label: "L")]) },
+            .invalidRoleCatalogue)
+
+        // What is accepted is bounded in bytes: four per scalar at most.
+        let longest = try GroupDefinition(validating: {
+            var draft = definition.draft
+            draft.displayName = String(repeating: "\u{1F600}", count: GroupDefinition.maximumDisplayNameLength)
+            return draft
+        }())
+        XCTAssertEqual(longest.displayName.utf8.count, 4 * GroupDefinition.maximumDisplayNameLength)
+    }
+
+    /// The verdict on a text does not depend on which Unicode version the
+    /// runtime carries, and nothing that shows as nothing is let through.
+    func testTextThatShowsNothingOrIsTooNewIsRefused() async throws {
+        let definition = try makeDefinition(try await makeParties())
+        func verdict(_ name: String) -> GroupDefinitionError? {
+            var draft = definition.draft
+            draft.displayName = name
+            do {
+                _ = try GroupDefinition(validating: draft)
+                return nil
+            } catch {
+                return error as? GroupDefinitionError
+            }
+        }
+        // Blank characters that are neither white space nor "format".
+        for blank in ["\u{3164}", "\u{FFA0}", "\u{115F}", "\u{1160}", "\u{2800}", "\u{034F}", "\u{00AD}", "\u{180B}", "\u{FE00}"] {
+            XCTAssertEqual(verdict("Styret" + blank), .invalidDisplayName, blank.debugDescription)
+            XCTAssertEqual(verdict("Sty" + blank + "ret"), .invalidDisplayName, blank.debugDescription)
+            XCTAssertEqual(verdict(blank), .invalidDisplayName, blank.debugDescription)
+            XCTAssertFalse(GroupRoleCatalogue.open.allows("role" + blank), blank.debugDescription)
+        }
+        // Assigned in Unicode 16: refused by a runtime that knows it and by
+        // one that does not. Assigned in 15.0: accepted by both.
+        XCTAssertEqual(verdict("Group \u{1FADC}"), .invalidDisplayName)
+        XCTAssertEqual(verdict("Group \u{1C89}"), .invalidDisplayName)
+        XCTAssertEqual(verdict("Group \u{0378}"), .invalidDisplayName, "never assigned")
+        XCTAssertEqual(verdict("Group \u{E000}"), .invalidDisplayName, "private use")
+        XCTAssertNil(verdict("Group \u{1FAE8}"))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows("role-\u{1FADC}"))
+        XCTAssertTrue(GroupRoleCatalogue.open.allows("role-\u{1FAE8}"))
+
+        // A joiner inside a word is how some scripts are written. In a name
+        // and a label it is let through; in an identifier it is not.
+        let persian = "\u{0645}\u{06CC}\u{200C}\u{062F}\u{0647}\u{062F}"
+        XCTAssertNil(verdict(persian))
+        XCTAssertNil(verdict("I \u{2764}\u{FE0F} groups"))
+        XCTAssertNil(verdict("\u{1F441}\u{FE0F}\u{200D}\u{1F5E8}\u{FE0F} Watch"))
+        for misplaced in ["\u{200C}Styret", "Styret \u{200D}gruppe", "Sty\u{200C}\u{200C}ret", "\u{FE0F}", "\u{200D}"] {
+            XCTAssertEqual(verdict(misplaced), .invalidDisplayName, misplaced.debugDescription)
+        }
+        XCTAssertFalse(GroupRoleCatalogue.open.allows("stu\u{200C}dent"))
+        XCTAssertNoThrow(try GroupRoleCatalogue.closed([GroupRole(id: "a", label: persian)]).validate())
+        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: "a\u{200D}b", label: "A")]).validate())
+        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: "a", label: "A\u{3164}")]).validate())
+        var withJoinerInType = definition.draft
+        withJoinerInType.credentialType = "Role\u{200D}Credential"
+        assertRefused(.invalidCredentialType, withJoinerInType)
+    }
+
+    /// JSON null is never read as "left out": the same bytes are refused as a
+    /// file and as a record, at every level.
+    func testNullIsNotAbsent() async throws {
+        let pinned = try makeDefinition(try await makeParties())
+        let good = definitionJSON(pinned)
+        XCTAssertNoThrow(try GroupDefinition.decode(try jsonData(good)))
+
+        for key in ["genesisOpenUntil", "names", "messages", "displayName", "founders", "initialRoles"] {
+            var bad = good
+            bad[key] = NSNull()
+            try assertRefused(.nullValue, bad)
+        }
+        var openWithNullRoles = good
+        openWithNullRoles["initialRoles"] = ["mode": "open", "roles": NSNull()] as [String: Any]
+        try assertRefused(.nullValue, openWithNullRoles)
+        var nullInFounder = descriptorJSON(pinned.founders[0])
+        nullInFounder["displayName"] = NSNull()
+        var withNullInFounder = good
+        withNullInFounder["founders"] = [nullInFounder]
+        try assertRefused(.nullValue, withNullInFounder)
+        var nullSentence = good
+        nullSentence["messages"] = ["requires.all": NSNull()]
+        try assertRefused(.nullValue, nullSentence)
+        XCTAssertEqual(GroupDefinitionError.nullValue.reasonCode, "null_value")
+
+        // A record: the same verdict as the file, not another one.
+        var recorded = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: try pinned.with(trust: .nodeLedger).canonicalFileData()) as? [String: Any])
+        XCTAssertNoThrow(try GroupDefinition.decodeRecorded(try jsonData(recorded)))
+        recorded["genesisOpenUntil"] = NSNull()
+        let decoders: [(Data) throws -> GroupDefinition] = [
+            { try GroupDefinition.decode($0) }, { try GroupDefinition.decodeRecorded($0) },
+        ]
+        for decode in decoders {
+            XCTAssertThrowsError(try decode(try jsonData(recorded))) { error in
+                XCTAssertEqual(error as? GroupDefinitionError, .nullValue)
+            }
+        }
+        // And the catalogue on its own says the same about the same object.
+        XCTAssertThrowsError(try JSONDecoder().decode(GroupRoleCatalogue.self, from: Data("{\"mode\":\"open\",\"roles\":null}".utf8)))
+        XCTAssertThrowsError(try JSONDecoder().decode(GroupRoleCatalogue.self, from: Data("{\"mode\":\"closed\",\"roles\":null}".utf8)))
+        XCTAssertThrowsError(try JSONDecoder().decode(GroupMessageTable.self, from: Data("{\"requires.all\":null}".utf8)))
+    }
 
     func testDuplicateFoundersAreRefused() async throws {
         let parties = try await makeParties(founderNames: ["kjetil", "petter"])
@@ -431,6 +602,67 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             ]),
             "Informasjonssystemer (Ifi, UiO) bekrefter at Ada er student i kullet H2026, gyldig til 30.06.2027. Beviset kan trekkes tilbake."
         )
+
+        // Every sentence the approved surface shows comes out of the table
+        // as the surface has it: nothing is left for a cell to word.
+        let said = definition.messages
+        let approved: [(String, String)] = [
+            (said.sentence(.templateRolesOneGovernanceAll), "Roller: én eier · Styring: alle eiere"),
+            (said.sentence(.templateAllTwo), "Alt krever to eiere"),
+            (said.sentence(.templateOneAlone), "Én eier alene for alt"),
+            (said.sentence(.templateTwoOfThree), "To av tre eiere for alt"),
+            (said.sentence(.requiresOne), "én eier"),
+            (said.sentence(.requiresTwo), "to eiere"),
+            (said.sentence(.requiresThree), "tre eiere"),
+            (said.sentence(.requiresCount, ["count": "4"]), "4 eiere"),
+            (said.sentence(.requiresAll), "alle eiere"),
+            (said.sentence(.requiresUnknown), "ukjent"),
+            (said.sentence(.policyLabel, ["version": "1", "date": "01.12.2026"]), "Policy v1 · siden 01.12.2026"),
+            (said.sentence(.ownerSince, ["date": "01.12"]), "eier siden 01.12"),
+            (said.sentence(.actionRole), "Gi eller trekke rolle"),
+            (said.sentence(.actionOwner), "Legge til eller fjerne eier"),
+            (said.sentence(.actionAgreement), "Endre eierskapsavtalen"),
+            (said.sentence(.roleValidUntil, ["date": "30.06.2027"]), "gyldig til 30.06.2027"),
+            (said.sentence(.roleGivenBy, ["names": ["kjetil", "petter"].joined(separator: said.sentence(.nameSeparator))]), "gitt av kjetil, petter"),
+            (said.sentence(.identityShort, ["suffix": "A11C"]), "identitet …A11C"),
+            (said.sentence(.holderUnknown), "ukjent"),
+            (said.sentence(.roleStatusActive), "aktiv"),
+            (said.sentence(.roleStatusRevoked), "trukket"),
+            (said.sentence(.rolesCountMany, ["count": "0"]), "0 aktive"),
+            (said.sentence(.rolesCountOne), "1 aktiv"),
+            (said.sentence(.rolesCountMany, ["count": "2"]), "2 aktive"),
+            (said.sentence(.rolesCountWithRevoked, ["active": said.sentence(.rolesCountOne), "count": "3"]), "1 aktiv, 3 trukket"),
+            (["H2026", "gyldig til 30.06.2027"].joined(separator: said.sentence(.detailSeparator)), "H2026 · gyldig til 30.06.2027"),
+            (said.sentence(.proposalTitleRoleIssue), "Gi rolle"),
+            (said.sentence(.proposalTitleRoleRevoke), "Trekk rolle"),
+            (said.sentence(.proposalTitlePolicyAmend), "Endre policy"),
+            (said.sentence(.proposalTitlePolicyAmendVersion, ["version": "2"]), "Endre policy (v2)"),
+            (said.sentence(.proposalExpires, ["date": "08.12.2026"]), "Utløper 08.12.2026."),
+            (said.sentence(.proposalRule, ["rule": "roller", "requires": "én eier", "approved": "0"]), "Regel «roller» krever én eier. 0 har godkjent."),
+            (said.sentence(.journalCreated, ["summary": "S"]), "Forslag: S"),
+            (said.sentence(.journalApproved, ["actor": "kjetil", "summary": "S"]), "Godkjent av kjetil: S"),
+            (said.sentence(.journalRejected, ["actor": "kjetil", "summary": "S"]), "Avvist av kjetil: S"),
+            (said.sentence(.journalExpired, ["summary": "S"]), "Utløpt: S"),
+            (said.sentence(.journalFailed, ["summary": "S"]), "Ikke signert: S"),
+            (said.sentence(.recipientNotFound), "Fant ingen mottaker for denne referansen."),
+            (said.sentence(.recipientResolved, ["label": "Ada", "suffix": "A11C"]), "Ada (identitet …A11C)"),
+            (said.sentence(.newRolePreview, ["group": "G", "who": "Ada", "role": "student", "date": "30.06.2027"]),
+             "G bekrefter at Ada er student, gyldig til 30.06.2027. Beviset kan trekkes tilbake."),
+            (said.sentence(.newRoleRule, ["rule": "roller", "requires": "én eier"]),
+             "Regel «roller» krever én eier. Du godkjenner med passkey, og hvelvet signerer."),
+            (said.sentence(.dateFormat), "dd.MM.yyyy"),
+            (said.sentence(.dayMonthFormat), "dd.MM"),
+            (said.sentence(.dayMonthTimeFormat), "dd.MM HH:mm"),
+        ]
+        for (rendered, expected) in approved {
+            XCTAssertEqual(rendered, expected)
+        }
+        // The journal's time pattern gives what the approved state shows.
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: definition.timeZoneID)
+        formatter.dateFormat = said.sentence(.dayMonthTimeFormat)
+        XCTAssertEqual(formatter.string(from: try XCTUnwrap(ISO8601DateFormatter().date(from: definition.sealedAt))), "01.12 01:00")
 
         // The canonical bytes are one form of the same definition, whatever
         // order and spacing the file had.
@@ -585,6 +817,17 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             slug: "third-group", displayName: "ＩＮＦＯＲＭＡＳＪＯＮＳＳＹＳＴＥＭＥＲ  (ifi,\u{00A0}uio)")
         XCTAssertEqual(first.conflict(with: lookalike), .displayName)
         XCTAssertEqual(GroupDefinitionConflict.displayName.rawValue, "display_name_taken")
+
+        // Case is folded, not just lowered, and what does not show does not
+        // make a name another name.
+        let strasse = try await makeOtherDefinition(slug: "strasse-one", displayName: "Straße")
+        let capitals = try await makeOtherDefinition(slug: "strasse-two", displayName: "STRASSE")
+        XCTAssertEqual(strasse.conflict(with: capitals), .displayName)
+        XCTAssertEqual(capitals.conflict(with: strasse), .displayName)
+        let plain = try await makeOtherDefinition(slug: "styret-one", displayName: "Styret")
+        let joined = try await makeOtherDefinition(slug: "styret-two", displayName: "Sty\u{200C}ret")
+        XCTAssertNotEqual(plain.displayName, joined.displayName)
+        XCTAssertEqual(plain.conflict(with: joined), .displayName)
 
         let found = try XCTUnwrap(GroupDefinition.firstConflict(in: [second, first, lookalike]))
         XCTAssertEqual(found.first, first.anchor)
