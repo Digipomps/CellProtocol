@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "newRole.role.set",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "id": "student"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

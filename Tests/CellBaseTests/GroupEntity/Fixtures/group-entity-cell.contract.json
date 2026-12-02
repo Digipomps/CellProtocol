@@ -1,0 +1,400 @@
+{
+  "version": 2,
+  "status": "Built in CellBase (CellProtocol). The cell's name, its owner and its purposes are group data, so the file states them as placeholders: `$groupCellName` is the group cell name of the group's definition, `$ownerContext` its owner identity context and `$purposePrefix` its purpose prefix.",
+  "lastVerifiedAgainstCode": "GroupEntityContractFixtureTests.testContractFileMatchesTheExploreManifest",
+  "cell": {
+    "endpoint": "cell:///$groupCellName",
+    "module": "CellBase (CellProtocol)",
+    "name": "$groupCellName",
+    "ownerIdentityDomain": "$ownerContext",
+    "persistancy": "persistant",
+    "scope": "scaffoldUnique",
+    "sourceFile": "Sources/CellBase/Organization/GroupEntity/GroupEntityCell.swift",
+    "type": "GroupEntityCell"
+  },
+  "responsibility": "The cell a group's owners act through: genesis, proposals, each owner's decision with fresh authentication over a nonce the cell issues, the group's role catalogue, and the group's own log. It signs nothing itself; the group's vault cell signs when the governance rule is met. A holder reads their own credentials.",
+  "referenceLabel": "group",
+  "referenceLabelExample": "group.state.owners → GroupEntityCell.get(\"state.owners\")",
+  "binding": "The cell finds its group at every access in the table of its own resolver, by the fingerprint of its proven owner key, and only as the cell the host recorded as the group cell. Before every call into the vault it holds the cell at the vault's name to the UUID and the owner the host recorded.",
+  "accessKinds": {
+    "open": "Answered before an Agreement exists, after proof of key control.",
+    "agreement": "Requires a signed Agreement from the cell's template, and that the requester is still an owner of the group at every call. The cell's own owner identity does not get in with owner proof.",
+    "flow": "The feed follows the same rule as the keys: a signed Agreement with the feed grant, and ownership is asked again before each event is delivered. An owner removed by an amendment hears no more."
+  },
+  "agreementTemplate": {
+    "admission": "automaticWhenConditionsMet",
+    "conditions": [
+      {
+        "expectedValue": true,
+        "keypath": "target.admission.admitted"
+      }
+    ],
+    "grants": [
+      {
+        "keypath": "agreement.propose",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "agreement.template.set",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "catalogue.propose",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "feed",
+        "permission": "r---"
+      },
+      {
+        "keypath": "genesis.create",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "genesis.seal",
+        "permission": "r---"
+      },
+      {
+        "keypath": "log",
+        "permission": "r---"
+      },
+      {
+        "keypath": "newRole.cancel",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "newRole.cohort.set",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "newRole.recipient.set",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "newRole.role.set",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "newRole.submit",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "newRole.validUntil.set",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "owner.propose",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "proposal.approve",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "proposal.challenge",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "proposal.create",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "proposal.reject",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "role.new",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "role.revoke",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "state",
+        "permission": "r---"
+      }
+    ]
+  },
+  "get": [
+    {
+      "access": "open",
+      "keypath": "admission.admitted",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "bool"
+    },
+    {
+      "access": "open",
+      "keypath": "credentials.mine",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "keypath": "genesis.seal",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "open",
+      "keypath": "identity.describe",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "keypath": "log",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "keypath": "state",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    }
+  ],
+  "set": [
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "agreement.propose",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "agreement.template.set",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "catalogue.propose",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "genesis.create",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "newRole.cancel",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "newRole.cohort.set",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "newRole.recipient.set",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "newRole.role.set",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "newRole.submit",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "newRole.validUntil.set",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "owner.propose",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "proposal.approve",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "proposal.challenge",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "proposal.create",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "proposal.reject",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "role.new",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "role.revoke",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    }
+  ],
+  "acceptedPurposes": [
+    "$purposePrefixapprove",
+    "$purposePrefixgenesis",
+    "$purposePrefixowner-onboarding",
+    "$purposePrefixowner-surface",
+    "$purposePrefixowners",
+    "$purposePrefixownership-agreement",
+    "$purposePrefixowns-cells",
+    "$purposePrefixrevoke",
+    "$purposePrefixroles",
+    "$purposePrefixvault"
+  ],
+  "stateFields": {
+    "refused": [
+      "keyNote",
+      "keyNoteCode",
+      "phase",
+      "refusal"
+    ],
+    "testHostOnly": [
+      "testHost"
+    ]
+  },
+  "flowTopics": [
+    "group.genesis.created",
+    "group.proposal.approved",
+    "group.proposal.created",
+    "group.proposal.expired",
+    "group.proposal.failed",
+    "group.proposal.rejected",
+    "group.proposal.signed"
+  ],
+  "refusalCodes": [
+    "catalogue_invalid",
+    "cell_owner_not_expected",
+    "cell_owner_unavailable",
+    "cell_restore_rejected",
+    "cell_storage_missing",
+    "cell_storage_unavailable",
+    "creation_closed",
+    "creation_limit",
+    "credential_type_not_expected",
+    "credentials_invalid",
+    "custodian_key_mismatch",
+    "custodian_key_not_expected",
+    "custodian_unavailable",
+    "definition_conflict",
+    "deployment_missing",
+    "display_name_taken",
+    "group_binding_mismatch",
+    "host_already_attached",
+    "journal_invalid",
+    "key_store_not_durable",
+    "ledger_invalid",
+    "ledger_unavailable",
+    "log_undecodable",
+    "not_registered",
+    "owner_descriptor_label_differs",
+    "policy_chain_invalid",
+    "restore_failed",
+    "seal_not_expected",
+    "snapshot_missing",
+    "snapshot_schema_unsupported",
+    "snapshot_undecodable",
+    "software_key_not_allowed",
+    "status_list_invalid",
+    "storage_missing",
+    "vault_behind_group_log",
+    "vault_binding_mismatch",
+    "vault_unreachable"
+  ],
+  "fixtures": {
+    "positive": "contract/positive/",
+    "negative": "contract/negative/",
+    "format": "{cell, key, method, requester, payload, expect, reasonCode, given}; see README.md"
+  }
+}

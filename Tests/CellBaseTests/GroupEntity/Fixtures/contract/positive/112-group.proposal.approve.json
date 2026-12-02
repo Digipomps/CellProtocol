@@ -1,0 +1,14 @@
+{
+  "cell": "group",
+  "key": "proposal.approve",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "proposalID": "$proposalID",
+    "approvalJSON": "$approvalJSON:approve",
+    "purposeRef": "purpose://candidate.informasjonssystemer-gruppeentitet.approve"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

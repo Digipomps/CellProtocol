@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "catalogue.propose",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "mode": "some"
+  },
+  "expect": "refused",
+  "reasonCode": "mode_invalid",
+  "given": "ready"
+}

@@ -1,0 +1,16 @@
+{
+  "cell": "group",
+  "key": "proposal.create",
+  "method": "set",
+  "requester": "secondFounder",
+  "payload": {
+    "kind": "role.issue",
+    "subject": "$descriptor:researcher",
+    "role": "researcher",
+    "cohort": "MasterHAVEN26",
+    "validUntil": "2027-06-30T00:00:00Z"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

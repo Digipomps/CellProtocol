@@ -1,0 +1,13 @@
+{
+  "cell": "group",
+  "key": "proposal.challenge",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "proposalID": "$proposalID",
+    "decision": "approve"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

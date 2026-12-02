@@ -53,8 +53,10 @@ final class GroupEntityContractTests: XCTestCase {
             XCTAssertNotNil(code.rawValue.range(of: "^[a-z_]+$", options: .regularExpression), code.rawValue)
         }
         XCTAssertEqual(Set(GroupEntityRefusal.allCases.map(\.rawValue)).count, GroupEntityRefusal.allCases.count)
-        // 23 from the two-cell design and 13 for many groups on one node.
-        XCTAssertEqual(GroupEntityRefusal.allCases.count, 36)
+        // 23 from the two-cell design, 13 for many groups on one node and
+        // one for the role catalogue the owners decide.
+        XCTAssertEqual(GroupEntityRefusal.allCases.count, 37)
+        XCTAssertEqual(GroupEntityRefusal.catalogueInvalid.rawValue, "catalogue_invalid")
     }
 
     /// Design §3.3: each new code is a fixed string and carries nothing from
@@ -99,12 +101,14 @@ final class GroupEntityContractTests: XCTestCase {
         // No key repeats the label: the surface path is label + "." + key.
         let groupKeys = GroupEntityContract.openKeys + GroupEntityContract.readKeys + GroupEntityContract.writeKeys
         XCTAssertEqual(Set(groupKeys).count, groupKeys.count)
-        // The 20 keys the cells had before the move, and the nonce key.
-        XCTAssertEqual(groupKeys.count, 21)
+        // The 20 keys the cells had before the move, the nonce key, the
+        // holder's own credentials and the catalogue proposal.
+        XCTAssertEqual(groupKeys.count, 23)
         for key in groupKeys {
             XCTAssertFalse(key.hasPrefix(GroupEntityContract.label + "."), key)
         }
-        XCTAssertEqual(GroupEntityContract.openKeys, ["admission.admitted", "identity.describe"])
+        XCTAssertEqual(GroupEntityContract.openKeys, ["admission.admitted", "identity.describe", "credentials.mine"])
+        XCTAssertTrue(GroupEntityContract.writeKeys.contains("catalogue.propose"))
         XCTAssertEqual(GroupEntityContract.readKeys, ["state", "log", "genesis.seal"])
         XCTAssertTrue(GroupEntityContract.writeKeys.contains("proposal.approve"))
         XCTAssertTrue(GroupEntityContract.writeKeys.contains("proposal.reject"))

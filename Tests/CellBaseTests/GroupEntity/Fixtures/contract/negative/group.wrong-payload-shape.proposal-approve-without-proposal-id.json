@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "proposal.approve",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "approvalJSON": "$data:{}"
+  },
+  "expect": "refused",
+  "reasonCode": "proposalID_missing",
+  "given": "ready"
+}

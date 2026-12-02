@@ -148,6 +148,7 @@
     "vault.operate.stopped"
   ],
   "refusalCodes": [
+    "catalogue_invalid",
     "cell_owner_not_expected",
     "cell_owner_unavailable",
     "cell_restore_rejected",

@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "role.revoke",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "id": "$credentialID"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

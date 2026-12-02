@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "agreement.template.set",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "id": "all-two"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

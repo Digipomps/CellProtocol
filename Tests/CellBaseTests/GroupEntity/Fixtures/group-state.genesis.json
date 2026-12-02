@@ -1,0 +1,122 @@
+{
+  "agreement": [
+    {
+      "action": "Gi eller trekke rolle",
+      "actionCode": "action.role",
+      "requires": "én eier",
+      "requiresCode": "requires.one"
+    },
+    {
+      "action": "Legge til eller fjerne eier",
+      "actionCode": "action.owner",
+      "requires": "alle eiere",
+      "requiresCode": "requires.all"
+    },
+    {
+      "action": "Endre eierskapsavtalen",
+      "actionCode": "action.agreement",
+      "requires": "alle eiere",
+      "requiresCode": "requires.all"
+    }
+  ],
+  "agreementTemplates": [
+    {
+      "id": "roles-one-governance-all",
+      "label": "Roller: én eier · Styring: alle eiere",
+      "labelCode": "agreement.template.roles-one-governance-all"
+    },
+    {
+      "id": "all-two",
+      "label": "Alt krever to eiere",
+      "labelCode": "agreement.template.all-two"
+    },
+    {
+      "id": "one-alone",
+      "label": "Én eier alene for alt",
+      "labelCode": "agreement.template.one-alone"
+    },
+    {
+      "id": "two-of-three",
+      "label": "To av tre eiere for alt",
+      "labelCode": "agreement.template.two-of-three"
+    }
+  ],
+  "anchor": "entity:ifi-informasjonssystemer",
+  "catalogue": {
+    "mode": "closed",
+    "roles": [
+      {
+        "id": "student",
+        "label": "Student"
+      },
+      {
+        "id": "researcher",
+        "label": "Forsker (researcher)"
+      },
+      {
+        "id": "supervisor",
+        "label": "Veileder (supervisor)"
+      }
+    ],
+    "version": 0
+  },
+  "genesisOpen": true,
+  "hasProposals": false,
+  "journal": [
+    {
+      "what": "Tom statusliste ved opprettelsen",
+      "whatCode": null,
+      "when": "01.12 01:00"
+    }
+  ],
+  "keyIsExportable": true,
+  "keyKind": "software-test",
+  "keyNote": "Testnøkkel på staging: gruppenøkkelen ligger i programvare i hvelvet til KMS finnes.",
+  "keyNoteCode": "key.note.software",
+  "newRole": {
+    "cohorts": [],
+    "preview": "",
+    "previewCode": null,
+    "recipient": "",
+    "recipientResolved": "",
+    "roles": [
+      {
+        "id": "student",
+        "label": "Student"
+      },
+      {
+        "id": "researcher",
+        "label": "Forsker (researcher)"
+      },
+      {
+        "id": "supervisor",
+        "label": "Veileder (supervisor)"
+      }
+    ],
+    "rule": "Regel «roller» krever én eier. Du godkjenner med passkey, og hvelvet signerer.",
+    "ruleCode": "new-role.rule",
+    "selectedCohort": null,
+    "selectedRole": null,
+    "validUntil": ""
+  },
+  "owners": [
+    {
+      "id": "<founder uuid>",
+      "name": "kjetil",
+      "since": "eier siden 01.12",
+      "sinceCode": "owner.since"
+    }
+  ],
+  "phase": "ready",
+  "policyLabel": "Policy v1 · siden 01.12.2026",
+  "policyLabelCode": "policy.label",
+  "proposals": [],
+  "roles": [],
+  "rolesCount": "0 aktive",
+  "rolesCountCode": "roles.count.many",
+  "sealHash": "<sealHash>",
+  "selectedTemplate": "roles-one-governance-all",
+  "stopped": false,
+  "testHost": true,
+  "trustTier": "pinned"
+}

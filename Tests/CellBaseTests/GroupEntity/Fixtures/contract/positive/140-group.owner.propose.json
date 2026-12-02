@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "owner.propose",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "subject": "$descriptor:newOwner"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

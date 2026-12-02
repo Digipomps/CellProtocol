@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "genesis.create",
+  "method": "set",
+  "requester": "founder",
+  "payload": [
+    "$sealHash"
+  ],
+  "expect": "refused",
+  "reasonCode": "payload_not_an_object",
+  "given": "awaitingGenesis"
+}

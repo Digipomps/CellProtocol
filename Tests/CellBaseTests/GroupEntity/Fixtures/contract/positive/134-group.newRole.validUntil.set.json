@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "newRole.validUntil.set",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "value": "30.06.2027"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}
