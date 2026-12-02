@@ -16,8 +16,10 @@ import CellBaseTestSupport
 //   no list lands inside performIfValid       testNoStatusListLandsBetweenTheDecisionAndTheWrite
 //   inside an Agreement condition             testTheCheckAnswersAnAgreementConditionForTheContextsRequester
 //   the condition an Agreement carries        testAGroupRoleConditionInAnAgreementIsMetOnlyByAValidRoleOfTheGroup
+//   only where the node owner lists the group testAGroupRoleConditionIsMetOnlyWhileTheNodeOwnerListsTheGroupForItsContext
+//   a condition it cannot check, and its JSON testAGroupRoleConditionThatCannotBeCheckedIsNoAuthorization
 //   an actor writes its own state in the fence testAnActorWritesItsOwnStateInsideTheFence
-final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
+final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
 
     private struct Issued {
         var stage: GroupStage
@@ -47,6 +49,46 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
             revokeRequest([issued.credentialID]), in: issued.stage.group, as: issued.stage.founder)
         let decided = try await decide(revoke, in: issued.stage.group, as: issued.stage.founder)
         XCTAssertEqual(decided[Proposal.status], .string("signed"))
+    }
+
+    /// A consumer cell the node's resolver hosts, so a `GroupRoleCondition`
+    /// on it reaches the node's TrustedIssuers.
+    private func hostedConsumer(_ name: String = "Consumer") async throws -> GeneralCell {
+        let owner = try await identity("consumer:owner")
+        let consumer = await GeneralCell(owner: owner)
+        try await resolver.registerNamedEmitCell(name: name, emitCell: consumer, scope: .scaffoldUnique, identity: owner)
+        XCTAssertTrue(consumer.owningResolver === resolver)
+        return consumer
+    }
+
+    /// Makes `CellBase.defaultCellResolver` a resolver where each holder's
+    /// identity holds `credential` at `claims.<path>`, as an identity's own
+    /// entity anchor would. The previous resolver is put back after the
+    /// test.
+    private func presentAt(_ path: String, _ holders: [(Identity, VCClaim)]) async throws {
+        let previousResolver = CellBase.defaultCellResolver
+        addTeardownBlock { CellBase.defaultCellResolver = previousResolver }
+        let identities = MockCellResolver()
+        CellBase.defaultCellResolver = identities
+        for (holder, credential) in holders {
+            let anchor = TestEmitCell(owner: holder, uuid: "entity-anchor-\(UUID().uuidString)")
+            _ = try await anchor.set(
+                keypath: "claims.\(path)", value: .verifiableCredential(credential), requester: holder)
+            try await identities.registerNamedEmitCell(
+                name: "EntityAnchor", emitCell: anchor, scope: .identityUnique, identity: holder)
+        }
+    }
+
+    /// The node owner lists the issued group for `context`, for the role
+    /// `student`.
+    private func listGroup(_ issued: Issued, for context: String) async throws {
+        let listed = try await directorySet(GroupDirectoryContract.trustList, [
+            DirectoryField.anchorID: .string(issued.requirement.anchor.id),
+            DirectoryField.contextID: .string(context),
+            DirectoryField.claimPath: .string("credentialSubject.role"),
+            DirectoryField.expectedValue: .string("student"),
+        ], as: nodeOwner)
+        XCTAssertEqual(listed[DirectoryField.issuerDID], .string(issued.requirement.issuerDID))
     }
 
     /// A list of the group, signed by its custodian, that revokes `revoked`.
@@ -302,13 +344,15 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
         let keypath = "identity.claims.group_student"
         let condition = GroupRoleCondition(
             name: "consumer.student", anchor: requirement.anchor, issuerDID: requirement.issuerDID,
-            role: "student", credentialType: requirement.credentialType, credentialKeypath: keypath)
+            role: "student", credentialType: requirement.credentialType, credentialKeypath: keypath,
+            trustContextID: "consumer.student")
         XCTAssertEqual(condition.requirement, requirement)
+        XCTAssertNil(condition.fault)
 
         // An Agreement carries it, and it comes back from the Agreement's
         // JSON as itself.
-        let consumerOwner = try await identity("consumer:owner")
-        let template = Agreement(owner: consumerOwner)
+        let consumer = try await hostedConsumer()
+        let template = Agreement(owner: consumer.storedOwnerIdentity)
         template.conditions = []
         try template.addCondition(condition)
         let decoded = try JSONDecoder().decode(Agreement.self, from: try JSONEncoder().encode(template))
@@ -317,7 +361,6 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
 
         // A template admits automatically on it, but not on one that names
         // no group it can check.
-        let consumer = await GeneralCell(owner: consumerOwner)
         XCTAssertTrue(consumer.isAuthorizationEnforcingCondition(condition))
         var noAnchor = condition
         noAnchor.organizationAnchorID = "not-an-anchor"
@@ -325,20 +368,17 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
         var notTheRequesters = condition
         notTheRequesters.credentialKeypath = "target.claims.group_student"
         XCTAssertFalse(consumer.isAuthorizationEnforcingCondition(notTheRequesters))
+        var noContext = condition
+        noContext.trustContextID = " "
+        XCTAssertFalse(consumer.isAuthorizationEnforcingCondition(noContext))
+
+        // The node owner lists the group for the condition's context.
+        try await registerTrustedIssuers()
+        try await listGroup(issued, for: "consumer.student")
 
         // The credential is read from the requester's own identity.
-        let previousResolver = CellBase.defaultCellResolver
-        defer { CellBase.defaultCellResolver = previousResolver }
-        let identities = MockCellResolver()
-        CellBase.defaultCellResolver = identities
         let grace = try await identity("student:grace")
-        for holder in [issued.holder, grace] {
-            let anchor = TestEmitCell(owner: holder, uuid: "entity-anchor-\(UUID().uuidString)")
-            _ = try await anchor.set(
-                keypath: "claims.group_student", value: .verifiableCredential(issued.credential), requester: holder)
-            try await identities.registerNamedEmitCell(
-                name: "EntityAnchor", emitCell: anchor, scope: .identityUnique, identity: holder)
-        }
+        try await presentAt("group_student", [(issued.holder, issued.credential), (grace, issued.credential)])
         func state(_ condition: GroupRoleCondition, for requester: Identity?) async -> ConditionState {
             await condition.isMet(context: ConnectContext(source: nil, target: consumer, identity: requester))
         }
@@ -356,15 +396,15 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
         let byNobody = await state(condition, for: nil)
         XCTAssertEqual(byNobody, .unresolved)
         // Another role, an anchor that is no anchor, a keypath that is not
-        // the requester's own.
+        // the requester's own, no trust context.
         var supervisor = condition
         supervisor.role = "supervisor"
         let asSupervisor = await state(supervisor, for: issued.holder)
         XCTAssertEqual(asSupervisor, .unresolved)
-        let withNoAnchor = await state(noAnchor, for: issued.holder)
-        XCTAssertEqual(withNoAnchor, .unresolved)
-        let fromTarget = await state(notTheRequesters, for: issued.holder)
-        XCTAssertEqual(fromTarget, .unresolved)
+        for (what, faulty) in [("no anchor", noAnchor), ("not the requester's", notTheRequesters), ("no context", noContext)] {
+            let faultyState = await state(faulty, for: issued.holder)
+            XCTAssertEqual(faultyState, .unresolved, what)
+        }
 
         // The list the node mirrors for the issuer must be this group's:
         // ProvedClaimCondition does not look at that, this condition does.
@@ -383,6 +423,111 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
             issued, sequence: try XCTUnwrap(current.sequence) + 2, revoked: [issued.credentialID]))
         let afterRevocation = await state(condition, for: issued.holder)
         XCTAssertEqual(afterRevocation, .unresolved)
+    }
+
+    /// The condition is bound to the node owner's trust: a group the
+    /// consumer names is relied on only while the node owner lists its
+    /// issuer for the condition's context with `trust.list`. Without
+    /// TrustedIssuers, unlisted, listed for another context, and delisted
+    /// it is refused; the group check alone passes all along.
+    func testAGroupRoleConditionIsMetOnlyWhileTheNodeOwnerListsTheGroupForItsContext() async throws {
+        let issued = try await issued()
+        let requirement = issued.requirement
+        let condition = GroupRoleCondition(
+            name: "house.students", anchor: requirement.anchor, issuerDID: requirement.issuerDID,
+            role: "student", credentialType: requirement.credentialType,
+            credentialKeypath: "identity.claims.house_student", trustContextID: "house.students")
+        let consumer = try await hostedConsumer()
+        try await presentAt("house_student", [(issued.holder, issued.credential)])
+        func decision(on target: GeneralCell? = nil) async -> GroupCredentialStatusDecision {
+            await condition.status(
+                context: ConnectContext(source: nil, target: target ?? consumer, identity: issued.holder)).decision
+        }
+        func met() async -> ConditionState {
+            await condition.isMet(context: ConnectContext(source: nil, target: consumer, identity: issued.holder))
+        }
+        let groupCheck = await GroupCredentialStatusCheck.check(
+            issued.credential, presentedBy: issued.holder, requirement: requirement)
+        XCTAssertEqual(groupCheck.decision, .valid, "the premise: the role itself is good")
+
+        // No TrustedIssuers on the node: closed.
+        let withoutIssuers = await decision()
+        XCTAssertEqual(withoutIssuers, .notTrustedByNode)
+        let closed = await met()
+        XCTAssertEqual(closed, .unresolved)
+
+        // TrustedIssuers, and the group not listed.
+        let trusted = try await registerTrustedIssuers()
+        let unlisted = await decision()
+        XCTAssertEqual(unlisted, .notTrustedByNode, "a group the node owner never listed")
+
+        // Listed, for another context only.
+        try await listGroup(issued, for: "library.students")
+        let elsewhere = await decision()
+        XCTAssertEqual(elsewhere, .notTrustedByNode, "a listing for another context counted here")
+
+        // Listed for this context.
+        try await listGroup(issued, for: "house.students")
+        let listed = await decision()
+        XCTAssertEqual(listed, .valid)
+        let open = await met()
+        XCTAssertEqual(open, .met)
+
+        // A target no resolver hosts has no node whose owner lists anything.
+        let unhosted = await GeneralCell(owner: try await identity("consumer:unhosted"))
+        let nowhere = await decision(on: unhosted)
+        XCTAssertEqual(nowhere, .notTrustedByNode)
+
+        // Delisted from this context, still listed for the other.
+        _ = try await trusted.set(keypath: "trustedIssuers.issuer.upsert", value: .object([
+            "issuerId": .string(requirement.issuerDID), "displayName": .string("Delisted here"),
+            "issuerKind": .string("organization"), "baseWeight": .float(1.0),
+            "contexts": .list([.string("library.students")]), "status": .string("active"),
+        ]), requester: nodeOwner)
+        let delisted = await decision()
+        XCTAssertEqual(delisted, .notTrustedByNode, "a delisting did not take effect")
+        let closedAgain = await met()
+        XCTAssertEqual(closedAgain, .unresolved)
+    }
+
+    /// A condition with a fault is no authorization, and an Agreement whose
+    /// `groupRole` condition carries no trust context does not decode.
+    func testAGroupRoleConditionThatCannotBeCheckedIsNoAuthorization() async throws {
+        let anchor = try GroupAnchor(slug: "some-group")
+        let good = GroupRoleCondition(
+            name: "c", anchor: anchor, issuerDID: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+            role: "staff", credentialKeypath: "identity.claims.staff", trustContextID: "c")
+        XCTAssertNil(good.fault)
+        var faults: [GroupRoleConditionFault: GroupRoleCondition] = [:]
+        var condition = good
+        condition.organizationAnchorID = "Not An Anchor"
+        faults[.invalidAnchor] = condition
+        condition = good
+        condition.issuerDID = "did:web:example.org"
+        faults[.issuerNotDIDKey] = condition
+        condition = good
+        condition.role = ""
+        faults[.roleMissing] = condition
+        condition = good
+        condition.credentialKeypath = "source.claims.staff"
+        faults[.keypathNotRequesters] = condition
+        condition = good
+        condition.trustContextID = ""
+        faults[.trustContextMissing] = condition
+        XCTAssertEqual(Set(faults.keys), Set(GroupRoleConditionFault.allCases))
+        let cell = await GeneralCell(owner: try await identity("consumer:faults"))
+        XCTAssertTrue(cell.isAuthorizationEnforcingCondition(good))
+        for (fault, faulty) in faults {
+            XCTAssertEqual(faulty.fault, fault)
+            XCTAssertNil(faulty.requirement, fault.rawValue)
+            XCTAssertFalse(cell.isAuthorizationEnforcingCondition(faulty), fault.rawValue)
+        }
+
+        var object = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: try JSONEncoder().encode(good)) as? [String: Any])
+        object["trustContextID"] = nil
+        XCTAssertThrowsError(try JSONDecoder().decode(
+            GroupRoleCondition.self, from: try JSONSerialization.data(withJSONObject: object)))
     }
 
     func testAnActorWritesItsOwnStateInsideTheFence() async throws {
