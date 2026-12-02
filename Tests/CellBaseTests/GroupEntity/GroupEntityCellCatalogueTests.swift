@@ -106,6 +106,69 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         _ = try await createProposal(try roleRequest(subject: ada, role: "anything"), in: stage.group, as: founder)
     }
 
+    func testOfTwoCatalogueProposalsForOneVersionOnlyTheFirstDecidedApplies() async throws {
+        let stage = try await makeGroupStage()
+        let founder = stage.founder
+        let wider = try await proposeCatalogue(catalogueRequest(widened), in: stage.group, as: founder)
+        let narrower = try await proposeCatalogue(
+            catalogueRequest([("student", "Student")]), in: stage.group, as: founder)
+
+        let first = try await decide(narrower, in: stage.group, as: founder)
+        XCTAssertEqual(first[Proposal.status], .string("signed"))
+        XCTAssertEqual(first[Proposal.resultRef], .string("1"))
+        // The other was proposed over the catalogue the first replaced: it
+        // expires at the next call, and is never applied over it.
+        await assertGroupError(.refused("proposal_expired"), "a decision on the other proposal") {
+            try await self.decide(wider, in: stage.group, as: founder)
+        }
+        let log = try await groupLog(stage.group, as: founder)
+        let record = try XCTUnwrap(rows(log[Proposal.records]).first {
+            $0[Proposal.proposalID] == .string(wider.proposalID)
+        })
+        XCTAssertEqual(record[Proposal.status], .string("expired"))
+        XCTAssertEqual(record[Proposal.statusReason], .string("catalogue_changed"))
+        let current = try await catalogue(stage.group, as: founder)
+        XCTAssertEqual(current["version"], .integer(1))
+        XCTAssertEqual(rows(current[Proposal.roles]).map { $0["id"] }, [.string("student")])
+        let ada = try await identity("student:ada")
+        await assertGroupError(.invalidPayload("role_unknown"), "a role the first decision took out") {
+            try await self.createProposal(try self.roleRequest(subject: ada, role: "researcher"), in: stage.group, as: founder)
+        }
+    }
+
+    func testACatalogueProposalIsTheOwnersAndMustBeACatalogue() async throws {
+        let stage = try await makeGroupStage()
+        let founder = stage.founder
+        let cases: [(Object, String)] = [
+            ([Proposal.mode: .string("half-open")], "mode_invalid"),
+            ([Proposal.mode: .integer(1)], "mode_invalid"),
+            ([Proposal.mode: .string("closed")], "roles_missing"),
+            ([Proposal.roles: .list([.string("student")])], "catalogue_invalid"),
+            ([Proposal.mode: .string("open"), Proposal.roles: .list([])], "catalogue_invalid"),
+            (catalogueRequest([("student", "Student"), ("student", "Student igjen")]), "catalogue_invalid"),
+            (catalogueRequest([(" student", "Student")]), "catalogue_invalid"),
+        ]
+        for (payload, code) in cases {
+            await assertGroupError(.invalidPayload(code), "catalogue.propose with \(payload)") {
+                try await self.proposeCatalogue(payload, in: stage.group, as: founder)
+            }
+        }
+        // Someone who is not an owner proposes nothing, whatever the payload.
+        let stranger = try await identity("stranger:eve")
+        do {
+            _ = try await stage.group.set(
+                keypath: GroupEntityContract.cataloguePropose, value: .object(catalogueRequest(widened)),
+                requester: stranger)
+            XCTFail("a stranger proposed a catalogue")
+        } catch CellAuthorizationError.denied(let decision) {
+            XCTAssertEqual(decision.reasonCode, "agreement_or_proof_required")
+        }
+        let log = try await storedLog(of: stage.group)
+        XCTAssertFalse(log.records.contains {
+            GroupEntityCell.isCatalogue($0.proposal, anchorID: stage.definition.anchor.id)
+        }, "a refused catalogue proposal was recorded")
+    }
+
     func testACatalogueThatDoesNotVerifyRefusesTheGroup() async throws {
         let stage = try await makeGroupStage()
         let founder = stage.founder
@@ -307,8 +370,12 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         }
         let credential = try XCTUnwrap(try JSONSerialization.jsonObject(with: json) as? [String: Any])
         XCTAssertEqual(credential["id"] as? String, credentialID)
-        let graces = try await mine(grace)
-        XCTAssertEqual(graces, [])
+        // Someone who holds nothing from the group and is not an owner gets
+        // the answer a group that is not ready gives; an owner is told the
+        // group holds nothing for them.
+        await assertGroupError(.notReady(nil), "credentials.mine as someone who holds nothing") {
+            try await mine(grace)
+        }
         let founders = try await mine(stage.founder)
         XCTAssertEqual(founders, [])
 
@@ -317,6 +384,38 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         _ = try await decide(revoke, in: stage.group, as: stage.founder)
         let again = try await mine(ada)
         XCTAssertEqual(again.first?[GroupEntityCell.CredentialField.revoked], .bool(true))
+    }
+
+    func testAStrangerCannotTellFromCredentialsMineWhetherTheGroupIsReady() async throws {
+        let stage = try await makeGroupStage(create: false)
+        let stranger = try await identity("stranger:eve")
+        func answer(_ group: GroupEntityCell) async -> String {
+            do {
+                let value = try await group.get(keypath: GroupEntityContract.credentialsMine, requester: stranger)
+                return "answered \(value)"
+            } catch let error as GroupEntityCellError {
+                return "refused \(error.reasonCode)"
+            } catch {
+                return "failed \(error)"
+            }
+        }
+        let beforeGenesis = await answer(stage.group)
+        XCTAssertEqual(beforeGenesis, "refused wrong_phase")
+
+        try await createGroupThroughTheGroupCell(stage)
+        let phase = try await groupState(stage.group, as: stage.founder)[GroupState.phase]
+        XCTAssertEqual(phase, .string("ready"))
+        let ready = await answer(stage.group)
+        XCTAssertEqual(ready, beforeGenesis, "a stranger tells a ready group from one that is not")
+
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: Data("ikke en katalog".utf8).base64EncodedString())
+        let restarted = try await restartGroup(stage)
+        await assertGroupError(.notReady(.catalogueInvalid), "the founder is told why") {
+            try await restarted.group.get(keypath: GroupEntityContract.credentialsMine, requester: stage.founder)
+        }
+        let refused = await answer(restarted.group)
+        XCTAssertEqual(refused, beforeGenesis, "a stranger tells a refused group from one that is not ready")
     }
 
     func testCredentialsMineAnswersNothingBeforeTheGroupExists() async throws {
