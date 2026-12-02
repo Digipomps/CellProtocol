@@ -140,7 +140,11 @@ class GroupEntityPureTestCase: XCTestCase {
     }
 
     /// A second, unrelated group with its own keys.
-    func makeOtherDefinition(slug: String = "another-group", displayName: String = "Another group") async throws -> GroupDefinition {
+    func makeOtherDefinition(
+        slug: String = "another-group",
+        displayName: String = "Another group",
+        messages: GroupMessageTable = .neutralEnglish
+    ) async throws -> GroupDefinition {
         let anchor = try GroupAnchor(slug: slug)
         return try GroupDefinition(validating: GroupDefinition.Draft(
             anchor: anchor,
@@ -155,6 +159,7 @@ class GroupEntityPureTestCase: XCTestCase {
             custodianKey: try descriptor(try await identity(anchor.custodianContext)),
             cellOwnerKey: try descriptor(try await identity(anchor.ownerContext)),
             keyCustody: .nonExportableRequired,
+            messages: messages,
             trust: .pinned(genesisOpenUntil: nil)
         ))
     }
