@@ -20,6 +20,7 @@ import CellBaseTestSupport
 //   the accepting verifier                   testTheAcceptingVerifierTakesOnlyTheChallengeTheCellIssued
 //   a fault after the configuration passed   testAFaultAfterTheConfigurationPassedIsReportedNotThrown
 //   a stop when the ledger cannot be read    testAStopForAnAnchorTheUnreadableLedgerMayHoldIsReported
+//   a configured stop that did not take      testAConfiguredStopThatDidNotTakeFailsStartAndTheGroupNeverServes
 final class GroupHostStartTests: GroupHostStartTestCase {
 
     func testAMissingIdentityFailsStartAndNothingIsRegisteredOrMade() async throws {
@@ -380,5 +381,57 @@ final class GroupHostStartTests: GroupHostStartTestCase {
         XCTAssertNil(line.vaultCellUUID)
         XCTAssertEqual(try Data(contentsOf: anchorFile), Data("not json".utf8))
         XCTAssertEqual(storage.storedUUIDs, [], "something was stored")
+    }
+
+    /// A new process whose table drops every configured stop it is given,
+    /// as a fault in it would, and `start` on it.
+    private func startDroppingConfiguredStops(
+        _ definitions: [GroupDefinition], options: GroupStartOptions
+    ) async throws -> GroupRegistrationReport {
+        await CredentialStatusRegistry.shared.clear()
+        try await boot(withLedger: false)
+        resolver.groupTable.dropsNewConfiguredStopsForTesting = true
+        return try await host.start(declared: definitions, options: options)
+    }
+
+    func testAConfiguredStopThatDidNotTakeFailsStartAndTheGroupNeverServes() async throws {
+        let stage = try await startStage()
+        let anchor = stage.definition.anchor
+        let stops = [anchor: "Stopped by the operator for an audit."]
+        let ada = try await identity("student:ada")
+
+        // The group is not otherwise refused and not optional: the start
+        // throws, and the group is held refused before it does.
+        do {
+            _ = try await startDroppingConfiguredStops([stage.definition], options: GroupStartOptions(configStops: stops))
+            XCTFail("the start went through with a configured stop that did not take")
+        } catch let error as GroupStartError {
+            XCTAssertEqual(error, .stopNotTaken(anchor))
+        }
+        XCTAssertNil(host.entry(for: anchor)?.state.configuredStop, "the table took the stop after all")
+        try await assertGroupRefusedEverywhere(
+            stage.definition, .restoreFailed, founder: stage.founder, cellOwner: stage.cellOwner)
+        let restarted = try await stageOnCurrentNode(
+            parties: stage.parties, definition: stage.definition, verifier: stage.verifier)
+        do {
+            _ = try await issueRoleThroughTheGroup(restarted, to: ada)
+            XCTFail("a group whose configured stop did not take issued a role")
+        } catch {}
+
+        // The same start again in the process: the group stays refused.
+        let again = try await host.start(declared: [stage.definition], options: GroupStartOptions(configStops: stops))
+        XCTAssertEqual(again.status(of: anchor), .refused(.restoreFailed))
+
+        // Listed as optional, the group is refused in the report instead.
+        let optional = try await startDroppingConfiguredStops(
+            [stage.definition], options: GroupStartOptions(optional: [anchor], configStops: stops))
+        XCTAssertEqual(optional.status(of: anchor), .refused(.restoreFailed))
+        XCTAssertFalse(optional.group(anchor)?.configuredStop ?? true)
+
+        // The control: a table that takes the stop stops the group, and the
+        // start goes through.
+        let control = try await startNode([stage.definition], options: GroupStartOptions(configStops: stops))
+        XCTAssertEqual(control.status(of: anchor), .stopped)
+        XCTAssertEqual(control.group(anchor)?.configuredStop, true)
     }
 }
