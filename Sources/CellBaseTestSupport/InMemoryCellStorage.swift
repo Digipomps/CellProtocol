@@ -2,7 +2,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 
 import Foundation
-import CellBase
+@_spi(HAVENRuntime) import CellBase
+
+// What this product holds, and what it does not hold yet.
+//
+// `CellBaseTestSupport` is planned with three parts: this in-memory storage,
+// an accepting verifier, and a test-host initialiser. Only the storage is
+// here. The accepting verifier and the test-host initialiser depend on types
+// that later changes add to CellBase, and they are added to this product
+// together with those types. Their absence is deliberate, not an omission.
 
 /// A `CellStorage` that keeps the stored bytes of every cell in memory, for
 /// tests only.
@@ -10,7 +18,27 @@ import CellBase
 /// It stores exactly the bytes a file-backed storage would write
 /// (`CellJSONCoder.encodeCell` passed through `CellPersistenceCrypto`), so a
 /// test can read, replace, flip or truncate them and then observe what a
-/// reload makes of the result. Three switches model a misbehaving backend:
+/// reload makes of the result.
+///
+/// It refuses what the file-backed storages refuse. UUIDs and paths go
+/// through `CellStoragePathPolicy` against a root that exists only as a
+/// name, so an empty UUID, `..`, a UUID with a slash, a path with a trailing
+/// slash and the like throw `CellStoragePathPolicy.Violation` (reported as
+/// `.unavailable`) and store nothing. Bytes are kept under the path relative
+/// to that root: `storeCell` writes at `<uuid>`, `loadEmitCell(with:)` reads
+/// `<uuid>`, and `loadEmitCell(at:)` reads exactly the path it is given, so a
+/// cell stored by UUID is `.missing` at `SomeDirectory/<uuid>`. Stored bytes
+/// above `maximumStoredCellBytes` are refused on write and on load.
+///
+/// What it does NOT stand in for: deletion. `CellStorage` has no delete, and
+/// `CellResolver` removes persisted cell data with `FileManager` under
+/// `CellBase.documentRootPath`, never through the storage. Bytes held here
+/// therefore survive every resolver delete. A test that asserts "the stored
+/// cell was not deleted" on this storage passes whether or not the code
+/// under test tried to delete; such a test must look at the file system
+/// under a temporary `documentRootPath`, or at the delete seam itself.
+///
+/// Three switches model a misbehaving backend:
 ///
 /// - `failWrites` / `failWrites(afterSuccessfulWrites:)`: `storeCell` throws
 ///   and leaves the previously stored bytes untouched.
@@ -24,7 +52,10 @@ import CellBase
 ///
 /// Reference semantics: copies of the reference share one store. Use
 /// `snapshot()` and `init(contents:)` to model a restart on the same bytes.
-/// All members are safe to call from any thread.
+/// All members are safe to call from any thread. The closure given to
+/// `tamper(uuid:_:)` runs while the storage is locked: it may call back into
+/// the same storage from the thread it runs on, but must not wait for
+/// another thread that uses the storage.
 public final class InMemoryCellStorage: CellStorage, @unchecked Sendable {
 
     public enum Failure: Error, Equatable {
@@ -38,9 +69,22 @@ public final class InMemoryCellStorage: CellStorage, @unchecked Sendable {
         case nothingStored(uuid: String)
         /// A tamper function was given an offset outside the stored bytes.
         case offsetOutOfRange(uuid: String, offset: Int, count: Int)
+        /// The stored bytes are larger than `maximumStoredCellBytes`.
+        case storedCellTooLarge
     }
 
-    private let lock = NSLock()
+    /// The largest stored size, in bytes, that `storeCell` accepts and a load
+    /// reads. Defaults to the limit of the file-backed storages.
+    public let maximumStoredCellBytes: Int
+
+    /// Never created. `CellStoragePathPolicy` needs a root to confine to.
+    private static let virtualRoot = URL(
+        fileURLWithPath: "/in-memory-cell-storage-root",
+        isDirectory: true
+    )
+
+    // Recursive, so a `tamper` closure can read the storage it is tampering.
+    private let lock = NSRecursiveLock()
     private var bytesByUUID: [String: Data]
     private var _failWrites = false
     private var _successfulWritesBeforeFailure: Int?
@@ -51,8 +95,15 @@ public final class InMemoryCellStorage: CellStorage, @unchecked Sendable {
 
     /// Creates a storage, optionally on bytes taken from another storage's
     /// `snapshot()`. The switches start off and the counters at zero.
-    public init(contents: [String: Data] = [:]) {
+    /// `maximumStoredCellBytes` can be lowered so a test can reach the size
+    /// limit without allocating tens of megabytes; `nil` keeps the limit of
+    /// the file-backed storages.
+    public init(
+        contents: [String: Data] = [:],
+        maximumStoredCellBytes: Int? = nil
+    ) {
         self.bytesByUUID = contents
+        self.maximumStoredCellBytes = maximumStoredCellBytes ?? PersistedCellFileIO.maximumStoredCellBytes
     }
 
     // MARK: - Failure switches
@@ -99,7 +150,13 @@ public final class InMemoryCellStorage: CellStorage, @unchecked Sendable {
 
     // MARK: - Bytes at rest
 
-    /// The UUIDs that have stored bytes, sorted.
+    // The functions below take the key the bytes are kept under: the UUID
+    // for a cell written with `storeCell`, or a relative path such as
+    // `Directory/<uuid>` for bytes a test placed for `loadEmitCell(at:)`.
+    // They do not apply the path policy; a key the policy refuses can be
+    // placed but never loaded.
+
+    /// The keys that have stored bytes, sorted.
     public var storedUUIDs: [String] { withLock { bytesByUUID.keys.sorted() } }
 
     /// The bytes at rest for `uuid`, or `nil` when nothing is stored.
@@ -132,7 +189,9 @@ public final class InMemoryCellStorage: CellStorage, @unchecked Sendable {
     }
 
     /// Hands the stored bytes of `uuid` to `mutate` and stores what it leaves.
-    /// Throws `Failure.nothingStored` when the cell has no bytes.
+    /// Throws `Failure.nothingStored` when the cell has no bytes. `mutate`
+    /// may read this storage (for example `storedBytes(uuid:)` of another
+    /// cell); what it leaves in its argument is what ends up stored.
     public func tamper(uuid: String, _ mutate: (inout Data) throws -> Void) throws {
         try withLock {
             guard var bytes = bytesByUUID[uuid] else {
@@ -168,13 +227,34 @@ public final class InMemoryCellStorage: CellStorage, @unchecked Sendable {
     // MARK: - CellStorage
 
     public func loadEmitCell(with uuid: String, decoder: CellJSONCoder) throws -> Emit {
+        withLock { _loadAttempts += 1 }
+        _ = try CellStoragePathPolicy.component(uuid, under: Self.virtualRoot)
+        return try load(key: uuid, uuid: uuid, decoder: decoder)
+    }
+
+    /// Loads the bytes kept under exactly `path`, relative to the storage
+    /// root. As in the file-backed storages the whole path is the location
+    /// and its last component is the UUID the bytes are decrypted for.
+    /// `storeCell` writes at `<uuid>`, so only that one-component path finds
+    /// a stored cell unless a test placed bytes under a longer path with
+    /// `replaceStoredBytes`.
+    public func loadEmitCell(at path: String, decoder: CellJSONCoder) throws -> Emit {
+        withLock { _loadAttempts += 1 }
+        let location = try CellStoragePathPolicy.relativePath(path, under: Self.virtualRoot)
+        return try load(key: path, uuid: location.lastPathComponent, decoder: decoder)
+    }
+
+    private func load(key: String, uuid: String, decoder: CellJSONCoder) throws -> Emit {
+        let limit = maximumStoredCellBytes
         let stored: Data = try withLock {
-            _loadAttempts += 1
             if _isUnavailable {
                 throw Failure.unavailable
             }
-            guard let bytes = bytesByUUID[uuid] else {
-                throw Self.noSuchStoredCell(uuid: uuid)
+            guard let bytes = bytesByUUID[key] else {
+                throw Self.noSuchStoredCell(uuid: key)
+            }
+            guard bytes.count <= limit else {
+                throw Failure.storedCellTooLarge
             }
             return bytes
         }
@@ -183,13 +263,6 @@ public final class InMemoryCellStorage: CellStorage, @unchecked Sendable {
             throw Failure.invalidDataInStorage
         }
         return cell
-    }
-
-    /// Loads by path. As in the file-backed storages, the last path component
-    /// is the cell's UUID; the directories before it are ignored here.
-    public func loadEmitCell(at path: String, decoder: CellJSONCoder) throws -> Emit {
-        let uuid = path.split(separator: "/", omittingEmptySubsequences: true).last.map(String.init) ?? path
-        return try loadEmitCell(with: uuid, decoder: decoder)
     }
 
     public func storeCell(cellName: String, cell: Codable, uuid: String) throws {
@@ -217,6 +290,10 @@ public final class InMemoryCellStorage: CellStorage, @unchecked Sendable {
             uuid: uuid,
             options: options
         )
+        guard persisted.count <= maximumStoredCellBytes else {
+            throw Failure.storedCellTooLarge
+        }
+        _ = try CellStoragePathPolicy.component(uuid, under: Self.virtualRoot)
         try withLock {
             // Re-check: a switch may have been thrown while the cell was encoding.
             if _failWrites {
