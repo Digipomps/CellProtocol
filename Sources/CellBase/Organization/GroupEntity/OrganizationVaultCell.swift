@@ -536,6 +536,13 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         _ = await access()
     }
 
+    /// The seal of the group this cell holds, once it is founded and ready.
+    /// Public data: the founders' signatures over the definition's seal.
+    func foundedSeal() async -> OrganizationGenesisSeal? {
+        guard case .ready = phase(await access()), let vault = read({ $0.vault }) else { return nil }
+        return vault.seal
+    }
+
     /// The phase as a reader sees it now.
     func currentPhase() async -> Phase {
         phase(await access())

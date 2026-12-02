@@ -209,7 +209,10 @@ extension GroupEntityHost {
                     && resolver.groupTable.entry(for: group.anchor) == nil
                 try? resolver.groupTable.protect(
                     definition.names, for: group.anchor, retiring: retiring, by: attachment)
-                if declaration.kind == .declared, group.isAbandoned == false,
+                // A declared group runs from the ledger alone, and so does a
+                // group created from a surface once its cells are recorded.
+                // A reservation without cells has nothing to run yet.
+                if declaration.kind == .declared || group.cells != nil, group.isAbandoned == false,
                    offered.contains(group.anchor) == false {
                     ledgerDefinitions.append(definition)
                 }
@@ -257,6 +260,12 @@ extension GroupEntityHost {
             ledgerRefusal = ledgerRefusal ?? .ledgerUnavailable
         }
 
+        // Reservations whose time ran out without cells are released, and
+        // their keys withdrawn, before any group is started.
+        if ledgerRefusal == nil {
+            await releaseExpiredReservations()
+        }
+
         // 5. Each group on its own.
         var lines: [GroupRegistrationReport.Group] = []
         var stopNotTaken: GroupAnchor?
@@ -286,6 +295,11 @@ extension GroupEntityHost {
                         groupCellUUID: nil, vaultCellUUID: nil, configuredStop: configuredStops[anchor] != nil))
                     continue
                 }
+            }
+            // A creation from a surface that stopped before its group was
+            // founded, and whose reservation has run out, is abandoned.
+            if ledgerRefusal == nil {
+                await settleIncompleteCreation(anchor)
             }
             // A configured stop that did not take refuses the group: it never
             // serves without the stop it was configured with. On a group not
@@ -335,7 +349,7 @@ extension GroupEntityHost {
 
     /// What in the host's configuration keeps `definition` from running, or
     /// nil. Looks identities up and never creates one; touches nothing.
-    private func configurationFault(of definition: GroupDefinition) async -> GroupEntityRefusal? {
+    func configurationFault(of definition: GroupDefinition) async -> GroupEntityRefusal? {
         if context.isTestHost, definition.keyCustody == .nonExportableRequired {
             return .softwareKeyNotAllowed
         }
@@ -367,7 +381,7 @@ extension GroupEntityHost {
     /// Registers one group and restores or founds its cells, as the ledger
     /// says. Throws `GroupEntityRefused` only for what `configurationFault`
     /// checks; everything else is held as the group's refusal.
-    private func startGroup(
+    func startGroup(
         _ definition: GroupDefinition,
         reading: GroupLedgerReading,
         ledgerRefusal: GroupEntityRefusal?,
@@ -385,6 +399,9 @@ extension GroupEntityHost {
         // The group is registered with its stops and no cell first, so a stop
         // is in place before either cell can serve.
         let first = try await registerVault(definition, plan: .none, stop: ledgerStop, configuredStop: configuredStop)
+        if ledgerRefusal == nil {
+            applyLedgerWindow(definition, reading: reading)
+        }
         if first.refusal != nil || first.entry.state.vaultCellUUID != nil {
             // Refused already, or running from an earlier start.
             return
@@ -426,7 +443,7 @@ extension GroupEntityHost {
     /// in the ledger, and only then lets them serve. Either cell's file is
     /// stored and read back before the record is written; a record is never
     /// written for a cell storage does not hold.
-    private func foundCells(_ definition: GroupDefinition) async throws {
+    func foundCells(_ definition: GroupDefinition) async throws {
         let anchor = definition.anchor
         let owner = try await cellOwner(of: definition)
         guard let book = openedLedger?.book else {
@@ -638,6 +655,7 @@ extension GroupEntityHost {
             return reading
         }
         openedLedger = (book, cell)
+        cell.attach(to: self)
         return await book.reading
     }
 
@@ -737,6 +755,7 @@ extension GroupEntityHost {
             let book = try makeBook(on: empty, cell: cell, knownHeads: [])
             openedLedger = (book, cell)
             useLedger(book)
+            cell.attach(to: self)
             return await book.reading
         } catch {
             await withdrawResolve(named: name)
