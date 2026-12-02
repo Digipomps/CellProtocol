@@ -545,12 +545,14 @@ extension GroupEntityHost {
         }
         let nodeKey = nodeOwnerKey
         var knownHeads: [GroupLedgerHead] = []
+        let externalHead: GroupLedgerHead?
         do {
-            if let external = try await adapters.ledgerAnchoring.externalHead() {
-                knownHeads.append(external)
-            }
+            externalHead = try await adapters.ledgerAnchoring.externalHead()
         } catch {
             return .unavailable
+        }
+        if let externalHead {
+            knownHeads.append(externalHead)
         }
         let anchor: GroupNodeAnchor?
         switch await adapters.nodeAnchor.load() {
@@ -600,8 +602,22 @@ extension GroupEntityHost {
         }
         let lookup: GroupLedgerLookup = cell.ledger.map { .found($0) } ?? .none
         let reading = GroupLedgerReading(lookup, nodeKey: nodeKey, knownHeads: knownHeads)
-        guard case .verified = reading, let ledger = cell.ledger,
-              let book = try? makeBook(on: ledger, cell: cell, knownHeads: knownHeads) else {
+        guard case .verified = reading, let ledger = cell.ledger else {
+            return reading
+        }
+        // A head the external anchor does not hold yet (a publish that
+        // failed after the cell and the node anchor took the write) is
+        // published before anything relies on the ledger: a tail only this
+        // node knows could be cut back unseen. An anchor that does not take
+        // it leaves the ledger unavailable, as one that does not answer does.
+        if case .external(let external) = adapters.ledgerAnchoring, externalHead != ledger.head {
+            do {
+                try await external.publish(ledger.head)
+            } catch {
+                return .unavailable
+            }
+        }
+        guard let book = try? makeBook(on: ledger, cell: cell, knownHeads: knownHeads) else {
             return reading
         }
         openedLedger = (book, cell)
