@@ -156,6 +156,11 @@ Adds one context to an existing issuer profile and leaves the other fields as th
 
 Accepted policy, issuer and attestation writes are written to storage at once when the cell is declared persistent. The write is not yet read back and verified.
 
+- The writes of one cell are taken one at a time, so an older snapshot can not land after a newer one.
+- A delete is written also when the entry was already gone, so repeating a delete repairs a write that failed.
+- If a stored part of the registry could not be read at load, the cell does not write through; the stored snapshot is left as it was and a lifecycle log line says so.
+- The snapshot is written through `CellBase.defaultCellResolver`. A persistent cell without one logs a lifecycle line and stays in memory only.
+
 ### `SET trustedIssuers.attestation.publish`
 
 Attestation is not a replacement for VC. It is trust evidence about issuer credibility or purpose-fulfillment credibility in a given context.
