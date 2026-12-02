@@ -291,28 +291,57 @@ final class GroupTestStorageFront: CellStorage, @unchecked Sendable {
         return dropped
     }
 
-    private func drops() -> Bool {
+    private var droppingFor: Set<String> = []
+    private var failingLoadsFor: Set<String> = []
+
+    /// Fails the writes of one cell, as a full disk, and lets the others
+    /// through.
+    func failWrites(for uuid: String, _ drop: Bool) {
         lock.lock()
         defer { lock.unlock() }
+        if drop { droppingFor.insert(uuid) } else { droppingFor.remove(uuid) }
+    }
+
+    /// Makes the file of one cell unreadable. Its writes still land.
+    func failLoads(for uuid: String, _ fail: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if fail { failingLoadsFor.insert(uuid) } else { failingLoadsFor.remove(uuid) }
+    }
+
+    private func drops(_ uuid: String) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if droppingFor.contains(uuid) {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
         if dropping { dropped += 1 }
         return dropping
     }
 
+    private func failsLoad(_ reference: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return failingLoadsFor.contains { reference.contains($0) }
+    }
+
     func loadEmitCell(with uuid: String, decoder: CellJSONCoder) throws -> Emit {
-        try inner.loadEmitCell(with: uuid, decoder: decoder)
+        if failsLoad(uuid) { throw CocoaError(.fileReadCorruptFile) }
+        return try inner.loadEmitCell(with: uuid, decoder: decoder)
     }
 
     func loadEmitCell(at path: String, decoder: CellJSONCoder) throws -> Emit {
-        try inner.loadEmitCell(at: path, decoder: decoder)
+        if failsLoad(path) { throw CocoaError(.fileReadCorruptFile) }
+        return try inner.loadEmitCell(at: path, decoder: decoder)
     }
 
     func storeCell(cellName: String, cell: Codable, uuid: String) throws {
-        if drops() { return }
+        if try drops(uuid) { return }
         try inner.storeCell(cellName: cellName, cell: cell, uuid: uuid)
     }
 
     func storeCell(cellName: String, cell: Codable, uuid: String, options: CellStorageWriteOptions) throws {
-        if drops() { return }
+        if try drops(uuid) { return }
         try inner.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
     }
 }

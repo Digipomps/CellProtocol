@@ -1,0 +1,615 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
+
+import Foundation
+import XCTest
+#if canImport(Combine)
+import Combine
+#else
+import OpenCombine
+#endif
+import CellBaseTestSupport
+@_spi(Testing) @_spi(CellRuntimeRecovery) @testable import CellBase
+
+// PDD informasjonssystemer-gruppeentitet, WP11, design §2 and §8.
+// test.ge.owner-surface: the keys the approved skeletons call exist on the
+// group cell under the owners' contract, the thin wrapper keys build the same
+// proposals `proposal.create` builds, what an owner is filling in is that
+// owner's own and is never stored, and the state a new group shows has the
+// shape the fixture says.
+
+extension GroupEntityCellTests {
+    private typealias DraftField = GroupEntityCell.DraftField
+
+    private func fixtureURL(_ name: String) throws -> URL {
+        FixtureGroup.fixtureURL(name)
+    }
+
+    /// The fixture group as its cells find it in the table.
+    private func bound(_ stage: GroupStage) throws -> GroupEntityCell.Bound {
+        GroupEntityCell.Bound(
+            entry: try XCTUnwrap(resolver.groupTable.entry(for: stage.definition.anchor)),
+            context: try XCTUnwrap(resolver.groupTable.hostContext))
+    }
+
+    private func skeleton(_ name: String) throws -> Any {
+        try JSONSerialization.jsonObject(with: try Data(contentsOf: try fixtureURL(name)))
+    }
+
+    /// The keypaths a skeleton sets: what a Button calls and what a
+    /// TextField writes to. Everything else it names is read.
+    private func keypaths(in node: Any, actions: inout Set<String>, reads: inout Set<String>) {
+        if let list = node as? [Any] {
+            for element in list {
+                keypaths(in: element, actions: &actions, reads: &reads)
+            }
+            return
+        }
+        guard let object = node as? [String: Any] else { return }
+        for (key, value) in object {
+            if key == "Button", let button = value as? [String: Any], let keypath = button["keypath"] as? String {
+                actions.insert(keypath)
+                if let rest = button["modifiers"] {
+                    keypaths(in: rest, actions: &actions, reads: &reads)
+                }
+                continue
+            }
+            if let text = value as? String {
+                if key == "targetKeypath" {
+                    actions.insert(text)
+                } else if ["keypath", "sourceKeypath", "selectionStateKeypath"].contains(key) {
+                    reads.insert(text)
+                }
+                continue
+            }
+            keypaths(in: value, actions: &actions, reads: &reads)
+        }
+    }
+
+    private func value(at path: [String], in object: Object) -> ValueType? {
+        var current: ValueType = .object(object)
+        for part in path {
+            guard case .object(let next) = current, let found = next[part] else { return nil }
+            current = found
+        }
+        return current
+    }
+
+    private func setDraft(
+        _ key: String,
+        _ value: ValueType,
+        in group: GroupEntityCell,
+        as requester: Identity
+    ) async throws -> Object {
+        guard case .object(let object)? = try await group.set(keypath: key, value: value, requester: requester) else {
+            throw GroupEntityTestFailure(what: "\(key) did not answer the draft")
+        }
+        return object
+    }
+
+    private func newRole(_ group: GroupEntityCell, as requester: Identity) async throws -> Object {
+        guard case .object(let object)? = try await groupState(group, as: requester)[GroupState.newRole] else {
+            throw GroupEntityTestFailure(what: "state carries no newRole")
+        }
+        return object
+    }
+
+    private func createdProposal(_ result: ValueType?) throws -> OrganizationActionProposal {
+        guard case .object(let object)? = result,
+              case .data(let proposalJSON)? = object[Proposal.proposalJSON] else {
+            throw GroupEntityTestFailure(what: "no proposal was answered: \(String(describing: result))")
+        }
+        return try JSONDecoder().decode(OrganizationActionProposal.self, from: proposalJSON)
+    }
+
+    private func created(_ result: ValueType?) throws -> CreatedProposal {
+        let proposal = try createdProposal(result)
+        return CreatedProposal(
+            proposalID: proposal.proposalID,
+            proposalHash: try proposal.proposalHash(),
+            proposal: proposal,
+            summary: proposal.payloadSummary,
+            rule: nil,
+            expiresAt: proposal.expiresAt
+        )
+    }
+
+    private func nextPolicy(_ group: GroupEntityCell, _ proposal: OrganizationActionProposal) throws -> GovernancePolicy {
+        let record = try XCTUnwrap(group.currentLog.records.first { $0.proposal.proposalID == proposal.proposalID })
+        return try JSONDecoder().decode(GovernancePolicy.self, from: record.payloadJSON)
+    }
+
+    // MARK: The approved skeletons
+
+    func testEveryActionKeypathInTheApprovedSkeletonsHasACellKey() async throws {
+        let stage = try await makeGroupStage()
+        let (group, founder) = (stage.group, stage.founder)
+        let prefix = GroupEntityContract.label + "."
+
+        var actions = Set<String>()
+        var reads = Set<String>()
+        var perFile: [String: Set<String>] = [:]
+        for file in ["gruppe.v1.json", "gi-rolle.v1.json"] {
+            var found = Set<String>()
+            keypaths(in: try skeleton(file), actions: &found, reads: &reads)
+            perFile[file] = found
+            actions.formUnion(found)
+        }
+        // The walk found what the approved skeletons hold, no less.
+        XCTAssertEqual(perFile["gruppe.v1.json"], [
+            "group.proposal.approve", "group.proposal.reject", "group.owner.propose",
+            "group.agreement.propose", "group.role.revoke", "group.role.new",
+        ])
+        XCTAssertEqual(perFile["gi-rolle.v1.json"], [
+            "group.newRole.recipient.set", "group.newRole.validUntil.set",
+            "group.newRole.submit", "group.newRole.cancel",
+        ])
+
+        let manifest = try await group.exploreManifest(requester: stage.cellOwner)
+        let operations = Set(manifest.operations.map { "\($0.method):\($0.key)" })
+        let granted = Set(group.agreementTemplate.grants.map { "\($0.permission.permissionString):\($0.keypath)" })
+        for action in actions.sorted() {
+            XCTAssertTrue(action.hasPrefix(prefix), "\(action) is not under the label \(GroupEntityContract.label)")
+            let key = String(action.dropFirst(prefix.count))
+            XCTAssertTrue(operations.contains("set:\(key)"), "\(action): the cell has no set key \(key)")
+            XCTAssertTrue(granted.contains("-w--:\(key)"), "\(action): the owners' contract has no grant on \(key)")
+            XCTAssertTrue(GroupEntityContract.writeKeys.contains(key), "\(action): \(key) is not in the contract")
+        }
+        // A picker in the approved skeletons names no key to set. The keys
+        // WP11 adds for the three pickers are on the cell the same way.
+        for key in [
+            GroupEntityContract.agreementTemplateSet,
+            GroupEntityContract.newRoleRoleSet,
+            GroupEntityContract.newRoleCohortSet,
+        ] {
+            XCTAssertTrue(operations.contains("set:\(key)"), "the cell has no set key \(key)")
+            XCTAssertTrue(granted.contains("-w--:\(key)"), "the owners' contract has no grant on \(key)")
+        }
+        // Every key the template grants is one the cell answers, and every
+        // operation has a described input and result.
+        for key in GroupEntityContract.writeKeys {
+            XCTAssertTrue(operations.contains("set:\(key)"), "granted and not answered: \(key)")
+        }
+        for key in GroupEntityContract.readKeys + GroupEntityContract.openKeys {
+            XCTAssertTrue(operations.contains("get:\(key)"), "not answered: \(key)")
+        }
+        XCTAssertEqual(
+            Set(group.agreementTemplate.grants.map(\.keypath)),
+            Set(GroupEntityContract.readKeys + GroupEntityContract.writeKeys + [GroupEntityCell.feedKey]),
+            "the keys, and the flow the owners hear"
+        )
+        XCTAssertTrue(manifest.operations.allSatisfy { $0.returnType != "unknown" })
+
+        // What the skeletons read is under the root key `state`, and a group
+        // that is ready carries every one of those fields. Keypaths without
+        // the label are fields of a list row.
+        let state = try await groupState(group, as: founder)
+        let stateReads = reads.filter { $0.hasPrefix(prefix) }
+        XCTAssertFalse(stateReads.isEmpty)
+        for read in stateReads.sorted() {
+            let path = read.dropFirst(prefix.count).split(separator: ".").map(String.init)
+            XCTAssertEqual(path.first, GroupEntityContract.state, "\(read) is not read from state")
+            XCTAssertNotNil(value(at: Array(path.dropFirst()), in: state), "state carries no \(read)")
+        }
+    }
+
+    // MARK: Drafts
+
+    func testNewRoleDraftIsPerRequesterAndSubmitBuildsTheRoleProposal() async throws {
+        // The host's recipient directory knows one invitation code.
+        let ola = await identity("student:ola", displayName: "Ola Student")
+        recipientResolver = StubRecipientResolver(table: ["K7QX-2M": try descriptor(ola)])
+        let stage = try await makeGroupStage(founderNames: ["kjetil", "petter"])
+        let group = stage.group
+        let (kjetil, petter) = (stage.founders[0], stage.founders[1])
+        let olaShown = "Ola Student (identitet …\(ola.uuid.suffix(4)))"
+
+        // A new draft is empty and offers the group's roles.
+        let empty = try await setDraft(GroupEntityContract.roleNew, .object([:]), in: group, as: kjetil)
+        XCTAssertEqual(empty[DraftField.recipient], .string(""))
+        XCTAssertEqual(empty[DraftField.selectedRole], .null)
+        XCTAssertEqual(empty[DraftField.preview], .string(""))
+        XCTAssertEqual(rows(empty[DraftField.roles]).map { $0["id"] }, [
+            .string("student"), .string("researcher"), .string("supervisor"),
+        ])
+        XCTAssertEqual(empty[DraftField.cohorts], .list([]))
+        XCTAssertEqual(group.draftCount, 0, "an empty draft is not kept")
+
+        // Kjetil fills in his: a text field sends the text bare, a picker
+        // the id, and both may send an object.
+        var draft = try await setDraft(GroupEntityContract.newRoleRecipientSet, .string(" K7QX-2M "), in: group, as: kjetil)
+        XCTAssertEqual(draft[DraftField.recipient], .string("K7QX-2M"))
+        XCTAssertEqual(draft[DraftField.recipientResolved], .string(olaShown))
+        _ = try await setDraft(GroupEntityContract.newRoleRoleSet, .string("student"), in: group, as: kjetil)
+        _ = try await setDraft(
+            GroupEntityContract.newRoleCohortSet, .object([DraftField.id: .string("MasterHAVEN26")]), in: group, as: kjetil
+        )
+        draft = try await setDraft(
+            GroupEntityContract.newRoleValidUntilSet, .object([DraftField.value: .string("30.06.2027")]), in: group, as: kjetil
+        )
+        XCTAssertEqual(draft[DraftField.selectedRole], .string("student"))
+        XCTAssertEqual(draft[DraftField.selectedCohort], .string("MasterHAVEN26"))
+        XCTAssertEqual(rows(draft[DraftField.cohorts]).map { $0["id"] }, [.string("MasterHAVEN26")])
+        XCTAssertEqual(draft[DraftField.validUntil], .string("30.06.2027"))
+        XCTAssertEqual(draft[DraftField.preview], .string(
+            "Informasjonssystemer (Ifi, UiO) bekrefter at \(olaShown) er student i kullet MasterHAVEN26, "
+                + "gyldig til 30.06.2027. Beviset kan trekkes tilbake."
+        ))
+        XCTAssertEqual(draft[DraftField.rule], .string(
+            "Regel «roller» krever én eier. Du godkjenner med passkey, og hvelvet signerer."
+        ))
+        let kjetilSees = try await newRole(group, as: kjetil)
+        XCTAssertEqual(kjetilSees, draft, "state shows the requester the draft the setters answered")
+
+        // Petter sees nothing of it, and fills in his own.
+        var petterSees = try await newRole(group, as: petter)
+        XCTAssertEqual(petterSees, empty)
+        _ = try await setDraft(GroupEntityContract.newRoleRecipientSet, .string("ukjent-kode"), in: group, as: petter)
+        _ = try await setDraft(GroupEntityContract.newRoleRoleSet, .string("researcher"), in: group, as: petter)
+        petterSees = try await newRole(group, as: petter)
+        XCTAssertEqual(petterSees[DraftField.recipient], .string("ukjent-kode"))
+        XCTAssertEqual(petterSees[DraftField.recipientResolved], .string("Fant ingen mottaker for denne referansen."))
+        XCTAssertEqual(petterSees[DraftField.selectedRole], .string("researcher"))
+        XCTAssertEqual(petterSees[DraftField.preview], .string(""), "no date, no preview")
+        let kjetilStill = try await newRole(group, as: kjetil)
+        XCTAssertEqual(kjetilStill, draft, "another owner's draft changed this one")
+        XCTAssertEqual(group.draftCount, 2)
+
+        // What a field cannot hold is refused and the draft is left alone.
+        await assertGroupError(.invalidPayload("role_unknown"), "a role the group does not give") {
+            try await group.set(keypath: GroupEntityContract.newRoleRoleSet, value: .string("admin"), requester: kjetil)
+        }
+        await assertGroupError(.invalidPayload("validUntil_invalid"), "a date that does not exist") {
+            try await group.set(keypath: GroupEntityContract.newRoleValidUntilSet, value: .string("31.02.2027"), requester: kjetil)
+        }
+        await assertGroupError(.invalidPayload("value_too_long"), "a recipient of 300 characters") {
+            try await group.set(
+                keypath: GroupEntityContract.newRoleRecipientSet,
+                value: .string(String(repeating: "x", count: 300)),
+                requester: kjetil
+            )
+        }
+        await assertGroupError(.invalidPayload("value_missing"), "no value") {
+            try await group.set(keypath: GroupEntityContract.newRoleRecipientSet, value: .object([:]), requester: kjetil)
+        }
+        await assertGroupError(.invalidPayload("payload_not_an_object"), "a number") {
+            try await group.set(keypath: GroupEntityContract.newRoleRecipientSet, value: .integer(7), requester: kjetil)
+        }
+        await assertGroupError(.invalidPayload("payload_not_an_object"), "a bare string where no value is taken") {
+            try await group.set(keypath: GroupEntityContract.newRoleSubmit, value: .string("ja"), requester: kjetil)
+        }
+        await assertGroupError(.refused("purpose_unknown"), "a draft field for an unknown purpose") {
+            try await group.set(
+                keypath: GroupEntityContract.newRoleCohortSet,
+                value: .object([
+                    DraftField.id: .string("2030"),
+                    GroupEntityCell.purposeField: .string(GroupEntityContract.unknownPurpose),
+                ]),
+                requester: kjetil
+            )
+        }
+        let unchanged = try await newRole(group, as: kjetil)
+        XCTAssertEqual(unchanged, draft)
+
+        // Petter's draft cannot be proposed: no date, and then a recipient
+        // nobody knows. It is kept for him to correct.
+        await assertGroupError(.invalidPayload("validUntil_missing"), "a draft without a date") {
+            try await group.set(keypath: GroupEntityContract.newRoleSubmit, value: .object([:]), requester: petter)
+        }
+        _ = try await setDraft(GroupEntityContract.newRoleValidUntilSet, .string("2027-06-30T00:00:00Z"), in: group, as: petter)
+        await assertGroupError(.refused("recipient_unknown"), "a draft for an unknown recipient") {
+            try await group.set(keypath: GroupEntityContract.newRoleSubmit, value: .object([:]), requester: petter)
+        }
+        XCTAssertEqual(group.currentLog.records, [], "nothing was proposed")
+        XCTAssertEqual(group.draftCount, 2)
+
+        // Kjetil submits. It is the proposal `proposal.create` would build:
+        // the vault's own, with the requester as proposer. Nothing is signed.
+        let submitted = try created(
+            try await group.set(keypath: GroupEntityContract.newRoleSubmit, value: .object([:]), requester: kjetil)
+        )
+        XCTAssertEqual(submitted.proposal.actionClass, OrganizationActionClass.roleIssue)
+        XCTAssertEqual(submitted.proposal.proposer, try descriptor(kjetil))
+        XCTAssertTrue(submitted.summary.contains("student"), submitted.summary)
+        XCTAssertTrue(submitted.summary.contains("MasterHAVEN26"), submitted.summary)
+        XCTAssertEqual(group.currentLog.records.map(\.status), [.pending])
+        XCTAssertEqual(group.currentLog.events.last?.kind, GroupProposalEventKind.created)
+        XCTAssertEqual(group.currentLog.events.last?.actorUUID, kjetil.uuid)
+        var journal = try await vaultJournalCount(stage)
+        XCTAssertEqual(journal, .integer(1), "a submitted draft signs nothing")
+        // dd.mm.yyyy is to the end of that day in Oslo.
+        let held = try bound(stage)
+        let until = try XCTUnwrap(GroupEntityCell.validUntilISO("30.06.2027", bound: held))
+        XCTAssertEqual(GroupDefinition.date(until), ISO8601DateFormatter().date(from: "2027-06-30T21:59:59Z"))
+        XCTAssertNil(GroupEntityCell.validUntilISO("30.6", bound: held))
+        XCTAssertNil(GroupEntityCell.validUntilISO("31.02.2027", bound: held))
+        XCTAssertEqual(GroupEntityCell.validUntilISO("2027-06-30T00:00:00Z", bound: held), "2027-06-30T00:00:00Z")
+
+        // His draft is used up; Petter's is still Petter's.
+        let afterSubmit = try await newRole(group, as: kjetil)
+        XCTAssertEqual(afterSubmit, empty)
+        let petterKeeps = try await newRole(group, as: petter)
+        XCTAssertEqual(petterKeeps[DraftField.recipient], .string("ukjent-kode"))
+        XCTAssertEqual(group.draftCount, 1)
+
+        // An owner approves with a passkey, and the role is the drafted one.
+        let decided = try await decide(submitted, in: group, as: kjetil)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        journal = try await vaultJournalCount(stage)
+        XCTAssertEqual(journal, .integer(2))
+        let state = try await groupState(group, as: petter)
+        let role = try XCTUnwrap(rows(state[GroupState.roles]).first)
+        XCTAssertEqual(role["detail"], .string("student · MasterHAVEN26 · gyldig til 30.06.2027 · gitt av kjetil"))
+        // The cohort the group has now given a role in is offered to all.
+        let offered = try await newRole(group, as: petter)
+        XCTAssertEqual(rows(offered[DraftField.cohorts]).map { $0["id"] }, [.string("MasterHAVEN26")])
+
+        // Cancelling clears the requester's own draft.
+        let cancelled = try await setDraft(GroupEntityContract.newRoleCancel, .object([:]), in: group, as: petter)
+        XCTAssertEqual(cancelled[DraftField.recipient], .string(""))
+        XCTAssertEqual(cancelled[DraftField.selectedRole], .null)
+        XCTAssertEqual(group.draftCount, 0)
+
+        // Nothing of a draft was ever stored.
+        let storedCell = try await storedGroupCell(uuid: group.uuid)
+        let stored = String(decoding: try XCTUnwrap(storedCell.persistedLogData), as: UTF8.self)
+        XCTAssertFalse(stored.contains("ukjent-kode"), "a draft reached storage")
+        XCTAssertFalse(stored.contains("K7QX"), "a draft reached storage")
+    }
+
+    func testDraftKeysNeedAGroupThatExistsAndRevokeTakesARowID() async throws {
+        // Before the group exists there is nothing to draft for.
+        let stage = try await makeGroupStage(create: false)
+        let (group, founder) = (stage.group, stage.founder)
+        let admitted = await admit(founder, to: group)
+        XCTAssertEqual(admitted, .signed)
+        for key in GroupEntityContract.writeKeys
+        where key != GroupEntityContract.genesisCreate && key.hasPrefix("proposal.") == false {
+            await assertGroupError(.notReady(nil), "\(key) before genesis") {
+                try await group.set(
+                    keypath: key,
+                    value: .object([
+                        DraftField.id: .string("student"),
+                        DraftField.value: .string("x"),
+                        Proposal.recipient: .string("x"),
+                    ]),
+                    requester: founder
+                )
+            }
+        }
+        XCTAssertEqual(group.draftCount, 0)
+
+        // `role.revoke` takes the id of a row in state.roles and proposes
+        // what `proposal.create` proposes for it.
+        try await createGroupThroughTheGroupCell(stage)
+        let student = await identity("student:ada", displayName: "Ada")
+        let issue = try await createProposal(try roleRequest(subject: student), in: group, as: founder)
+        let issued = try await decide(issue, in: group, as: founder)
+        var state = try await groupState(group, as: founder)
+        let row = try XCTUnwrap(rows(state[GroupState.roles]).first)
+        XCTAssertEqual(row["id"], issued[Proposal.resultRef])
+        XCTAssertEqual(row["revocable"], .bool(true))
+
+        await assertGroupError(.invalidPayload("id_missing"), "role.revoke without a row") {
+            try await group.set(keypath: GroupEntityContract.roleRevoke, value: .object([:]), requester: founder)
+        }
+        await assertGroupError(.refused("credential_unknown"), "role.revoke for a row that is not there") {
+            try await group.set(keypath: GroupEntityContract.roleRevoke, value: .string("urn:uuid:finnes-ikke"), requester: founder)
+        }
+        let revocation = try created(
+            try await group.set(
+                keypath: GroupEntityContract.roleRevoke,
+                value: .object([DraftField.id: row["id"] ?? .null]),
+                requester: founder
+            )
+        )
+        XCTAssertEqual(revocation.proposal.actionClass, OrganizationActionClass.roleRevoke)
+        XCTAssertEqual(revocation.proposal.proposer, try descriptor(founder))
+        var journal = try await vaultJournalCount(stage)
+        XCTAssertEqual(journal, .integer(2), "the wrapper signs nothing")
+        let decided = try await decide(revocation, in: group, as: founder)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        journal = try await vaultJournalCount(stage)
+        XCTAssertEqual(journal, .integer(3))
+        state = try await groupState(group, as: founder)
+        XCTAssertEqual(state[GroupState.rolesCount], .string("0 aktive, 1 trukket"))
+    }
+
+    // MARK: Amendments through the wrapper keys
+
+    func testOwnerProposeAndAgreementProposeBuildTheNextPolicy() async throws {
+        let stage = try await makeGroupStage()
+        let (group, kjetil) = (stage.group, stage.founder)
+        let petter = await identity("owner:petter", displayName: "Petter Nielsen")
+        let current = try stage.definition.initialPolicy()
+
+        // Petter is nobody here yet.
+        let before = await admit(petter, to: group)
+        XCTAssertEqual(before, .rejected)
+
+        // owner.propose needs to know who. A reference needs the resolver.
+        await assertGroupError(.invalidPayload("subject_missing"), "owner.propose with nobody") {
+            try await group.set(keypath: GroupEntityContract.ownerPropose, value: .object([:]), requester: kjetil)
+        }
+        await assertGroupError(.refused("recipient_resolver_unavailable"), "owner.propose by reference with no resolver") {
+            try await group.set(
+                keypath: GroupEntityContract.ownerPropose,
+                value: .object([Proposal.recipient: .string("PETTER-1")]),
+                requester: kjetil
+            )
+        }
+        await assertGroupError(.refused("duplicate_owner"), "owner.propose for someone who is an owner") {
+            try await group.set(
+                keypath: GroupEntityContract.ownerPropose,
+                value: .object([Proposal.subject: self.descriptorObject(try self.descriptor(kjetil))]),
+                requester: kjetil
+            )
+        }
+        XCTAssertEqual(group.currentLog.records, [])
+
+        // The cell builds version 2 from the policy in force: same id, next
+        // version, the hash of the one it replaces, one more owner, the
+        // same template.
+        let addOwner = try created(
+            try await group.set(
+                keypath: GroupEntityContract.ownerPropose,
+                value: .object([Proposal.subject: descriptorObject(try descriptor(petter))]),
+                requester: kjetil
+            )
+        )
+        XCTAssertEqual(addOwner.proposal.actionClass, OrganizationActionClass.policyAmend)
+        XCTAssertEqual(addOwner.proposal.proposer, try descriptor(kjetil))
+        let second = try nextPolicy(group, addOwner.proposal)
+        XCTAssertEqual(second.policyID, current.policyID)
+        XCTAssertEqual(second.version, current.version + 1)
+        XCTAssertEqual(second.previousPolicyHash, try current.policyHash())
+        XCTAssertEqual(second.owners, [try descriptor(kjetil), try descriptor(petter)])
+        XCTAssertEqual(GroupEntityCell.templateID(of: second), OwnershipAgreement.rolesOneGovernanceAll.templateID)
+        var journal = try await vaultJournalCount(stage)
+        XCTAssertEqual(journal, .integer(1), "a proposal signs nothing")
+        var state = try await groupState(group, as: kjetil)
+        XCTAssertEqual(rows(state[GroupState.proposals]).first?["title"], .string("Endre policy (v2)"))
+
+        // Governance needs every owner, and that is Kjetil alone.
+        var decided = try await decide(addOwner, in: group, as: kjetil)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        XCTAssertEqual(decided[Proposal.resultRef], .string("2"))
+        let admitted = await admit(petter, to: group)
+        XCTAssertEqual(admitted, .signed, "an owner of the policy in force is let in")
+        state = try await groupState(group, as: petter)
+        XCTAssertEqual(rows(state[GroupState.owners]).map { $0["name"] }, [.string("kjetil"), .string("Petter Nielsen")])
+
+        // Nothing chosen, nothing to propose.
+        await assertGroupError(.refused("nothing_to_amend"), "agreement.propose with no template chosen") {
+            try await group.set(keypath: GroupEntityContract.agreementPropose, value: .object([:]), requester: kjetil)
+        }
+        await assertGroupError(.invalidPayload("templateID_unknown"), "a template that does not exist") {
+            try await group.set(keypath: GroupEntityContract.agreementTemplateSet, value: .string("one-of-none"), requester: kjetil)
+        }
+        await assertGroupError(.invalidPayload("id_missing"), "agreement.template.set with no id") {
+            try await group.set(keypath: GroupEntityContract.agreementTemplateSet, value: .object([:]), requester: kjetil)
+        }
+
+        // Kjetil chooses a template. It is his draft: Petter still sees the
+        // one in force, and cannot propose Kjetil's choice.
+        let chosen = try await group.set(
+            keypath: GroupEntityContract.agreementTemplateSet,
+            value: .object([GroupEntityCell.DraftField.id: .string(OwnershipAgreement.allTwo.templateID)]),
+            requester: kjetil
+        )
+        XCTAssertEqual(chosen, .object([GroupState.selectedTemplate: .string(OwnershipAgreement.allTwo.templateID)]))
+        state = try await groupState(group, as: kjetil)
+        XCTAssertEqual(state[GroupState.selectedTemplate], .string(OwnershipAgreement.allTwo.templateID))
+        XCTAssertEqual(rows(state[GroupState.agreement]).map { $0["requires"] }, [
+            .string("én eier"), .string("alle eiere"), .string("alle eiere"),
+        ], "choosing changes nothing in force")
+        state = try await groupState(group, as: petter)
+        XCTAssertEqual(state[GroupState.selectedTemplate], .string(OwnershipAgreement.rolesOneGovernanceAll.templateID))
+        await assertGroupError(.refused("nothing_to_amend"), "agreement.propose by an owner who chose nothing") {
+            try await group.set(keypath: GroupEntityContract.agreementPropose, value: .object([:]), requester: petter)
+        }
+        // Choosing the template in force again is choosing nothing.
+        _ = try await group.set(
+            keypath: GroupEntityContract.agreementTemplateSet,
+            value: .string(OwnershipAgreement.rolesOneGovernanceAll.templateID),
+            requester: kjetil
+        )
+        XCTAssertEqual(group.draftCount, 0)
+        _ = try await group.set(
+            keypath: GroupEntityContract.agreementTemplateSet,
+            value: .string(OwnershipAgreement.allTwo.templateID),
+            requester: kjetil
+        )
+
+        // Version 3: the same owners under the chosen template.
+        let amend = try created(
+            try await group.set(keypath: GroupEntityContract.agreementPropose, value: .object([:]), requester: kjetil)
+        )
+        let third = try nextPolicy(group, amend.proposal)
+        XCTAssertEqual(third.policyID, current.policyID)
+        XCTAssertEqual(third.version, 3)
+        XCTAssertEqual(third.previousPolicyHash, try second.policyHash())
+        XCTAssertEqual(third.owners, second.owners)
+        XCTAssertEqual(GroupEntityCell.templateID(of: third), OwnershipAgreement.allTwo.templateID)
+        XCTAssertEqual(group.draftCount, 0, "the choice is used up")
+        state = try await groupState(group, as: kjetil)
+        XCTAssertEqual(
+            state[GroupState.selectedTemplate],
+            .string(OwnershipAgreement.rolesOneGovernanceAll.templateID),
+            "until it is signed the template in force is the selected one"
+        )
+
+        // Both owners must approve a change of the agreement.
+        decided = try await decide(amend, in: group, as: kjetil)
+        XCTAssertEqual(decided[Proposal.status], .string("pending"))
+        decided = try await decide(amend, in: group, as: petter)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        XCTAssertEqual(decided[Proposal.resultRef], .string("3"))
+        journal = try await vaultJournalCount(stage)
+        XCTAssertEqual(journal, .integer(3))
+        state = try await groupState(group, as: petter)
+        XCTAssertEqual(state[GroupState.selectedTemplate], .string(OwnershipAgreement.allTwo.templateID))
+        XCTAssertEqual(rows(state[GroupState.agreement]).map { $0["requires"] }, [
+            .string("to eiere"), .string("to eiere"), .string("to eiere"),
+        ])
+        XCTAssertTrue(group.currentLog.isIntact())
+        let awaited1 = try await storedLog(of: group)
+        XCTAssertEqual(awaited1, group.currentLog)
+    }
+
+    // MARK: The state fixture
+
+    /// A ValueType as plain JSON. Bytes are base64.
+    private func plain(_ value: ValueType) throws -> Any {
+        switch value {
+        case .object(let object):
+            var result: [String: Any] = [:]
+            for (key, entry) in object {
+                result[key] = try plain(entry)
+            }
+            return result
+        case .list(let list): return try list.map(plain)
+        case .string(let text): return text
+        case .bool(let flag): return flag
+        case .integer(let number), .number(let number): return number
+        case .float(let number): return number
+        case .data(let data): return data.base64EncodedString()
+        case .null: return NSNull()
+        default: throw GroupEntityTestFailure(what: "state carries a value that is not plain JSON: \(value)")
+        }
+    }
+
+    func testStateMatchesTheGenesisFixture() async throws {
+        let stage = try await makeGroupStage()
+        let (group, founder) = (stage.group, stage.founder)
+        var state = try await groupState(group, as: founder)
+
+        // What differs from run to run is checked here and replaced by a
+        // placeholder: identities and keys are generated per test.
+        XCTAssertEqual(state[GroupState.sealHash], .string(try stage.definition.expectedSealHash().base64EncodedString()))
+        state[GroupState.sealHash] = .string("<sealHash>")
+        guard case .list(var owners)? = state[GroupState.owners], owners.count == 1,
+              case .object(var owner) = owners[0] else {
+            return XCTFail("state carries no owner row")
+        }
+        XCTAssertEqual(owner["id"], .string(founder.uuid))
+        owner["id"] = .string("<founder uuid>")
+        owners[0] = .object(owner)
+        state[GroupState.owners] = .list(owners)
+
+        let options: JSONSerialization.WritingOptions = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        let actual = String(
+            decoding: try JSONSerialization.data(withJSONObject: try plain(.object(state)), options: options),
+            as: UTF8.self
+        )
+        let fixture = try JSONSerialization.jsonObject(with: try Data(contentsOf: try fixtureURL("group-state.genesis.json")))
+        let expected = String(decoding: try JSONSerialization.data(withJSONObject: fixture, options: options), as: UTF8.self)
+        XCTAssertEqual(actual, expected, "the state of a new group is not the fixture's. Actual:\n\(actual)")
+
+        // The same state read by the same owner again is the same.
+        var again = try await groupState(group, as: founder)
+        again[GroupState.sealHash] = .string("<sealHash>")
+        again[GroupState.owners] = .list(owners)
+        XCTAssertEqual(try canonicalJSON(ValueType.object(again)), try canonicalJSON(ValueType.object(state)))
+    }
+}
