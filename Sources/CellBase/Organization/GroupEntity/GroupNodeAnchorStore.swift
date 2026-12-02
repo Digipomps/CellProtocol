@@ -453,26 +453,102 @@ public final class FileGroupNodeAnchorStore: GroupNodeAnchorStoring, @unchecked 
 /// Ties a node's status registry to its anchor store, so that the highest
 /// status list seen from each issuer outlives a restart.
 public enum GroupStatusHighWaterMarks {
-    /// Which store each registry in the process saves to.
+    /// Which stores each registry in the process saves to.
+    ///
+    /// A binding made with `bind(_:to:)` is for the life of the registry,
+    /// and is the registry's only one. A binding a host makes lasts while
+    /// the host's holder object lives, and several hosts with stores of
+    /// their own bind one registry together: a raised mark is then saved to
+    /// every one of their stores before the list that raised it is
+    /// installed.
     private final class Bindings: @unchecked Sendable {
         static let shared = Bindings()
+
+        private final class WeakHolder {
+            weak var object: AnyObject?
+            init(_ object: AnyObject) { self.object = object }
+        }
+
+        private struct Binding {
+            var anchorIdentity: String
+            /// Bound by `bind(_:to:)`: for the life of the registry.
+            var permanent: Bool
+            var holders: [WeakHolder]
+            var saver: Saver
+
+            var isLive: Bool {
+                permanent || holders.contains { $0.object != nil }
+            }
+        }
+
         private struct Entry {
             weak var registry: CredentialStatusRegistry?
-            var anchorIdentity: String
+            var bindings: [Binding]
         }
+
         private let lock = NSLock()
         private var entries: [ObjectIdentifier: Entry] = [:]
 
-        /// True when `registry` is now bound to `anchorIdentity`: it was
-        /// not bound, or was bound to that same anchor.
-        func claim(_ registry: CredentialStatusRegistry, for anchorIdentity: String) -> Bool {
+        // Caller holds the lock.
+        private func prune() {
+            entries = entries.filter { $0.value.registry != nil }
+            for key in entries.keys {
+                entries[key]?.bindings.removeAll { $0.isLive == false }
+            }
+        }
+
+        /// True when `registry` now saves to `anchorIdentity` through
+        /// `saver`. Refused when a binding for the life of the registry is
+        /// to another anchor, or when one for the life of the registry is
+        /// asked for while another anchor is bound.
+        func claim(
+            _ registry: CredentialStatusRegistry, for anchorIdentity: String,
+            heldBy holder: AnyObject?, saver: Saver
+        ) -> Bool {
             lock.lock()
             defer { lock.unlock() }
-            entries = entries.filter { $0.value.registry != nil }
+            prune()
             let key = ObjectIdentifier(registry)
-            if let held = entries[key] { return held.anchorIdentity == anchorIdentity }
-            entries[key] = Entry(registry: registry, anchorIdentity: anchorIdentity)
+            var entry = entries[key] ?? Entry(registry: registry, bindings: [])
+            if let index = entry.bindings.firstIndex(where: { $0.anchorIdentity == anchorIdentity }) {
+                // Bound again to the same anchor: loaded again.
+                entry.bindings[index].saver = saver
+                if let holder {
+                    entry.bindings[index].holders.append(WeakHolder(holder))
+                } else {
+                    entry.bindings[index].permanent = true
+                }
+                entries[key] = entry
+                return true
+            }
+            let others = entry.bindings
+            if others.contains(where: \.permanent) || (holder == nil && others.isEmpty == false) {
+                return false
+            }
+            entry.bindings.append(Binding(
+                anchorIdentity: anchorIdentity, permanent: holder == nil,
+                holders: holder.map { [WeakHolder($0)] } ?? [], saver: saver))
+            entries[key] = entry
             return true
+        }
+
+        /// Takes back a host's binding whose store could not be loaded, so a
+        /// store one host cannot read does not stop every other host's lists.
+        func release(_ registry: CredentialStatusRegistry, anchorIdentity: String, saver: Saver) {
+            lock.lock()
+            defer { lock.unlock() }
+            let key = ObjectIdentifier(registry)
+            entries[key]?.bindings.removeAll {
+                $0.anchorIdentity == anchorIdentity && $0.permanent == false && $0.saver === saver
+            }
+        }
+
+        /// The savers of the live bindings of the registry filed under `key`.
+        func savers(for key: ObjectIdentifier) -> [Saver] {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let entry = entries[key], entry.registry != nil else { return [] }
+            return entry.bindings.filter(\.isLive).map(\.saver)
         }
 
         func reset() {
@@ -482,7 +558,7 @@ public enum GroupStatusHighWaterMarks {
         }
     }
 
-    /// Forgets which store each registry saves to, and takes `registry`'s
+    /// Forgets which stores each registry saves to, and takes `registry`'s
     /// saver away. Tests only: a test that binds the process's registry to a
     /// store of its own lets the next test bind it to another.
     static func resetBindingsForTesting(_ registry: CredentialStatusRegistry) async {
@@ -525,15 +601,14 @@ public enum GroupStatusHighWaterMarks {
 
     /// Makes `store` the place `registry` saves a raised mark before the
     /// list that raised it is installed, then loads the stored marks into
-    /// the registry. A host calls it at construction, before any cell can
-    /// offer a list.
+    /// the registry. A host calls it at start, before any cell can offer a
+    /// list.
     ///
-    /// A registry saves to one anchor. Binding it again to the same anchor
-    /// (`anchorIdentity`) loads again; binding it to another is refused
-    /// with `status_registry_bound_to_another_store` and changes nothing:
-    /// the first store stays the one the registry saves to. Hosts that share
-    /// a registry, as all hosts in a process share
-    /// `CredentialStatusRegistry.shared`, must therefore share one anchor.
+    /// A registry bound this way saves to one anchor, for its life. Binding
+    /// it again to the same anchor (`anchorIdentity`) loads again; binding
+    /// it to another is refused with `status_registry_bound_to_another_store`
+    /// and changes nothing: the first store stays the one the registry
+    /// saves to.
     ///
     /// Throws `ledger_unavailable` when the store cannot be read, or cannot
     /// take a mark the registry already held above the stored one. The
@@ -550,15 +625,50 @@ public enum GroupStatusHighWaterMarks {
     public static func bind(
         _ registry: CredentialStatusRegistry, to store: any GroupNodeAnchorStoring
     ) async throws {
+        try await bind(registry, to: store, holder: nil)
+    }
+
+    /// The binding a host makes: it lasts while `holder` lives. Hosts with
+    /// stores of their own bind one registry together, as all hosts in a
+    /// process bind `CredentialStatusRegistry.shared`; a raised mark is then
+    /// saved to each of their stores before the list is installed. A host
+    /// whose store cannot be loaded is not bound, and throws; its groups are
+    /// refused, and the other hosts' lists are not held up by it. Refused
+    /// only while the registry is bound for its life to another anchor.
+    static func bind(
+        _ registry: CredentialStatusRegistry, to store: any GroupNodeAnchorStoring, heldBy holder: AnyObject
+    ) async throws {
+        try await bind(registry, to: store, holder: holder)
+    }
+
+    private static func bind(
+        _ registry: CredentialStatusRegistry, to store: any GroupNodeAnchorStoring, holder: AnyObject?
+    ) async throws {
         let anchorIdentity = store.anchorIdentity
+        let saver = Saver(store: store)
         guard anchorIdentity.isEmpty == false,
-              Bindings.shared.claim(registry, for: anchorIdentity) else {
+              Bindings.shared.claim(registry, for: anchorIdentity, heldBy: holder, saver: saver) else {
             throw GroupNodeAnchorStoreError.registryBoundToAnotherStore
         }
-        let saver = Saver(store: store)
+        let key = ObjectIdentifier(registry)
         await registry.setHighWaterMarkSaver { marks in
-            try saver.save(marks)
+            for bound in Bindings.shared.savers(for: key) {
+                try bound.save(marks)
+            }
         }
+        do {
+            try await load(registry, from: store, into: saver)
+        } catch {
+            if holder != nil {
+                Bindings.shared.release(registry, anchorIdentity: anchorIdentity, saver: saver)
+            }
+            throw error
+        }
+    }
+
+    private static func load(
+        _ registry: CredentialStatusRegistry, from store: any GroupNodeAnchorStoring, into saver: Saver
+    ) async throws {
         let stored: [String: CredentialStatusHighWaterMark]
         switch await store.load() {
         case .unavailable:

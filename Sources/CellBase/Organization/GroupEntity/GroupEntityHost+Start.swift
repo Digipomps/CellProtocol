@@ -5,18 +5,20 @@ import Foundation
 
 // Starting the groups of one host: definitions in, one report out.
 //
-// The order is fixed. Everything that is the host's configuration is checked
-// first, and a fault there throws before any group is registered: two
-// definitions that may not share a node, a group identity that is missing or
-// is another key, a cell name the resolver holds for something else, a stop
-// for an anchor nobody runs. Then the node ledger is opened and verified
-// against the node owner's key from the identity vault, and the node's
-// status marks are loaded. Only then does any cell exist.
+// The order is fixed. The node ledger is read first, and not written: the
+// names it ever recorded are held, and the groups it declares are known.
+// Then everything that is the host's configuration is checked, and a fault
+// there throws before any group is registered: two definitions that may not
+// share a node, a group identity that is missing or is another key, a cell
+// name the resolver or the table holds for something else, a stop for an
+// anchor nobody runs. Only then is a node that has no ledger given one, and
+// the node's status marks loaded. Only then does any cell exist.
 //
 // From there each group goes on its own. Storage that cannot be restored,
-// a ledger that cannot be read, a cell file that is gone: each refuses the
-// group it belongs to, with a fixed code, and the next group starts as if
-// nothing happened. Nothing is created that the ledger does not allow, no
+// a ledger that cannot be read, a cell file that is gone, an identity or
+// custody that answered the check and not the registration: each refuses
+// the group it belongs to, with a fixed code, and the next group starts as
+// if nothing happened. Nothing is created that the ledger does not allow, no
 // identity is made, and nothing stored is deleted or overwritten.
 
 /// What a start is told besides the definitions.
@@ -46,7 +48,8 @@ public enum GroupStatus: Equatable, Sendable {
 }
 
 /// A configuration fault. A start that throws one has registered no group
-/// of this start that was not registered before.
+/// of this start that was not registered before: every check that throws
+/// runs before the first group is registered.
 public enum GroupStartError: Error, Equatable, Sendable {
     /// A group not listed as optional cannot run: a missing identity, a key
     /// that is not the definition's, a custody that does not hold the key,
@@ -61,10 +64,13 @@ public enum GroupStartError: Error, Equatable, Sendable {
     /// A configured stop's reason is shorter or longer than a stop record
     /// takes, or holds characters it does not take.
     case stopReasonInvalid(GroupAnchor)
-    /// A configured stop did not take on a group that is not refused.
+    /// Not thrown any more: a configured stop that does not take refuses
+    /// its group in the report (`restore_failed`). Kept so code that names
+    /// it still builds.
     case stopNotTaken(GroupAnchor)
-    /// The process's status registry saves its marks to another node anchor
-    /// store than this host's.
+    /// The process's status registry is bound for its life
+    /// (`GroupStatusHighWaterMarks.bind(_:to:)`) to another node anchor
+    /// store than this host's. Hosts bind it together, each to its own.
     case statusRegistryBoundElsewhere
 }
 
@@ -132,9 +138,13 @@ extension GroupEntityHost {
     /// returns the same cells and changes nothing.
     ///
     /// Throws `GroupStartError` for a fault in the configuration (see there)
-    /// on a group not listed as optional. Storage and the ledger never
-    /// throw: a group whose storage or ledger cannot be relied on is refused
-    /// in the report, and every other group starts.
+    /// on a group not listed as optional, before any group is registered.
+    /// Storage and the ledger never throw: a group whose storage or ledger
+    /// cannot be relied on is refused in the report, and every other group
+    /// starts. A configured stop for an anchor the start does not know is
+    /// a typo and throws when the ledger was read; when it could not be,
+    /// the stop is reported under its anchor, refused with the ledger's
+    /// code.
     public func start(
         declared: [GroupDefinition], options: GroupStartOptions = GroupStartOptions()
     ) async throws -> GroupRegistrationReport {
@@ -168,16 +178,6 @@ extension GroupEntityHost {
             throw GroupStartError.definitionsConflict(conflict.first, conflict.second)
         }
 
-        // 2. Each group's configuration, before anything is registered.
-        var refusedEarly: [GroupAnchor: GroupEntityRefusal] = [:]
-        for definition in definitions {
-            if let code = await configurationFault(of: definition) {
-                guard options.optional.contains(definition.anchor) else {
-                    throw GroupStartError.group(definition.anchor, code)
-                }
-                refusedEarly[definition.anchor] = code
-            }
-        }
         var configuredStops: [GroupAnchor: GroupTableStop] = [:]
         let stoppedAt = ISO8601DateFormatter().string(from: context.now)
         for (anchor, raw) in options.configStops {
@@ -188,23 +188,13 @@ extension GroupEntityHost {
             configuredStops[anchor] = GroupTableStop(reason: reason, at: stoppedAt)
         }
 
-        // 3. The node ledger, then the node's status marks. Both before any
-        // cell exists.
-        let reading = await openNodeLedger()
-        var ledgerRefusal = reading.refusal
-        do {
-            try await GroupStatusHighWaterMarks.bind(CredentialStatusRegistry.shared, to: adapters.nodeAnchor)
-        } catch GroupNodeAnchorStoreError.registryBoundToAnotherStore {
-            throw GroupStartError.statusRegistryBoundElsewhere
-        } catch {
-            // Marks that were not loaded would let an older status list in.
-            ledgerRefusal = ledgerRefusal ?? .ledgerUnavailable
-        }
-
-        // 4. What the ledger holds: every name it ever recorded is protected,
-        // and every group declared in it and not in the files runs too.
+        // 2. The node ledger as storage holds it, read and not written: a
+        // node that has none gets one only after the configuration passed.
+        // Every name it ever recorded is protected, and every group declared
+        // in it and not in the files runs too.
+        let held = await openNodeLedger(founding: false)
         var ledgerDefinitions: [GroupDefinition] = []
-        if case .verified(let view) = reading {
+        if case .verified(let view) = held {
             let offered = Set(definitions.map(\.anchor))
             for group in view.groups {
                 guard let declaration = group.declaration, let definition = declaration.definition else { continue }
@@ -218,9 +208,46 @@ extension GroupEntityHost {
                 }
             }
         }
+
+        // 3. Each group's configuration, before anything is registered: the
+        // identities, the resolver's names, and the table as it stands with
+        // the ledger's names held. A start that passes this registers its
+        // groups; what fails later is held as that group's refusal.
+        var refusedEarly: [GroupAnchor: GroupEntityRefusal] = [:]
+        for definition in definitions {
+            if let code = await configurationFault(of: definition) {
+                guard options.optional.contains(definition.anchor) else {
+                    throw GroupStartError.group(definition.anchor, code)
+                }
+                refusedEarly[definition.anchor] = code
+            }
+        }
+        // A stop for an anchor nobody runs is a typo, and fails the start,
+        // when the ledger could be read. When it could not, the anchor may be
+        // one of its groups: none of them runs, and the stop is reported.
         let known = Set((definitions + ledgerDefinitions).map(\.anchor))
-        for anchor in configuredStops.keys where known.contains(anchor) == false {
-            throw GroupStartError.unknownStopAnchor(anchor.id)
+        var stopsWithoutGroup: [GroupAnchor] = []
+        for anchor in configuredStops.keys.sorted(by: { $0.id < $1.id }) where known.contains(anchor) == false {
+            switch held {
+            case .verified, .absent:
+                throw GroupStartError.unknownStopAnchor(anchor.id)
+            case .unavailable, .invalid:
+                stopsWithoutGroup.append(anchor)
+            }
+        }
+
+        // 4. The node ledger, founded here when the node has none, then the
+        // node's status marks. Both before any cell exists.
+        let reading = held == .absent ? await openNodeLedger(founding: true) : held
+        var ledgerRefusal = reading.refusal
+        do {
+            try await GroupStatusHighWaterMarks.bind(
+                CredentialStatusRegistry.shared, to: adapters.nodeAnchor, heldBy: attachment)
+        } catch GroupNodeAnchorStoreError.registryBoundToAnotherStore {
+            throw GroupStartError.statusRegistryBoundElsewhere
+        } catch {
+            // Marks that were not loaded would let an older status list in.
+            ledgerRefusal = ledgerRefusal ?? .ledgerUnavailable
         }
 
         // 5. Each group on its own.
@@ -234,15 +261,15 @@ extension GroupEntityHost {
                     groupCellUUID: nil, vaultCellUUID: nil, configuredStop: configuredStops[anchor] != nil))
                 continue
             }
-            let fromFiles = definitions.contains { $0.anchor == anchor }
             do {
                 try await startGroup(
                     definition, reading: reading, ledgerRefusal: ledgerRefusal,
                     configuredStop: configuredStops[anchor])
             } catch let refused as GroupEntityRefused {
-                if fromFiles, options.optional.contains(anchor) == false, entry(for: anchor) == nil {
-                    throw GroupStartError.group(anchor, refused.code)
-                }
+                // Step 3 passed for this group, so this is not the
+                // configuration: an identity or custody that answered then
+                // and not now. Other groups of this start may be registered
+                // already, so it is held as this group's refusal.
                 if entry(for: anchor) != nil {
                     _ = try? refuse(anchor, refused.code)
                 } else {
@@ -252,15 +279,24 @@ extension GroupEntityHost {
                     continue
                 }
             }
-            let entry = self.entry(for: anchor)
-            if configuredStops[anchor] != nil, entry?.state.configuredStop == nil, entry?.state.refusal == nil {
-                throw GroupStartError.stopNotTaken(anchor)
+            // A configured stop that did not take refuses the group: it never
+            // serves without the stop it was configured with.
+            if configuredStops[anchor] != nil, let held = self.entry(for: anchor),
+               held.state.configuredStop == nil, held.state.refusal == nil {
+                _ = try? refuse(anchor, .restoreFailed)
             }
+            let entry = self.entry(for: anchor)
             let status = await self.status(of: anchor) ?? .refused(.notRegistered)
             lines.append(GroupRegistrationReport.Group(
                 anchor: anchor, status: status, trustTier: tier,
                 groupCellUUID: entry?.state.groupCellUUID, vaultCellUUID: entry?.state.vaultCellUUID,
                 configuredStop: entry?.state.configuredStop != nil))
+        }
+        for anchor in stopsWithoutGroup {
+            lines.append(GroupRegistrationReport.Group(
+                anchor: anchor, status: .refused(ledgerRefusal ?? .ledgerUnavailable),
+                trustTier: adapters.ledgerAnchoring.ledgerTier,
+                groupCellUUID: nil, vaultCellUUID: nil, configuredStop: true))
         }
         return GroupRegistrationReport(groups: lines, ledgerRefusal: ledgerRefusal)
     }
@@ -279,6 +315,11 @@ extension GroupEntityHost {
             if await resolver.resolveOwnerPolicy(named: name) != nil, addedResolve(named: name) == false {
                 return .definitionConflict
             }
+        }
+        // What the table would refuse: groups registered by earlier starts
+        // or calls, and the names the node ledger holds.
+        if let refusal = resolver.groupTable.registrationRefusal(for: definition) {
+            return refusal.refusal
         }
         do {
             _ = try await cellOwner(of: definition)
@@ -376,12 +417,21 @@ extension GroupEntityHost {
                 .cells(of: definition, groupCellUUID: group.uuid, vaultCellUUID: vault.uuid),
                 actor: nodeOwnerKey, now: context.now)
         } catch {
-            // Not recorded, or not known to be. The two files stay where they
-            // are and are never served under these names in this process.
-            await withdrawResolve(named: definition.names.vault)
-            await withdrawResolve(named: definition.names.group)
-            try refuse(anchor, .ledgerUnavailable)
-            return
+            // The cell's ledger decides: a write that landed in it before
+            // the anchor or the external head failed is the record.
+            var recorded = false
+            if case .verified(let view) = await book.reading, let cells = view.group(anchor)?.cells {
+                recorded = cells.groupCellUUID == group.uuid && cells.vaultCellUUID == vault.uuid
+            }
+            if recorded == false {
+                // Not recorded, or not known to be. The two files stay where
+                // they are and are never served under these names in this
+                // process.
+                await withdrawResolve(named: definition.names.vault)
+                await withdrawResolve(named: definition.names.group)
+                try refuse(anchor, .ledgerUnavailable)
+                return
+            }
         }
         do {
             try update(anchor) {
@@ -460,7 +510,13 @@ extension GroupEntityHost {
     /// Opens the node ledger once per host and returns how far it can be
     /// relied on. A ledger that is unavailable once stays so for the life of
     /// the host: it is never taken as empty, and a restart reads it again.
-    func openNodeLedger() async -> GroupLedgerReading {
+    ///
+    /// A node with no ledger anywhere answers `absent` unless `founding`,
+    /// and then gets a new, empty one. "No ledger anywhere" means: no node
+    /// anchor, no external head, and no directory cell in storage under the
+    /// node owner's directory UUID. A node anchor that was lost while that
+    /// cell is still stored is a ledger taken away, never a new node.
+    func openNodeLedger(founding: Bool = true) async -> GroupLedgerReading {
         if let opened = openedLedger {
             return await opened.book.reading
         }
@@ -492,7 +548,21 @@ extension GroupEntityHost {
             guard knownHeads.isEmpty else {
                 return .invalid(.sequenceRegression)
             }
-            return await foundNodeLedger()
+            switch await probeDirectoryCell() {
+            case .holdsRecords:
+                // Storage holds the node's directory cell with records in
+                // it: the anchor that named it is gone, and the ledger is
+                // not empty.
+                return .invalid(.sequenceRegression)
+            case .unavailable:
+                return .unavailable
+            case .holdsNothing(let uuid):
+                // A founding that stopped between the cell and the anchor:
+                // the cell holds no record, so taking it up loses nothing.
+                return founding ? await foundNodeLedger(adopting: uuid) : .absent
+            case .missing:
+                return founding ? await foundNodeLedger(adopting: nil) : .absent
+            }
         }
 
         let cell: GroupDirectoryCell
@@ -515,28 +585,95 @@ extension GroupEntityHost {
         return await book.reading
     }
 
-    /// A node that has never had a ledger: the directory cell is built and
-    /// stored with an empty ledger the node owner signs, and then the node
-    /// anchor names both.
-    private func foundNodeLedger() async -> GroupLedgerReading {
-        let nodeKey = nodeOwnerKey
-        let name = GroupDirectoryCell.cellName
+    private enum DirectoryCellProbe {
+        case missing
+        /// The node owner's directory cell, with no ledger or with an empty
+        /// one the node owner signed.
+        case holdsNothing(String)
+        /// Anything else under the directory UUID: a ledger with records, or
+        /// one that does not verify.
+        case holdsRecords
+        case unavailable
+    }
+
+    /// What storage holds under the node owner's directory UUID. Read only;
+    /// nothing is registered or resolved.
+    private func probeDirectoryCell() async -> DirectoryCellProbe {
+        guard let fingerprint = nodeOwner.signingPublicKeyFingerprint else {
+            return .unavailable
+        }
         do {
-            try await addResolve(
-                named: name, identityDomain: "group-directory", owner: nodeOwner, type: GroupDirectoryCell.self)
+            try resolver.registerPersistedCellType(GroupDirectoryCell.self)
         } catch {
             return .unavailable
         }
-        guard let made = try? await resolver.cellAtEndpoint(endpoint: Self.endpoint(name), requester: nodeOwner),
-              let cell = made as? GroupDirectoryCell else {
-            await withdrawResolve(named: name)
+        let uuid = GroupDirectoryCell.uuid(forNodeOwnerFingerprint: fingerprint)
+        switch await resolver.loadTypedEmitCellResultFromOwnStorage(with: uuid) {
+        case .loaded(let found):
+            guard let stored = found as? GroupDirectoryCell, stored.uuid == uuid,
+                  let owner = try? IdentityLinkProtocolService.descriptor(for: stored.storedOwnerIdentity),
+                  GroupKeyMaterial.same(owner, nodeOwnerKey) else {
+                return .holdsRecords
+            }
+            guard let ledger = stored.ledger else {
+                return .holdsNothing(uuid)
+            }
+            guard ledger.records.isEmpty, case .verified = ledger.read(nodeKey: nodeOwnerKey) else {
+                return .holdsRecords
+            }
+            return .holdsNothing(uuid)
+        case .missing:
+            return .missing
+        case .unavailable:
             return .unavailable
+        }
+    }
+
+    /// A node that has never had a ledger: the directory cell is built and
+    /// stored with an empty ledger the node owner signs, and then the node
+    /// anchor names both.
+    ///
+    /// With `adopting`, the directory cell storage holds under that UUID,
+    /// which holds no record, is taken up instead of a new one: a founding
+    /// that stopped between storing the cell and storing the anchor.
+    private func foundNodeLedger(adopting: String?) async -> GroupLedgerReading {
+        let nodeKey = nodeOwnerKey
+        let name = GroupDirectoryCell.cellName
+        let cell: GroupDirectoryCell
+        if let adopting {
+            guard case .restored(let restored) = await restoreDirectoryCell(uuid: adopting) else {
+                return .unavailable
+            }
+            cell = restored
+        } else {
+            do {
+                try await addResolve(
+                    named: name, identityDomain: "group-directory", owner: nodeOwner, type: GroupDirectoryCell.self)
+            } catch {
+                return .unavailable
+            }
+            guard let made = try? await resolver.cellAtEndpoint(endpoint: Self.endpoint(name), requester: nodeOwner),
+                  let fresh = made as? GroupDirectoryCell,
+                  let fingerprint = nodeOwner.signingPublicKeyFingerprint,
+                  fresh.uuid == GroupDirectoryCell.uuid(forNodeOwnerFingerprint: fingerprint) else {
+                await withdrawResolve(named: name)
+                return .unavailable
+            }
+            cell = fresh
         }
         let signer = GroupNodeSigner(nodeOwner)
         do {
-            let signature = try await signer.sign(try GroupLedger.emptySigningData(nodeKey: nodeKey))
-            let empty = try GroupLedger.empty(nodeKey: nodeKey, signature: signature)
-            try await cell.store(empty, replacing: nil)
+            let empty: GroupLedger
+            if let held = cell.ledger {
+                guard held.records.isEmpty, case .verified = held.read(nodeKey: nodeKey) else {
+                    throw GroupLedgerError.unavailable
+                }
+                empty = held
+            } else {
+                let signature = try await signer.sign(try GroupLedger.emptySigningData(nodeKey: nodeKey))
+                empty = try GroupLedger.empty(nodeKey: nodeKey, signature: signature)
+                try await cell.store(empty, replacing: nil)
+            }
             try await adapters.nodeAnchor.store(GroupNodeAnchor(directoryCellUUID: cell.uuid, head: empty.head))
             if case .external(let external) = adapters.ledgerAnchoring {
                 try await external.publish(empty.head)
@@ -576,7 +713,10 @@ extension GroupEntityHost {
                 if case .external(let external) = anchoring {
                     try await external.publish(next.head)
                 }
-            })
+            },
+            // After a failed write, the ledger the cell holds: the cell keeps
+            // the ledger it had unless the write was confirmed.
+            reload: { reference.cell?.ledger })
         useLedger(book)
         return book
     }

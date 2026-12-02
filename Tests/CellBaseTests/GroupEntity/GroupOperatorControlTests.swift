@@ -14,6 +14,7 @@ import CellBaseTestSupport
 //   an older vault file                      testAVaultFileFromBeforeTheStopDoesNotLiftIt
 //   the configuration's stop                 testAResumeLeavesAStopTheConfigurationHolds
 //   what is not asked of a cell              testAStopIsNotAskedOfACellThatCannotTakeIt
+//   one failed ledger write (G18)            testOneFailedLedgerWriteLeavesTheLedgerOpenForEveryOtherStop
 final class GroupOperatorControlTests: GroupHostStartTestCase {
 
     private static let reason = "Stopped by the operator after a notice from the owners."
@@ -204,5 +205,46 @@ final class GroupOperatorControlTests: GroupHostStartTestCase {
         } catch {
             XCTFail("\(what): \(error)", file: file, line: line)
         }
+    }
+
+    func testOneFailedLedgerWriteLeavesTheLedgerOpenForEveryOtherStop() async throws {
+        let stage = try await startStage()
+        let second = try await secondGroup()
+        try await startNode([stage.definition, second.definition])
+        let anchor = stage.definition.anchor
+        let control = GroupOperatorControl(host: host)
+        let ledger = try currentLedger()
+
+        // Storage fails while the operator stops the second group: neither
+        // the node ledger nor the cell takes the stop, and the operator is
+        // told so.
+        storage.failWrites = true
+        do {
+            _ = try await control.stop(second.definition.anchor, reason: Self.reason, as: stage.nodeOwner)
+            XCTFail("a stop storage did not take was reported")
+        } catch let error as GroupOperatorControlError {
+            guard case .refused = error else { return XCTFail("\(error)") }
+        }
+        storage.failWrites = false
+        XCTAssertEqual(try currentLedger(), ledger, "the failed stop is in the ledger")
+        XCTAssertNil(try ledgerView().group(second.definition.anchor)?.stop)
+
+        // The next stop, of another group, is a node-signed ledger record,
+        // not a field in its vault's file only.
+        let stopped = try await control.stop(anchor, reason: Self.reason, as: stage.nodeOwner)
+        XCTAssertTrue(stopped.stopped)
+        XCTAssertTrue(stopped.recorded, "one failed write closed the ledger for every group")
+        XCTAssertEqual(try ledgerRecords(anchor).last?.kind, .stopped)
+        XCTAssertEqual(try ledgerView().group(anchor)?.stop?.reason, Self.reason)
+        // And the operator can still lift it in this process.
+        let resumed = try await control.resume(anchor, as: stage.nodeOwner)
+        XCTAssertFalse(resumed.stopped)
+        XCTAssertEqual(try ledgerRecords(anchor).last?.kind, .resumed)
+
+        // A new process reads the same ledger.
+        let (_, report) = try await restartStage(stage, definitions: [stage.definition, second.definition])
+        XCTAssertNil(report.ledgerRefusal)
+        XCTAssertEqual(report.status(of: anchor), .ready)
+        XCTAssertEqual(report.status(of: second.definition.anchor), .awaitingGenesis)
     }
 }

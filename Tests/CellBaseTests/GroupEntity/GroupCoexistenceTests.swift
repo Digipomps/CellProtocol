@@ -12,6 +12,8 @@ import CellBaseTestSupport
 //   what two groups may not share            testDefinitionsThatMayNotShareANodeFailStartBeforeAnythingIsRegistered
 //   one host per resolver                    testASecondHostOnTheResolverIsRefusedAndTheFirstKeepsServing
 //   A's status list under B's DID            testAStatusListForOneGroupUnderAnothersDIDIsNotThatGroupsList
+//   two hosts in one process                 testTwoHostsInOneProcessStartEachWithItsOwnNodeAnchor
+//   a throwing start registers none of it    testAStartThatFailsOnTheTableRegistersNoGroupOfThatStart
 final class GroupCoexistenceTests: GroupHostStartTestCase {
 
     /// The second group founded through its own group cell on the current
@@ -39,10 +41,10 @@ final class GroupCoexistenceTests: GroupHostStartTestCase {
 
         // Someone with the disk damages the second group's vault file.
         try storage.flipByte(uuid: second.vault.uuid, at: 40)
+        let damaged = try XCTUnwrap(storage.storedBytes(uuid: second.vault.uuid))
+        let secondGroupBytes = try XCTUnwrap(storage.storedBytes(uuid: second.group.uuid))
         report = try await startNode(both)
-        guard case .refused? = report.status(of: secondGroup.definition.anchor) else {
-            return XCTFail("the damaged group was not refused: \(String(describing: report.status(of: secondGroup.definition.anchor)))")
-        }
+        XCTAssertEqual(report.status(of: secondGroup.definition.anchor), .refused(.cellStorageUnavailable))
         XCTAssertEqual(report.status(of: first.definition.anchor), .ready)
         XCTAssertNil(report.ledgerRefusal)
 
@@ -54,7 +56,10 @@ final class GroupCoexistenceTests: GroupHostStartTestCase {
         let credentialID = try await issueRoleThroughTheGroup(restarted, to: ada)
         let status = await CredentialStatusRegistry.shared.status(issuerDID: firstDID, credentialID: credentialID)
         XCTAssertEqual(status, .valid)
-        // The damaged group's file is left as it was found.
+        // The damaged group's files are left as they were found, and it
+        // stays refused while the other serves.
+        XCTAssertEqual(storage.storedBytes(uuid: second.vault.uuid), damaged, "the damaged file was rewritten")
+        XCTAssertEqual(storage.storedBytes(uuid: second.group.uuid), secondGroupBytes)
         let secondStatus = await host.status(of: secondGroup.definition.anchor)
         XCTAssertEqual(secondStatus, report.status(of: secondGroup.definition.anchor))
     }
@@ -169,5 +174,97 @@ final class GroupCoexistenceTests: GroupHostStartTestCase {
         checked = await GroupCredentialStatusCheck.check(graceCredential, anchor: second.definition.anchor, issuerDID: bDID)
         XCTAssertEqual(checked.decision, .anchorMismatch)
         XCTAssertEqual(checked.sequence, 1000)
+    }
+
+    func testTwoHostsInOneProcessStartEachWithItsOwnNodeAnchor() async throws {
+        let stage = try await startStage()
+        let anchorFile = anchorDirectory.appendingPathComponent(FileGroupNodeAnchorStore.fileName)
+
+        // A second node in the same process: its own storage, its own
+        // resolver, its own node anchor directory, its own group.
+        let otherDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("group-host-second-node-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: otherDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: otherDirectory) }
+        let otherStorage = InMemoryCellStorage()
+        let otherResolver = CellResolver.makeIsolatedForTesting()
+        otherResolver.tcUtility = TypedCellUtility(storage: otherStorage)
+        let base = makeAdapters(custody: GroupTestCustody(vault: vault))
+        let otherAdapters = GroupHostAdapters(
+            freshAuth: base.freshAuth, recipients: base.recipients, custody: base.custody,
+            nodeAnchor: FileGroupNodeAnchorStore(directory: otherDirectory),
+            ledgerAnchoring: base.ledgerAnchoring, creation: base.creation, delivery: base.delivery)
+        let otherHost = try await GroupEntityHost(
+            testing: otherResolver, identityVault: vault, nodeOwner: nodeOwner, adapters: otherAdapters, clock: clock)
+        let second = try await secondGroup()
+        let otherReport = try await otherHost.start(declared: [second.definition])
+        XCTAssertNil(otherReport.ledgerRefusal)
+        XCTAssertEqual(otherReport.status(of: second.definition.anchor), .awaitingGenesis)
+
+        // The first host serves on. A status list it raises is saved to
+        // both nodes' anchors before it is installed: the process has one
+        // mirror, and neither node's marks fall behind it.
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(stage, to: ada)
+        let did = try await issuerDID(of: stage)
+        let status = await CredentialStatusRegistry.shared.status(issuerDID: did, credentialID: credentialID)
+        XCTAssertEqual(status, .valid)
+        let marks = await CredentialStatusRegistry.shared.highWaterMarkRecords()
+        let mark = try XCTUnwrap(marks[did])
+        for store in [anchorStore, FileGroupNodeAnchorStore(directory: otherDirectory)] {
+            guard case .found(let held) = await store.load() else { return XCTFail("no anchor in \(store.anchorIdentity)") }
+            XCTAssertEqual(held.statusHighWaterMarks[did], mark)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: anchorFile.path))
+        _ = otherHost
+
+        // A registry bound for its life to another store is not taken over
+        // by a host: that start fails before any group is looked at.
+        await GroupStatusHighWaterMarks.resetBindingsForTesting(CredentialStatusRegistry.shared)
+        let elsewhere = FileManager.default.temporaryDirectory
+            .appendingPathComponent("group-host-elsewhere-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: elsewhere) }
+        try await GroupStatusHighWaterMarks.bind(
+            CredentialStatusRegistry.shared, to: FileGroupNodeAnchorStore(directory: elsewhere))
+        let error = try await startNodeFailing([stage.definition])
+        XCTAssertEqual(error, .statusRegistryBoundElsewhere)
+        XCTAssertNil(host.entry(for: stage.definition.anchor))
+    }
+
+    func testAStartThatFailsOnTheTableRegistersNoGroupOfThatStart() async throws {
+        let stage = try await startStage()
+        let early = try await secondGroup(slug: "early-group", displayName: "Early group")
+        let other = try await secondGroup(slug: "late-group", displayName: "Late group")
+        var cases: [(String, GroupDefinition)] = []
+        var draft = other.definition.draft
+        draft.displayName = stage.definition.displayName.uppercased()
+        cases.append(("a display name that folds to a running group's", try GroupDefinition(validating: draft)))
+        draft = other.definition.draft
+        draft.names = try GroupNames(validatingGroup: "LateGroupCell", vault: stage.definition.names.vault.lowercased())
+        cases.append(("a running group's vault name", try GroupDefinition(validating: draft)))
+
+        for (what, clash) in cases {
+            // Same host, same process: the fixture group runs, and a later
+            // start offers a new group first and then one that clashes with
+            // the running one, not with anything else in this start.
+            XCTAssertNil(GroupDefinition.firstConflict(in: [early.definition, clash]), what)
+            let ledger = try currentLedger()
+            let stored = storage.snapshot()
+            do {
+                _ = try await host.start(declared: [early.definition, clash])
+                XCTFail("\(what): the start went through")
+            } catch let error as GroupStartError {
+                guard case .group(let anchor, _) = error else { return XCTFail("\(what): \(error)") }
+                XCTAssertEqual(anchor, clash.anchor, what)
+            }
+            XCTAssertNil(host.entry(for: early.definition.anchor), "\(what): the first group was registered")
+            let resolved = await resolvedNames([early.definition.names.group, early.definition.names.vault])
+            XCTAssertEqual(resolved, [], what)
+            XCTAssertEqual(try currentLedger(), ledger, "\(what): the ledger was written")
+            XCTAssertEqual(storage.snapshot(), stored, "\(what): a cell was stored")
+            let running = await host.status(of: stage.definition.anchor)
+            XCTAssertEqual(running, .ready, what)
+        }
     }
 }
