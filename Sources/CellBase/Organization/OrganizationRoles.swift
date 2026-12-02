@@ -353,6 +353,29 @@ public actor CredentialStatusRegistry {
         )
     }
 
+    /// Looks the credential up as `statusDetail` does and runs `body` with
+    /// the answer, on the registry, before anything else the registry does.
+    ///
+    /// This is the fence a consumer needs right before a write that relies
+    /// on a credential: no list can be accepted, and so no revocation can
+    /// land, between the lookup and the end of `body`. `body` is synchronous
+    /// and should be short; it cannot call back into the registry. When it
+    /// throws, the error is rethrown and nothing else changes.
+    ///
+    /// - Parameter now: The instant of the lookup. Nil takes the clock
+    ///   inside the fence, so the age is the age at the write.
+    public func withStatusDetail<T: Sendable>(
+        issuerDID: String,
+        credentialID: String,
+        now: Date? = nil,
+        maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge,
+        _ body: @Sendable (CredentialStatusDetail, Date) throws -> T
+    ) rethrows -> T {
+        let instant = now ?? Date()
+        let detail = statusDetail(issuerDID: issuerDID, credentialID: credentialID, now: instant, maximumAge: maximumAge)
+        return try body(detail, instant)
+    }
+
     /// Drops mirrors and marks. A saver that was set stays set.
     public func clear() {
         mirrors.removeAll()
