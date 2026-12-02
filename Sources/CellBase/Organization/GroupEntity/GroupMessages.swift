@@ -3,10 +3,12 @@
 
 import Foundation
 
-// A group cell answers with sentences a surface binds to as they are. The
-// sentences are data: each has a code, and a group's definition may carry its
-// own wording for any of them. CellBase ships one neutral English table and no
-// other sentence.
+// A group cell answers with sentences a surface binds to as they are, and the
+// group's owner surface shows words of its own. Both are data: each has a
+// code, and a group's definition may carry its own wording for any of them.
+// One table per group holds both, so the words on a group's surface are the
+// words its definition declares. CellBase ships one neutral English table and
+// no other sentence.
 
 /// The sentences a group cell can say. The raw value is the code a state
 /// carries next to the rendered sentence, and the key a definition file uses.
@@ -82,6 +84,59 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// Not a sentence: what stands between the names in a list of people.
     case nameSeparator = "separator.names"
 
+    // The words of the owner surface (`GroupSurfaceConfiguration`): each is
+    // shown once, on the surface `surface` names.
+    case ownerTitle = "owner.title"
+    case ownerAbout = "owner.about"
+    case ownerPendingHeading = "owner.pending.heading"
+    case ownerPendingApprove = "owner.pending.approve"
+    case ownerPendingReject = "owner.pending.reject"
+    case ownerOwnersHeading = "owner.owners.heading"
+    case ownerOwnersPropose = "owner.owners.propose"
+    case ownerAgreementHeading = "owner.agreement.heading"
+    case ownerAgreementSwitch = "owner.agreement.switch"
+    case ownerAgreementChoose = "owner.agreement.choose"
+    case ownerAgreementPropose = "owner.agreement.propose"
+    case ownerAgreementNote = "owner.agreement.note"
+    case ownerRolesHeading = "owner.roles.heading"
+    case ownerRolesRevoke = "owner.roles.revoke"
+    case ownerRolesNew = "owner.roles.new"
+    case ownerJournalHeading = "owner.journal.heading"
+
+    case newRoleTitle = "new-role.title"
+    case newRoleRecipient = "new-role.recipient"
+    case newRoleRecipientPlaceholder = "new-role.recipient.placeholder"
+    case newRoleRole = "new-role.role"
+    case newRoleRolePlaceholder = "new-role.role.placeholder"
+    case newRoleCohort = "new-role.cohort"
+    case newRoleCohortPlaceholder = "new-role.cohort.placeholder"
+    case newRoleValidUntil = "new-role.valid-until"
+    /// The hint in the date field. When a group does not word it, it is the
+    /// group's own `format.date` in lower case, so a date typed as the hint
+    /// shows is a date the cell takes.
+    case newRoleValidUntilPlaceholder = "new-role.valid-until.placeholder"
+    case newRolePreviewHeading = "new-role.preview.heading"
+    case newRoleSubmit = "new-role.submit"
+    case newRoleCancel = "new-role.cancel"
+
+    /// The owner surface this code is shown on, or nil for a sentence the
+    /// cell says.
+    public var surface: GroupSurface? {
+        switch self {
+        case .ownerTitle, .ownerAbout, .ownerPendingHeading, .ownerPendingApprove, .ownerPendingReject,
+             .ownerOwnersHeading, .ownerOwnersPropose, .ownerAgreementHeading, .ownerAgreementSwitch,
+             .ownerAgreementChoose, .ownerAgreementPropose, .ownerAgreementNote, .ownerRolesHeading,
+             .ownerRolesRevoke, .ownerRolesNew, .ownerJournalHeading:
+            return .owner
+        case .newRoleTitle, .newRoleRecipient, .newRoleRecipientPlaceholder, .newRoleRole,
+             .newRoleRolePlaceholder, .newRoleCohort, .newRoleCohortPlaceholder, .newRoleValidUntil,
+             .newRoleValidUntilPlaceholder, .newRolePreviewHeading, .newRoleSubmit, .newRoleCancel:
+            return .newRole
+        default:
+            return nil
+        }
+    }
+
     /// The names a sentence for this code may use as `{name}`.
     public var placeholders: Set<String> {
         switch self {
@@ -97,6 +152,7 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .recipientResolved: return ["label", "suffix"]
         case .newRolePreview: return ["group", "who", "role", "date"]
         case .newRolePreviewCohort: return ["group", "who", "role", "cohort", "date"]
+        case .ownerTitle, .newRoleTitle: return ["group"]
         case .newRoleRule: return ["rule", "requires"]
         case .catalogueSummary: return ["roles"]
         case .rolesCountMany: return ["count"]
@@ -108,10 +164,12 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// The names a sentence for this code must use. A group words a sentence
     /// as it likes, but it does not leave out what the sentence is there to
     /// say: who gets which role, which rule decides, how many. Everything
-    /// the code has, except the group's own name in the two previews.
+    /// the code has, except the group's own name in the two previews and the
+    /// two surface titles.
     public var requiredPlaceholders: Set<String> {
         switch self {
-        case .newRolePreview, .newRolePreviewCohort: return placeholders.subtracting(["group"])
+        case .newRolePreview, .newRolePreviewCohort, .ownerTitle, .newRoleTitle:
+            return placeholders.subtracting(["group"])
         default: return placeholders
         }
     }
@@ -184,6 +242,35 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .dayMonthTimeFormat: return "MM-dd HH:mm"
         case .detailSeparator: return " · "
         case .nameSeparator: return ", "
+        case .ownerTitle: return "{group}"
+        case .ownerAbout: return "The owners of this group decide together what the group signs."
+        case .ownerPendingHeading: return "Awaiting approval"
+        case .ownerPendingApprove: return "Approve with passkey"
+        case .ownerPendingReject: return "Reject"
+        case .ownerOwnersHeading: return "Owners"
+        case .ownerOwnersPropose: return "Propose a new owner"
+        case .ownerAgreementHeading: return "Ownership agreement"
+        case .ownerAgreementSwitch: return "Switch to another agreement"
+        case .ownerAgreementChoose: return "Choose a template"
+        case .ownerAgreementPropose: return "Propose change"
+        case .ownerAgreementNote:
+            return "A change becomes a new policy version and must be approved under the governance rule."
+        case .ownerRolesHeading: return "Issued roles"
+        case .ownerRolesRevoke: return "Revoke"
+        case .ownerRolesNew: return "Give role"
+        case .ownerJournalHeading: return "Journal"
+        case .newRoleTitle: return "Give a role in {group}"
+        case .newRoleRecipient: return "Recipient (invitation code or identity)"
+        case .newRoleRecipientPlaceholder: return "e.g. K7QX-2M"
+        case .newRoleRole: return "Role"
+        case .newRoleRolePlaceholder: return "Choose a role"
+        case .newRoleCohort: return "Cohort"
+        case .newRoleCohortPlaceholder: return "Choose a cohort"
+        case .newRoleValidUntil: return "Valid until"
+        case .newRoleValidUntilPlaceholder: return "yyyy-mm-dd"
+        case .newRolePreviewHeading: return "What the group signs"
+        case .newRoleSubmit: return "Approve and give role"
+        case .newRoleCancel: return "Cancel"
         }
     }
 }
@@ -250,9 +337,16 @@ public struct GroupMessageTable: Equatable, Sendable, Codable {
         self.sentences = checked
     }
 
-    /// The pattern for `code`, with its `{placeholders}` still in it.
+    /// The pattern for `code`, with its `{placeholders}` still in it. The
+    /// date field's hint the group does not word is its own date pattern.
     public func pattern(for code: GroupMessageCode) -> String {
-        sentences[code] ?? code.neutralEnglish
+        if let own = sentences[code] {
+            return own
+        }
+        if code == .newRoleValidUntilPlaceholder {
+            return pattern(for: .dateFormat).lowercased()
+        }
+        return code.neutralEnglish
     }
 
     /// The sentence for `code`. Each `{name}` the code has is replaced by its

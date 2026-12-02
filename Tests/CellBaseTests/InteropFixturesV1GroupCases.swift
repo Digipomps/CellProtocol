@@ -135,13 +135,21 @@ extension InteropFixturesV1Tests {
                 "maximumOutstanding": GroupApprovalNonceBook.maximumOutstanding,
                 "maximumOutstandingPerApprover": GroupApprovalNonceBook.maximumOutstandingPerApprover,
             ] as [String: Any],
-            "messageCodes": Dictionary(uniqueKeysWithValues: GroupMessageCode.allCases.map {
-                ($0.rawValue, [
-                    "placeholders": $0.placeholders.sorted(),
-                    "requiredPlaceholders": $0.requiredPlaceholders.sorted(),
-                    "kind": $0.isDatePattern ? "date-pattern" : ($0.isSeparator ? "separator" : "sentence"),
-                    "neutralEnglish": $0.neutralEnglish,
-                ] as [String: Any])
+            "messageCodes": Dictionary(uniqueKeysWithValues: GroupMessageCode.allCases.map { code -> (String, [String: Any]) in
+                var entry: [String: Any] = [
+                    "placeholders": code.placeholders.sorted(),
+                    "requiredPlaceholders": code.requiredPlaceholders.sorted(),
+                    "kind": code.isDatePattern ? "date-pattern" : (code.isSeparator ? "separator" : "sentence"),
+                    "neutralEnglish": code.neutralEnglish,
+                ]
+                if let surface = code.surface {
+                    entry["surface"] = surface.rawValue
+                }
+                if code == .newRoleValidUntilPlaceholder {
+                    // Not worded by the group: its own date pattern, lower case.
+                    entry["unwordedIsLowercased"] = GroupMessageCode.dateFormat.rawValue
+                }
+                return (code.rawValue, entry)
             }),
             "textRules": [
                 "lengthUnit": "unicode-scalar",
