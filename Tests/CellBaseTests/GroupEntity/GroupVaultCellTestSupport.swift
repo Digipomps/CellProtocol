@@ -323,6 +323,47 @@ final class GroupTestLedgerShelf: @unchecked Sendable {
     private let lock = NSLock()
     private var held: GroupLedger?
     private var failing = false
+    private var holdingSignatures = false
+    private var waitingSigners = 0
+
+    /// While true, a signature the node ledger asks of the node owner is
+    /// not given: the write that needs it waits, in short sleeps. Lets a
+    /// test stand inside a stop or a resume, after the vault cell has taken
+    /// its gate and before the ledger holds the record.
+    var holdSignatures: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return holdingSignatures
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            holdingSignatures = newValue
+        }
+    }
+
+    /// Ledger signatures that are being held back right now.
+    var waitingSignatures: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return waitingSigners
+    }
+
+    private func addWaiting(_ change: Int) {
+        lock.lock()
+        waitingSigners += change
+        lock.unlock()
+    }
+
+    func waitWhileSignaturesAreHeld() async throws {
+        guard holdSignatures else { return }
+        addWaiting(1)
+        defer { addWaiting(-1) }
+        while holdSignatures {
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+    }
 
     var ledger: GroupLedger? {
         lock.lock()
@@ -421,6 +462,10 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
     var nodeOwner: Identity!
     /// The vault cell of the fixture group, as the node ledger would record it.
     var vaultUUID: String?
+    /// Whether the node has recorded that the fixture group was created, as
+    /// the node ledger's `active` would say. `createGroup` sets it, and a
+    /// restart passes it on to the host.
+    var genesisRecorded = false
     var heartbeat: TimeInterval = GroupEntityHost.heartbeatInterval
     /// Applied to the custody of the next process.
     var custodyFailure: (error: GroupKeyCustodyError, afterCalls: Int)?
@@ -459,6 +504,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         custodyFailure = nil
         custodySealedCalls = 0
         vaultUUID = nil
+        genesisRecorded = false
     }
 
     override func tearDown() async throws {
@@ -541,6 +587,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
             opening: try XCTUnwrap(shelf.ledger),
             nodeKey: nodeKey,
             sign: { data in
+                try await shelf.waitWhileSignaturesAreHeld()
                 guard let signature = try await owner.sign(data: data) else {
                     throw GroupEntityTestFailure(what: "the node owner did not sign")
                 }
@@ -607,6 +654,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         XCTAssertNil(registration.refusal)
         let cell = try XCTUnwrap(registration.cell)
         vaultUUID = cell.uuid
+        genesisRecorded = false
         return cell
     }
 
@@ -616,13 +664,15 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         _ definition: GroupDefinition,
         now: Date = FixtureGroup.duringGenesis,
         withLedger: Bool = true,
-        passingLedgerStop: Bool = true
+        passingLedgerStop: Bool = true,
+        configuredStop: GroupTableStop? = nil
     ) async throws -> OrganizationVaultCell {
         clock.now = now
         try await boot(withLedger: withLedger)
         let registration = try await host.registerVault(
-            definition, plan: .restore(uuid: try XCTUnwrap(vaultUUID)),
-            stop: passingLedgerStop ? try ledgerStop(of: definition.anchor) : nil)
+            definition, plan: .restore(uuid: try XCTUnwrap(vaultUUID), genesisRecorded: genesisRecorded),
+            stop: passingLedgerStop ? try ledgerStop(of: definition.anchor) : nil,
+            configuredStop: configuredStop)
         XCTAssertNil(registration.refusal)
         return try XCTUnwrap(registration.cell)
     }
@@ -690,7 +740,8 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         clock.now = now
         try await boot()
         await assertRegistrationThrows(
-            expected, definition, plan: .restore(uuid: try XCTUnwrap(vaultUUID)), file: file, line: line)
+            expected, definition, plan: .restore(uuid: try XCTUnwrap(vaultUUID), genesisRecorded: genesisRecorded),
+            file: file, line: line)
         XCTAssertNil(host.entry(for: definition.anchor), "nothing is registered", file: file, line: line)
         let known = await resolver.resolveOwnerPolicy(named: definition.names.vault)
         XCTAssertNil(known, "the name got no resolve", file: file, line: line)
@@ -763,6 +814,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
             XCTFail("genesis did not return the state: \(String(describing: result))")
             return [:]
         }
+        genesisRecorded = true
         return object
     }
 

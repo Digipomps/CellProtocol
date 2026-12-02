@@ -213,9 +213,9 @@ final class OrganizationVaultCellBindingTests: GroupVaultCellTestCase {
         let secondUUID = second.uuid
         try await boot()
         let restoredSecond = try await host.registerVault(
-            otherDefinition, plan: .restore(uuid: secondUUID), stop: try ledgerStop(of: otherDefinition.anchor))
+            otherDefinition, plan: .restore(uuid: secondUUID, genesisRecorded: false), stop: try ledgerStop(of: otherDefinition.anchor))
         let restoredFirst = try await host.registerVault(
-            definition, plan: .restore(uuid: firstUUID), stop: try ledgerStop(of: definition.anchor))
+            definition, plan: .restore(uuid: firstUUID, genesisRecorded: false), stop: try ledgerStop(of: definition.anchor))
         firstState = try await vaultState(try XCTUnwrap(restoredFirst.cell), as: parties.cellOwner)
         secondState = try await vaultState(try XCTUnwrap(restoredSecond.cell), as: otherParties.cellOwner)
         XCTAssertEqual(firstState[Field.phase], .string("ready"))
@@ -227,7 +227,7 @@ final class OrganizationVaultCellBindingTests: GroupVaultCellTestCase {
 
         // The files swapped between the groups bind neither.
         try await boot()
-        let swapped = try await host.registerVault(definition, plan: .restore(uuid: secondUUID))
+        let swapped = try await host.registerVault(definition, plan: .restore(uuid: secondUUID, genesisRecorded: false))
         XCTAssertEqual(swapped.refusal, .cellOwnerNotExpected, "another group's cell file is not this group's vault")
         XCTAssertNil(swapped.cell)
         let known = await resolver.resolveOwnerPolicy(named: definition.names.vault)
@@ -322,8 +322,21 @@ final class OrganizationVaultCellBindingTests: GroupVaultCellTestCase {
         let stored = try await storedSnapshot(of: cell)
         XCTAssertEqual(stored.journal.count, 2)
 
+        // A restart while the process-wide storage is another resolver's and
+        // holds nothing of this group, not even the type: the vault is
+        // restored from the resolver's own storage.
+        let foreign = InMemoryCellStorage()
+        CellBase.typedCellUtility = TypedCellUtility(storage: foreign)
+        var restarted = try await restartVault(definition)
+        var restartedState = try await vaultState(restarted, as: owner)
+        XCTAssertEqual(restartedState[Field.phase], .string("ready"))
+        XCTAssertEqual(restartedState[Field.journalCount], .integer(2))
+        XCTAssertEqual(foreign.loadAttempts, 0, "the other resolver's storage was not asked")
+        XCTAssertEqual(foreign.writeAttempts, 0)
+
         // A restart with a process-wide storage that holds another file for
-        // the same UUID: the host does not let that file in as the vault.
+        // the same UUID, one with no snapshot: that file is never read, and
+        // nothing of it reaches the resolver's own file.
         let older = InMemoryCellStorage()
         let emptyTwin = try JSONDecoder().decode(
             OrganizationVaultCell.self, from: try vaultCellJSON(cell, replacing: "snapshotData", with: nil))
@@ -332,23 +345,181 @@ final class OrganizationVaultCellBindingTests: GroupVaultCellTestCase {
         try otherUtility.registerIfNeeded(
             name: String(describing: OrganizationVaultCell.self), type: OrganizationVaultCell.self)
         CellBase.typedCellUtility = otherUtility
-        clock.now = FixtureGroup.duringGenesis
-        try await boot()
-        let registration = try await host.registerVault(definition, plan: .restore(uuid: cell.uuid))
-        XCTAssertNil(registration.cell, "an empty vault inside the genesis window is what the other file would give")
-        XCTAssertEqual(registration.refusal, .cellRestoreRejected)
-        XCTAssertEqual(host.entry(for: definition.anchor)?.state.refusal, .cellRestoreRejected)
-        // Whatever the name now resolves to serves nothing.
-        if let resolved = try? await resolver.cellAtEndpoint(endpoint: FixtureGroup.vaultEndpoint, requester: owner),
-           let twin = resolved as? OrganizationVaultCell {
-            let twinState = try await vaultState(twin, as: owner)
-            assertRefused(twinState, .cellRestoreRejected)
-            let seal = try await sealJSON(definition, signedBy: parties.founders)
-            await assertGenesisRefused(twin, genesisPayload(seal), as: owner, .notReady(.cellRestoreRejected))
-        }
+        restarted = try await restartVault(definition)
+        restartedState = try await vaultState(restarted, as: owner)
+        XCTAssertEqual(restartedState[Field.phase], .string("ready"))
+        XCTAssertEqual(restartedState[Field.journalCount], .integer(2))
+        XCTAssertEqual(older.loadAttempts, 0, "the other file was not read")
+
+        // A stop writes the cell file. What it writes is the genuine file
+        // with a stop in it, to the resolver's own storage.
+        try await requestStop(on: restarted, as: nodeOwner, reason: "Stoppet av drift etter varsel.")
         XCTAssertEqual(older.writeAttempts, 1, "only the test wrote there")
         let genuine = try await storedSnapshot(of: cell)
-        XCTAssertEqual(genuine.journal.count, 2, "the resolver's own file is as it was")
+        XCTAssertEqual(genuine.journal.count, 2, "the resolver's own file still holds the journal")
+        let storedCell = try await storedVaultCell(uuid: cell.uuid)
+        XCTAssertNotNil(storedCell.stopRecord)
+    }
+
+    /// A restore the resolver rejects gives the group no cell, and leaves
+    /// nothing that could become one: no resolve under the vault's name, no
+    /// cell recorded for the group, no new file. Asking again, as a second
+    /// start pass does, changes none of that.
+    func testARejectedRestoreLeavesNoResolveNoCellAndNoNewFile() async throws {
+        let parties = try await makeParties()
+        let owner = parties.cellOwner
+        let definition = try makeDefinition(parties)
+        let cell = try await startFresh(definition)
+        try await createGroup(in: cell, definition: definition, parties: parties)
+        // The stored file says it is another kind of cell than the vault's
+        // name is registered for.
+        try await rewriteStoredField(of: cell, "cellScope", to: CellUsageScope.template.rawValue)
+
+        clock.now = FixtureGroup.duringGenesis
+        try await boot()
+        let files = storage.storedUUIDs
+        let writes = storage.writeAttempts
+        let plan = GroupVaultCellPlan.restore(uuid: cell.uuid, genesisRecorded: true)
+        let registration = try await host.registerVault(definition, plan: plan)
+        XCTAssertNil(registration.cell)
+        XCTAssertEqual(registration.refusal, .cellRestoreRejected)
+        var known = await resolver.resolveOwnerPolicy(named: definition.names.vault)
+        XCTAssertNil(known, "the name is left with no resolve")
+        XCTAssertNil(host.entry(for: definition.anchor)?.state.vaultCellUUID, "and the group with no cell")
+
+        // The second pass of a start.
+        let again = try await host.registerVault(definition, plan: plan)
+        XCTAssertNil(again.cell)
+        XCTAssertEqual(again.refusal, .cellRestoreRejected)
+        known = await resolver.resolveOwnerPolicy(named: definition.names.vault)
+        XCTAssertNil(known)
+        // Resolving the name builds nothing.
+        let resolved = try? await resolver.cellAtEndpoint(endpoint: FixtureGroup.vaultEndpoint, requester: owner)
+        XCTAssertNil(resolved, "the name resolves to nothing")
+        XCTAssertEqual(storage.storedUUIDs, files, "no file was added")
+        XCTAssertEqual(storage.writeAttempts, writes, "and nothing was written")
+    }
+
+    /// The same for a recorded cell whose file is gone.
+    func testAMissingCellFileLeavesNoResolveAndIsNotReplacedAtASecondPass() async throws {
+        let parties = try await makeParties()
+        let owner = parties.cellOwner
+        let definition = try makeDefinition(parties)
+        let cell = try await startFresh(definition)
+        try await createGroup(in: cell, definition: definition, parties: parties)
+        XCTAssertTrue(storage.remove(uuid: cell.uuid))
+
+        try await boot()
+        let plan = GroupVaultCellPlan.restore(uuid: cell.uuid, genesisRecorded: true)
+        for pass in 1...2 {
+            let registration = try await host.registerVault(definition, plan: plan)
+            XCTAssertNil(registration.cell, "pass \(pass)")
+            XCTAssertEqual(registration.refusal, .storageMissing, "pass \(pass)")
+        }
+        let known = await resolver.resolveOwnerPolicy(named: definition.names.vault)
+        XCTAssertNil(known)
+        let resolved = try? await resolver.cellAtEndpoint(endpoint: FixtureGroup.vaultEndpoint, requester: owner)
+        XCTAssertNil(resolved)
+        XCTAssertEqual(storage.storedUUIDs, [], "a recorded cell that is gone is not built again")
+    }
+
+    /// A group whose cell is recorded and is no longer live under its name
+    /// is not given another: registering again does not resolve the name,
+    /// which would build a new, empty cell and write its file.
+    func testRegisteringAgainNeverBuildsACellForAGroupThatHasOne() async throws {
+        let parties = try await makeParties()
+        let definition = try makeDefinition(parties)
+        let cell = try await startFresh(definition)
+        for _ in 0..<16 {
+            guard await resolver.liveNamedCell(named: definition.names.vault) != nil else { break }
+            await resolver.unregisterEmitCell(uuid: cell.uuid)
+        }
+        let live = await resolver.liveNamedCell(named: definition.names.vault)
+        XCTAssertNil(live, "the cell is no longer registered under the name")
+        let files = storage.storedUUIDs
+        let writes = storage.writeAttempts
+
+        let again = try await host.registerVault(definition, plan: .create)
+        XCTAssertNil(again.cell)
+        XCTAssertEqual(again.refusal, .vaultBindingMismatch)
+        XCTAssertEqual(host.entry(for: definition.anchor)?.state.vaultCellUUID, cell.uuid, "the recorded cell stands")
+        XCTAssertEqual(storage.storedUUIDs, files, "no cell was built in its place")
+        XCTAssertEqual(storage.writeAttempts, writes)
+    }
+
+    // MARK: The genesis window
+
+    /// The node has recorded that the group was created. Its cell file then
+    /// loses the snapshot, with everything else intact, while the group's
+    /// genesis window is still open. That is missing storage: the group is
+    /// not offered for genesis again, and the seal anybody can replay does
+    /// not create it a second time.
+    func testACellFileThatLostItsSnapshotAfterGenesisIsNeverANewGroup() async throws {
+        let parties = try await makeParties()
+        let owner = parties.cellOwner
+        let founder = try XCTUnwrap(parties.founders.first)
+        let definition = try makeDefinition(parties)
+        let cell = try await startFresh(definition)
+        try await createGroup(in: cell, definition: definition, parties: parties)
+        let student = try await identity("student:ada")
+        try await issueRole(to: student, approvedBy: [founder], in: cell, as: owner)
+        try await rewriteStoredSnapshot(of: cell) { _ in nil }
+        let seal = try await sealJSON(definition, signedBy: parties.founders)
+
+        // Still inside the window the definition pins.
+        clock.now = FixtureGroup.duringGenesis
+        try await boot()
+        let writes = storage.writeAttempts
+        let registration = try await host.registerVault(
+            definition, plan: .restore(uuid: cell.uuid, genesisRecorded: true))
+        XCTAssertNil(registration.refusal)
+        let restarted = try XCTUnwrap(registration.cell)
+        XCTAssertNil(host.entry(for: definition.anchor)?.state.genesisOpenUntil, "the window is closed for this group")
+        var state = try await vaultState(restarted, as: owner)
+        assertRefused(state, .snapshotMissing)
+        await assertGenesisRefused(restarted, genesisPayload(seal), as: owner, .notReady(.snapshotMissing))
+
+        // Said once, it stays said: a later registration cannot open it.
+        _ = try await host.registerVault(definition, plan: .restore(uuid: cell.uuid, genesisRecorded: false))
+        XCTAssertEqual(host.entry(for: definition.anchor)?.state.genesisRecorded, true)
+        XCTAssertNil(host.entry(for: definition.anchor)?.state.genesisOpenUntil)
+        await assertGenesisRefused(restarted, genesisPayload(seal), as: owner, .notReady(.snapshotMissing))
+        state = try await vaultState(restarted, as: owner)
+        assertRefused(state, .snapshotMissing)
+        XCTAssertEqual(storage.writeAttempts, writes, "nothing was written")
+        let stored = try await storedSnapshotData(uuid: cell.uuid)
+        XCTAssertNil(stored)
+    }
+
+    /// The same inside one process: a cell that has held the group's vault
+    /// and then finds its file without a snapshot does not create the group
+    /// again, with no restart and no word from the host.
+    func testAVaultThatWasHeldAndIsThenEmptyInStorageIsNotCreatedAgain() async throws {
+        let parties = try await makeParties()
+        let owner = parties.cellOwner
+        let founder = try XCTUnwrap(parties.founders.first)
+        let definition = try makeDefinition(parties)
+        let cell = try await startFresh(definition)
+        try await createGroup(in: cell, definition: definition, parties: parties)
+        let student = try await identity("student:ada")
+        let proposed = try await propose(try rolePayload(subject: student, proposer: founder), in: cell, as: owner)
+        let bundle = try await bundleJSON(proposed.proposal, approvedBy: [founder])
+
+        // The file loses its snapshot, and the next write is lost too, so
+        // the cell goes back to what storage holds.
+        try await rewriteStoredSnapshot(of: cell) { _ in nil }
+        front.dropWrites = true
+        await assertVaultError(.persistenceUnavailable, "sign while storage keeps nothing") {
+            try await self.sign(bundleJSON: bundle, payloadJSON: proposed.payloadJSON, in: cell, as: owner)
+        }
+        front.dropWrites = false
+
+        let seal = try await sealJSON(definition, signedBy: parties.founders)
+        await assertGenesisRefused(cell, genesisPayload(seal), as: owner, .notReady(.snapshotMissing))
+        let state = try await vaultState(cell, as: owner)
+        assertRefused(state, .snapshotMissing)
+        let stored = try await storedSnapshotData(uuid: cell.uuid)
+        XCTAssertNil(stored, "no new group was written")
     }
 
     // MARK: One host per resolver
@@ -459,7 +630,7 @@ final class OrganizationVaultCellBindingTests: GroupVaultCellTestCase {
         let again = try await host.registerVault(definition, plan: .create)
         XCTAssertTrue(again.cell === cell)
         XCTAssertNil(again.refusal)
-        let asRestore = try await host.registerVault(definition, plan: .restore(uuid: UUID().uuidString))
+        let asRestore = try await host.registerVault(definition, plan: .restore(uuid: UUID().uuidString, genesisRecorded: false))
         XCTAssertTrue(asRestore.cell === cell, "the cell the group has is the cell it keeps")
         XCTAssertEqual(storage.storedUUIDs, [cell.uuid])
         XCTAssertEqual(storage.writeAttempts, writes)
@@ -498,7 +669,7 @@ final class OrganizationVaultCellBindingTests: GroupVaultCellTestCase {
         try await assertRestartThrows(.softwareKeyNotAllowed, try makeDefinition(parties, keyCustody: .nonExportableRequired))
         storage.isUnavailable = true
         try await boot()
-        let registration = try await host.registerVault(definition, plan: .restore(uuid: cell.uuid))
+        let registration = try await host.registerVault(definition, plan: .restore(uuid: cell.uuid, genesisRecorded: false))
         XCTAssertEqual(registration.refusal, .cellStorageUnavailable)
         storage.isUnavailable = false
         XCTAssertEqual(storage.storedBytes(uuid: cell.uuid), atRest)
