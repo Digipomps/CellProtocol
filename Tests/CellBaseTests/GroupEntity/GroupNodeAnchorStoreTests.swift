@@ -2,7 +2,49 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 
 import XCTest
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
 @testable import CellBase
+
+/// What a store did, in order, as its write steps report it.
+private final class StepLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var steps: [String] = []
+
+    func add(_ step: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        steps.append(step)
+    }
+
+    var all: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return steps
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set() {
+        lock.lock()
+        defer { lock.unlock() }
+        value = true
+    }
+
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
 
 /// The node anchor file: what a node remembers outside cell storage. It only
 /// moves forward, and a store that cannot be read is never "nothing stored".
@@ -51,11 +93,27 @@ final class GroupNodeAnchorStoreTests: XCTestCase {
         CredentialStatusHighWaterMark(sequence: sequence, payloadHash: fill.map { Data(repeating: $0, count: 32) })
     }
 
-    private func list(_ sequence: Int, revoked: [String] = []) async throws -> OrganizationRoleStatusList {
+    private struct Issuer {
+        var custodian: SoftwareOrganizationKeyCustodian
+        var did: String
+    }
+
+    private func otherIssuer() async throws -> Issuer {
+        guard let identity = await vault.identity(for: "other-status-issuer", makeNewIfNotFound: true) else {
+            throw IdentityVaultError.noVaultIdentity
+        }
+        let custodian = SoftwareOrganizationKeyCustodian(identity: identity)
+        return Issuer(custodian: custodian, did: try IdentityLinkProtocolService.did(for: try await custodian.publicKey()))
+    }
+
+    private func list(
+        _ sequence: Int, revoked: [String] = [], from issuer: Issuer? = nil
+    ) async throws -> OrganizationRoleStatusList {
+        let issuer = issuer ?? Issuer(custodian: custodian, did: issuerDID)
         var list = OrganizationRoleStatusList(
-            organizationAnchorID: "entity:anchor-store", issuerDID: issuerDID, sequence: sequence,
+            organizationAnchorID: "entity:anchor-store", issuerDID: issuer.did, sequence: sequence,
             issuedAt: IdentityLinkProtocolService.iso8601(t0), revokedCredentialIDs: revoked)
-        list.signature = try await custodian.sign(try list.canonicalPayloadData())
+        list.signature = try await issuer.custodian.sign(try list.canonicalPayloadData())
         return list
     }
 
@@ -318,9 +376,8 @@ final class GroupNodeAnchorStoreTests: XCTestCase {
         let refused: [([String: CredentialStatusHighWaterMark], GroupNodeAnchorStoreError)] = [
             // Below the stored mark.
             ([issuerDID: mark(4), "did:key:b": mark(2)], .statusMarkRegression),
-            // An issuer the store knows is missing.
-            ([issuerDID: mark(6)], .statusMarkRegression),
-            ([:], .statusMarkRegression),
+            // One issuer below its mark refuses all that came with it.
+            ([issuerDID: mark(4), "did:key:c": mark(1)], .statusMarkRegression),
             // Another list at the stored sequence.
             ([issuerDID: mark(5, fill: 8), "did:key:b": mark(2)], .statusMarkConflict),
             ([issuerDID: mark(5, fill: nil), "did:key:b": mark(2)], .statusMarkConflict),
@@ -331,12 +388,58 @@ final class GroupNodeAnchorStoreTests: XCTestCase {
             }
             XCTAssertEqual(try Data(contentsOf: fileURL), bytes)
         }
+        // No issuer at all changes nothing.
+        try store().storeStatusHighWaterMarks([:])
+        XCTAssertEqual(try Data(contentsOf: fileURL), bytes)
         // The same marks, a hash for a mark that had none, and higher marks.
         try store().storeStatusHighWaterMarks([issuerDID: mark(5), "did:key:b": mark(2, fill: 3)])
         try store().storeStatusHighWaterMarks([issuerDID: mark(6, fill: 1), "did:key:b": mark(2, fill: 3)])
-        let found = await store().load()
+        var found = await store().load()
         XCTAssertEqual(found, .found(GroupNodeAnchor(
             statusHighWaterMarks: [issuerDID: mark(6, fill: 1), "did:key:b": mark(2, fill: 3)])))
+        // An issuer that is not offered keeps its mark.
+        try store().storeStatusHighWaterMarks([issuerDID: mark(7)])
+        found = await store().load()
+        XCTAssertEqual(found, .found(GroupNodeAnchor(
+            statusHighWaterMarks: [issuerDID: mark(7), "did:key:b": mark(2, fill: 3)])))
+    }
+
+    func testAFullAnchorRefusesOnlyANewIssuer() async throws {
+        var full = Dictionary(uniqueKeysWithValues: (1..<GroupNodeAnchor.maximumIssuers).map {
+            ("did:key:filler-\($0)", CredentialStatusHighWaterMark(sequence: 1))
+        })
+        let registry = CredentialStatusRegistry()
+        try await GroupStatusHighWaterMarks.bind(registry, to: store())
+        let first = try await list(1)
+        try await registry.accept(first, now: t0)
+        try await store().store(GroupNodeAnchor(statusHighWaterMarks: full))
+        guard case .found(let held) = await store().load() else { return XCTFail("no anchor") }
+        XCTAssertEqual(held.statusHighWaterMarks.count, GroupNodeAnchor.maximumIssuers)
+        let bytes = try Data(contentsOf: fileURL)
+
+        // One more issuer does not fit, and takes no other issuer's place.
+        XCTAssertThrowsError(try store().storeStatusHighWaterMarks(["did:key:one-more": mark(1)])) { error in
+            XCTAssertEqual(error as? GroupNodeAnchorStoreError, .statusMarksFull)
+        }
+        XCTAssertEqual(try Data(contentsOf: fileURL), bytes)
+        let other = try await otherIssuer()
+        do {
+            try await registry.accept(try await list(1, from: other), now: t0)
+            XCTFail("a list was installed whose mark is not stored")
+        } catch {
+            XCTAssertEqual(error as? GroupNodeAnchorStoreError, .statusMarksFull)
+        }
+        let otherHeld = await registry.hasMirror(issuerDID: other.did)
+        XCTAssertFalse(otherHeld)
+
+        // An issuer the anchor holds is still raised and served.
+        let revoked = try await list(2, revoked: ["urn:credential:a"])
+        try await registry.accept(revoked, now: t0)
+        let status = await registry.status(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(status, .revoked)
+        full[issuerDID] = CredentialStatusHighWaterMark(sequence: 2, payloadHash: try revoked.payloadHash())
+        let found = await store().load()
+        XCTAssertEqual(found, .found(GroupNodeAnchor(statusHighWaterMarks: full)))
     }
 
     func testARaisedMarkIsOnDiskBeforeTheListIsServed() async throws {
@@ -442,12 +545,360 @@ final class GroupNodeAnchorStoreTests: XCTestCase {
         XCTAssertFalse(held)
     }
 
+    // MARK: One anchor per registry
+
+    func testASecondStoreCannotTakeOverABoundRegistry() async throws {
+        let second = directory.appendingPathComponent("second", isDirectory: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let registry = CredentialStatusRegistry()
+        try await GroupStatusHighWaterMarks.bind(registry, to: store())
+        await assertStoreError(.registryBoundToAnotherStore) {
+            try await GroupStatusHighWaterMarks.bind(registry, to: FileGroupNodeAnchorStore(directory: second))
+        }
+        // A store that cannot be read does not take the registry either,
+        // and does not stand in the way of the one it is bound to.
+        let missing = directory.appendingPathComponent("not-mounted", isDirectory: true)
+        await assertStoreError(.registryBoundToAnotherStore) {
+            try await GroupStatusHighWaterMarks.bind(registry, to: FileGroupNodeAnchorStore(directory: missing))
+        }
+
+        let first = try await list(1)
+        try await registry.accept(first, now: t0)
+        guard case .found(let held) = await store().load() else { return XCTFail("no anchor") }
+        XCTAssertEqual(held.statusHighWaterMarks, [issuerDID: CredentialStatusHighWaterMark(
+            sequence: 1, payloadHash: try first.payloadHash())])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: second.path), [])
+
+        // After a restart the first store alone refuses the rolled back list.
+        let revoked = try await list(2, revoked: ["urn:credential:a"])
+        try await registry.accept(revoked, now: t0)
+        let after = CredentialStatusRegistry()
+        try await GroupStatusHighWaterMarks.bind(after, to: store())
+        do {
+            try await after.accept(first, now: t0)
+            XCTFail("the list from before the revocation was accepted")
+        } catch {
+            XCTAssertEqual(
+                error as? CredentialStatusMirrorError, .sequenceBelowHighWaterMark(mark: 2, offered: 1))
+        }
+    }
+
+    func testARegistryIsBoundAgainToTheSameAnchor() async throws {
+        let registry = CredentialStatusRegistry()
+        try await GroupStatusHighWaterMarks.bind(registry, to: store())
+        try await registry.accept(try await list(1), now: t0)
+        // Another store object on the same directory, also by another path.
+        try await GroupStatusHighWaterMarks.bind(registry, to: store())
+        let link = FileManager.default.temporaryDirectory
+            .appendingPathComponent("group-node-anchor-link-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: directory)
+        defer { try? FileManager.default.removeItem(at: link) }
+        let linked = FileGroupNodeAnchorStore(directory: link)
+        XCTAssertEqual(linked.anchorIdentity, store().anchorIdentity)
+        XCTAssertFalse(store().anchorIdentity.isEmpty)
+        try await GroupStatusHighWaterMarks.bind(registry, to: linked)
+
+        let second = try await list(2)
+        try await registry.accept(second, now: t0)
+        guard case .found(let held) = await store().load() else { return XCTFail("no anchor") }
+        XCTAssertEqual(held.statusHighWaterMarks[issuerDID]?.sequence, 2)
+    }
+
+    func testAStoreThatCouldNotBeReadIsBoundAgainOnceItCan() async throws {
+        try Data("not json".utf8).write(to: fileURL)
+        let registry = CredentialStatusRegistry()
+        do {
+            try await GroupStatusHighWaterMarks.bind(registry, to: store())
+            XCTFail("bound to a store that cannot be read")
+        } catch {
+            XCTAssertEqual(error as? GroupEntityRefused, GroupEntityRefused(.ledgerUnavailable))
+        }
+        try FileManager.default.removeItem(at: fileURL)
+        // Still not loaded: the file being readable again is not enough.
+        do {
+            try await registry.accept(try await list(1), now: t0)
+            XCTFail("a list was installed before the stored marks were loaded")
+        } catch {
+            XCTAssertEqual(error as? GroupNodeAnchorStoreError, .unavailable)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        try await GroupStatusHighWaterMarks.bind(registry, to: store())
+        try await registry.accept(try await list(1), now: t0)
+        let held = await registry.hasMirror(issuerDID: issuerDID)
+        XCTAssertTrue(held)
+    }
+
+    func testWhatARegistryHeldBeforeItWasBoundIsStoredAtTheBind() async throws {
+        let registry = CredentialStatusRegistry()
+        let early = try await list(3)
+        try await registry.accept(early, now: t0)
+        try await GroupStatusHighWaterMarks.bind(registry, to: store())
+        let found = await store().load()
+        XCTAssertEqual(found, .found(GroupNodeAnchor(statusHighWaterMarks: [
+            issuerDID: CredentialStatusHighWaterMark(sequence: 3, payloadHash: try early.payloadHash()),
+        ])))
+    }
+
+    func testOneIssuersMarkThatDoesNotFitRefusesNoOtherIssuer() async throws {
+        // The store holds another list at sequence 1 than the one the
+        // registry took before it was bound.
+        try store().storeStatusHighWaterMarks([issuerDID: mark(1, fill: 9)])
+        let registry = CredentialStatusRegistry()
+        try await registry.accept(try await list(1), now: t0)
+        try await GroupStatusHighWaterMarks.bind(registry, to: store())
+
+        let other = try await otherIssuer()
+        let othersList = try await list(1, from: other)
+        try await registry.accept(othersList, now: t0)
+        let served = await registry.hasMirror(issuerDID: other.did)
+        XCTAssertTrue(served)
+        guard case .found(let held) = await store().load() else { return XCTFail("no anchor") }
+        XCTAssertEqual(held.statusHighWaterMarks, [
+            issuerDID: mark(1, fill: 9),
+            other.did: CredentialStatusHighWaterMark(sequence: 1, payloadHash: try othersList.payloadHash()),
+        ])
+        // The issuer itself moves on with a newer list.
+        let next = try await list(2)
+        try await registry.accept(next, now: t0)
+        guard case .found(let later) = await store().load() else { return XCTFail("no anchor") }
+        XCTAssertEqual(later.statusHighWaterMarks[issuerDID], CredentialStatusHighWaterMark(
+            sequence: 2, payloadHash: try next.payloadHash()))
+    }
+
+    // MARK: Writing
+
+    private func store(_ change: (inout FileGroupNodeAnchorStore.Operations) -> Void) -> FileGroupNodeAnchorStore {
+        var operations = FileGroupNodeAnchorStore.Operations()
+        change(&operations)
+        return FileGroupNodeAnchorStore(directory: directory, operations: operations)
+    }
+
+    func testTheMoveIsSyncedBeforeAnAnchorIsReportedStored() async throws {
+        let log = StepLog()
+        let fileURL = self.fileURL
+        let logged = store { operations in
+            let real = operations
+            operations.syncFile = { log.add("file synced"); return real.syncFile($0) }
+            operations.moveIntoPlace = { log.add("moved"); return real.moveIntoPlace($0, $1) }
+            operations.syncDirectory = {
+                // The new file is in place when the directory is synced.
+                log.add(FileManager.default.fileExists(atPath: fileURL.path) ? "directory synced" : "synced too early")
+                return real.syncDirectory($0)
+            }
+            operations.beforeReadBack = { log.add("read back") }
+        }
+        try await logged.store(GroupNodeAnchor(directoryCellUUID: "cell-1"))
+        XCTAssertEqual(log.all, ["file synced", "moved", "directory synced", "read back"])
+        try logged.storeStatusHighWaterMarks([issuerDID: mark(1)])
+        XCTAssertEqual(log.all.count, 8)
+        // Storing what is held writes nothing.
+        try logged.storeStatusHighWaterMarks([issuerDID: mark(1)])
+        XCTAssertEqual(log.all.count, 8)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["group-node-anchor.json"])
+    }
+
+    func testAWriteThatDoesNotReachTheStorageIsNotReportedStored() async throws {
+        let first = GroupNodeAnchor(directoryCellUUID: "cell-1", head: try head(1))
+        try await store().store(first)
+        let bytes = try Data(contentsOf: fileURL)
+        let next = GroupNodeAnchor(directoryCellUUID: "cell-1", head: try head(2))
+
+        // Before the move the old file stays, and nothing is left beside it.
+        let failingBeforeTheMove = [
+            store { $0.syncFile = { _ in false } },
+            store { $0.moveIntoPlace = { _, _ in false } },
+        ]
+        for failing in failingBeforeTheMove {
+            await assertStoreError(.writeFailed) { try await failing.store(next) }
+            XCTAssertThrowsError(try failing.storeStatusHighWaterMarks([issuerDID: mark(1)])) { error in
+                XCTAssertEqual(error as? GroupNodeAnchorStoreError, .writeFailed)
+            }
+            XCTAssertEqual(try Data(contentsOf: fileURL), bytes)
+            XCTAssertEqual(
+                try FileManager.default.contentsOfDirectory(atPath: directory.path), ["group-node-anchor.json"])
+        }
+
+        // The move that could not be synced is not reported stored. The file
+        // holds the new head, and storing it again succeeds.
+        let unsynced = store { $0.syncDirectory = { _ in false } }
+        await assertStoreError(.writeFailed) { try await unsynced.store(next) }
+        try await store().store(next)
+        let found = await store().load()
+        XCTAssertEqual(found, .found(next))
+    }
+
+    func testAListIsNotServedWhenItsMarkDidNotReachTheStorage() async throws {
+        let failing = Flag()
+        let anchorStore = store { operations in
+            let real = operations
+            operations.syncDirectory = { failing.isSet ? false : real.syncDirectory($0) }
+        }
+        let registry = CredentialStatusRegistry()
+        try await GroupStatusHighWaterMarks.bind(registry, to: anchorStore)
+        try await registry.accept(try await list(1), now: t0)
+        failing.set()
+        let revoked = try await list(2, revoked: ["urn:credential:a"])
+        do {
+            try await registry.accept(revoked, now: t0)
+            XCTFail("a list was installed whose mark may not be on the storage")
+        } catch {
+            XCTAssertEqual(error as? GroupNodeAnchorStoreError, .writeFailed)
+        }
+        let marks = await registry.highWaterMarks()
+        XCTAssertEqual(marks, [issuerDID: 1])
+        let detail = await registry.statusDetail(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(detail.sequence, 1)
+
+        // Another issuer is not held up by it, and the list itself is taken
+        // once the storage answers.
+        let other = try await otherIssuer()
+        let healthy = CredentialStatusRegistry()
+        try await GroupStatusHighWaterMarks.bind(healthy, to: store())
+        try await healthy.accept(try await list(1, from: other), now: t0)
+        try await healthy.accept(revoked, now: t0)
+        let status = await healthy.status(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(status, .revoked)
+    }
+
+    func testAFileThatIsNotWhatWasWrittenIsNotReportedStored() async throws {
+        let fileURL = self.fileURL
+        let replaced = try await encodedFile(GroupNodeAnchor(directoryCellUUID: "cell-9"))
+        let swapped = store { $0.beforeReadBack = { try? replaced.write(to: fileURL) } }
+        await assertStoreError(.writeNotVerified) {
+            try await swapped.store(GroupNodeAnchor(directoryCellUUID: "cell-1"))
+        }
+        let gone = store { $0.beforeReadBack = { try? FileManager.default.removeItem(at: fileURL) } }
+        XCTAssertThrowsError(try gone.storeStatusHighWaterMarks([issuerDID: mark(1)])) { error in
+            XCTAssertEqual(error as? GroupNodeAnchorStoreError, .writeNotVerified)
+        }
+    }
+
+    func testWhatAnInterruptedWriteLeftIsReplaced() async throws {
+        let leftover = directory.appendingPathComponent(FileGroupNodeAnchorStore.temporaryFileName)
+        let elsewhere = directory.appendingPathComponent("elsewhere")
+        try Data("kept".utf8).write(to: elsewhere)
+        // Even a link somebody put there is removed, not written through.
+        try FileManager.default.createSymbolicLink(at: leftover, withDestinationURL: elsewhere)
+        try await store().store(GroupNodeAnchor(directoryCellUUID: "cell-1"))
+        XCTAssertEqual(try Data(contentsOf: elsewhere), Data("kept".utf8))
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(),
+            ["elsewhere", "group-node-anchor.json"])
+        let found = await store().load()
+        XCTAssertEqual(found, .found(GroupNodeAnchor(directoryCellUUID: "cell-1")))
+        let permissions = try FileManager.default.attributesOfItem(atPath: fileURL.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+    }
+
+    // MARK: Two writers
+
+    func testAChangeWaitsForTheDirectoryLock() async throws {
+        // Another writer, here or in another process, holds the directory.
+        let descriptor = open(directory.path, O_RDONLY)
+        XCTAssertGreaterThanOrEqual(descriptor, 0)
+        defer { close(descriptor) }
+        XCTAssertEqual(flock(descriptor, LOCK_EX), 0)
+
+        let done = Flag()
+        let anchorStore = store()
+        let issuerDID: String = self.issuerDID
+        let marks = [issuerDID: mark(1)]
+        let finished = expectation(description: "stored")
+        Thread.detachNewThread {
+            try? anchorStore.storeStatusHighWaterMarks(marks)
+            done.set()
+            finished.fulfill()
+        }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertFalse(done.isSet, "a change was made while another writer held the directory")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+
+        XCTAssertEqual(flock(descriptor, LOCK_UN), 0)
+        await fulfillment(of: [finished], timeout: 10)
+        let found = await store().load()
+        XCTAssertEqual(found, .found(GroupNodeAnchor(statusHighWaterMarks: marks)))
+    }
+
+    private static func held(in directory: URL) -> GroupNodeAnchor? {
+        guard case .found(let anchor) = FileGroupNodeAnchorStore(directory: directory).loadNow() else { return nil }
+        return anchor
+    }
+
+    func testTwoStoresOnOneDirectoryLoseNoUpdate() async throws {
+        let rounds = 150
+        let heads = try (1...rounds).map { try head(UInt64($0), fill: UInt8($0 % 250) + 1) }
+        let marks = (1...rounds).map { [self.issuerDID!: mark($0)] }
+        let headStore = store()
+        let markStore = store()
+        try await headStore.store(GroupNodeAnchor(directoryCellUUID: "cell-1"))
+
+        let rolledBack = Flag()
+        let headsDone = expectation(description: "heads")
+        let marksDone = expectation(description: "marks")
+        let directory: URL = self.directory
+        Thread.detachNewThread {
+            for head in heads {
+                try? headStore.storeNow(GroupNodeAnchor(directoryCellUUID: "cell-1", head: head))
+                // What was reported stored is still there.
+                if Self.held(in: directory)?.head != head { rolledBack.set() }
+            }
+            headsDone.fulfill()
+        }
+        Thread.detachNewThread {
+            for raised in marks {
+                try? markStore.storeStatusHighWaterMarks(raised)
+                if Self.held(in: directory)?.statusHighWaterMarks != raised { rolledBack.set() }
+            }
+            marksDone.fulfill()
+        }
+        await fulfillment(of: [headsDone, marksDone], timeout: 120)
+        XCTAssertFalse(rolledBack.isSet, "a head or a mark went back after it was reported stored")
+        let found = await store().load()
+        XCTAssertEqual(found, .found(GroupNodeAnchor(
+            directoryCellUUID: "cell-1", head: heads[rounds - 1], statusHighWaterMarks: marks[rounds - 1])))
+    }
+
+    // MARK: The file format
+
+    /// A version 1 anchor file as a node wrote it. A change to how the
+    /// anchor, a ledger head, a key or a status mark is written must still
+    /// read this file: a file that does not read refuses every group.
+    private static let version1File = #"""
+    {"directoryCellUUID":"D0E5B6B0-0000-4000-8000-000000000001","head":{"headHash":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=","nodeKey":{"algorithm":"EdDSA","curveType":"Curve25519","displayName":"anchor-store-node","publicKey":"Z0okbgJqtLux9MV4QaXjzaJrAPX0Wg47zLiYk3JzZ6k=","uuid":"node-1"},"sequence":3,"signature":"X4dENrSuIGGH2gXvWpL2a411HDwKiwJEu9yXuboTG1WurS6Ek98CCvqa9eYq+PlRV5pT3AvhIiJYJYZiD+dwBA=="},"statusHighWaterMarks":{"did:key:z6MkfixtureIssuerA":{"payloadHash":"BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=","sequence":4},"did:key:z6MkfixtureIssuerB":{"sequence":2}},"version":1}
+    """#
+
+    func testAVersion1FileWrittenByAnEarlierBuildIsRead() async throws {
+        let issuer = "did:key:z6MkfixtureIssuerA"
+        let anchor = GroupNodeAnchor(
+            directoryCellUUID: "D0E5B6B0-0000-4000-8000-000000000001",
+            head: try head(3, fill: 7),
+            statusHighWaterMarks: [
+                issuer: mark(4, fill: 5),
+                "did:key:z6MkfixtureIssuerB": mark(2, fill: nil),
+            ])
+        let written = try await encodedFile(anchor)
+        let fixture = Data(Self.version1File.utf8)
+        XCTAssertEqual(
+            try JSONSerialization.jsonObject(with: written) as? NSDictionary,
+            try JSONSerialization.jsonObject(with: fixture) as? NSDictionary,
+            "this build writes: \(String(decoding: written, as: UTF8.self))")
+
+        try fixture.write(to: fileURL)
+        let found = await store().load()
+        XCTAssertEqual(found, .found(anchor))
+        // And it is an anchor the store moves on from.
+        try store().storeStatusHighWaterMarks([issuer: mark(5)])
+        try await store().store(GroupNodeAnchor(
+            directoryCellUUID: "D0E5B6B0-0000-4000-8000-000000000001", head: try head(4)))
+    }
+
     func testStoreErrorsAreFixedCodes() {
         let codes = GroupNodeAnchorStoreError.allCases.map(\.rawValue)
         XCTAssertEqual(codes, [
             "node_anchor_unavailable", "node_anchor_malformed", "directory_cell_changed", "head_regression",
             "head_conflict", "node_key_changed", "status_mark_regression", "status_mark_conflict",
-            "node_anchor_write_failed", "node_anchor_write_not_verified",
+            "node_anchor_write_failed", "node_anchor_write_not_verified", "status_marks_full",
+            "status_registry_bound_to_another_store",
         ])
     }
 }

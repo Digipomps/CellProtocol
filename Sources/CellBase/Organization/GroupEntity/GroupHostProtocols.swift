@@ -246,6 +246,8 @@ public final class SoftwareTestKeyCustody: OrganizationKeyCustodyProviding, @unc
     private let vault: IdentityVaultProtocol
     private let lock = NSLock()
     private var discarded: Set<GroupAnchor> = []
+    /// The end of the line of provisions. One runs at a time.
+    private var lastProvision: Task<Void, Never>?
 
     /// - Parameters:
     ///   - vault: The identity vault that holds the keys. A reference type.
@@ -291,7 +293,28 @@ public final class SoftwareTestKeyCustody: OrganizationKeyCustodyProviding, @unc
     /// whose keys exist is not a new group. If the second key cannot be made
     /// the first stays in the vault and the anchor cannot be provisioned
     /// again.
+    ///
+    /// Provisions through one custody object run one at a time, so of two
+    /// that ask for the same anchor at once exactly one is given keys and
+    /// the other is refused `keys_already_provisioned`. Two custody objects
+    /// on one vault are not kept apart: a host makes one per vault.
     public func provision(for anchor: GroupAnchor) async throws -> GroupProvisionedKeys {
+        try await enqueueProvision(for: anchor).value
+    }
+
+    private func enqueueProvision(for anchor: GroupAnchor) -> Task<GroupProvisionedKeys, Error> {
+        lock.lock()
+        defer { lock.unlock() }
+        let previous = lastProvision
+        let work = Task<GroupProvisionedKeys, Error> {
+            await previous?.value
+            return try await self.provisionAlone(for: anchor)
+        }
+        lastProvision = Task { _ = try? await work.value }
+        return work
+    }
+
+    private func provisionAlone(for anchor: GroupAnchor) async throws -> GroupProvisionedKeys {
         guard isDiscarded(anchor) == false else {
             throw GroupKeyCustodyError.discarded
         }

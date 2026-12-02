@@ -111,6 +111,41 @@ private actor RelayVault: IdentityVaultProtocol {
     }
 }
 
+/// A vault whose lookups take a while, so that two callers that look before
+/// they make have both looked before either makes.
+private actor SlowLookupVault: IdentityVaultProtocol {
+    let inner: EphemeralIdentityVault
+
+    init(inner: EphemeralIdentityVault) {
+        self.inner = inner
+    }
+
+    func identityVaultReference() async -> String? { await inner.identityVaultReference() }
+    func initialize() async -> IdentityVaultProtocol { self }
+    func addIdentity(identity: inout Identity, for identityContext: String) async {
+        await inner.addIdentity(identity: &identity, for: identityContext)
+    }
+    func identity(for identityContext: String, makeNewIfNotFound: Bool) async -> Identity? {
+        if makeNewIfNotFound == false {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return await inner.identity(for: identityContext, makeNewIfNotFound: makeNewIfNotFound)
+    }
+    func identity(forUUID uuid: String) async -> Identity? { await inner.identity(forUUID: uuid) }
+    func identityExistInVault(_ identity: Identity) async -> Bool { await inner.identityExistInVault(identity) }
+    func saveIdentity(_ identity: Identity) async { await inner.saveIdentity(identity) }
+    func signMessageForIdentity(messageData: Data, identity: Identity) async throws -> Data {
+        try await inner.signMessageForIdentity(messageData: messageData, identity: identity)
+    }
+    func verifySignature(signature: Data, messageData: Data, for identity: Identity) async throws -> Bool {
+        try await inner.verifySignature(signature: signature, messageData: messageData, for: identity)
+    }
+    func randomBytes64() async -> Data? { await inner.randomBytes64() }
+    func aquireKeyForTag(tag: String) async throws -> (key: String, iv: String) {
+        try await inner.aquireKeyForTag(tag: tag)
+    }
+}
+
 private struct ExternalAnchor: GroupLedgerHeadAnchoring {
     let head: GroupLedgerHead?
     let fails: Bool
@@ -302,6 +337,40 @@ final class GroupHostDefaultsTests: GroupEntityPureTestCase {
         // A fresh custody on the same vault (a restart) refuses the same way.
         await assertCustodyError(.alreadyProvisioned) {
             _ = try await self.custody().provision(for: anchor)
+        }
+    }
+
+    func testOfTwoProvisionsAtOnceOneIsGivenKeysAndTheOtherIsRefused() async throws {
+        let anchor = try GroupAnchor(slug: "g-asked-twice")
+        let other = try GroupAnchor(slug: "g-asked-once")
+        let custody = SoftwareTestKeyCustody(
+            vault: SlowLookupVault(inner: identityVault), durable: true, acknowledging: .exportableTestKey)
+        async let first = Self.outcome { try await custody.provision(for: anchor) }
+        async let second = Self.outcome { try await custody.provision(for: anchor) }
+        async let third = Self.outcome { try await custody.provision(for: anchor) }
+        async let beside = Self.outcome { try await custody.provision(for: other) }
+        let outcomes = await [first, second, third]
+        let given = outcomes.compactMap { try? $0.get() }
+        XCTAssertEqual(given.count, 1, "the same keys were handed out as new more than once")
+        let refused = outcomes.compactMap { outcome -> GroupKeyCustodyError? in
+            if case .failure(let error) = outcome { return error as? GroupKeyCustodyError }
+            return nil
+        }
+        XCTAssertEqual(refused, [.alreadyProvisioned, .alreadyProvisioned])
+        // Another anchor asked for at the same time gets its own keys.
+        let besideKeys = try await beside.get()
+        XCTAssertNotEqual(besideKeys.custodianKey.publicKey, given.first?.custodianKey.publicKey)
+        let owner = await held(anchor.ownerContext)
+        XCTAssertEqual(try owner.map(descriptor), given.first?.cellOwnerKey)
+    }
+
+    private static func outcome(
+        _ body: @Sendable () async throws -> GroupProvisionedKeys
+    ) async -> Result<GroupProvisionedKeys, Error> {
+        do {
+            return .success(try await body())
+        } catch {
+            return .failure(error)
         }
     }
 
