@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
+
+import Foundation
+import XCTest
+import CellBaseTestSupport
+@_spi(Testing) @_spi(CellRuntimeRecovery) @testable import CellBase
+
+// `trust.list` (design §8 "GroupDirectoryCell", G18): a group's credentials
+// count in a consumer context only once the node owner lists the group's
+// issuer for that context in TrustedIssuers.
+//   founding grants no trust; listing does     testAGroupIsTrustedOnlyWhereTheNodeOwnerListsIt
+//   two contexts, neither overwrites the other  testTwoConsumerContextsDoNotOverwriteEachOther
+//   a context for another claim is refused      testAContextHoldingAnotherClaimIsRefused
+//   TrustedIssuers must be the node owner's     testTrustListingNeedsTheNodeOwnersTrustedIssuers
+final class GroupTrustListingTests: GroupDirectoryTestCase {
+
+    /// Long enough that the tests hold whenever they run: the evaluation
+    /// counts on the wall clock, not the test clock.
+    private static let validUntil = "2099-06-30T00:00:00Z"
+    private static let longAge: Double = 100 * 366 * 24 * 60 * 60
+
+    private func listPayload(
+        _ anchor: GroupAnchor, context: String, expected: String = "student"
+    ) -> Object {
+        [
+            DirectoryField.anchorID: .string(anchor.id),
+            DirectoryField.contextID: .string(context),
+            DirectoryField.claimPath: .string("credentialSubject.role"),
+            DirectoryField.expectedValue: .string(expected),
+            DirectoryField.maximumCredentialAgeSeconds: .float(Self.longAge),
+        ]
+    }
+
+    /// What TrustedIssuers decides on `credential` in `context`, asked by its
+    /// holder: `trusted`, `untrusted`, or the error text it answered.
+    private func decision(
+        on credential: VCClaim, issuer: String, context: String, holder: Identity
+    ) async throws -> (decision: String, reasons: [ValueType]) {
+        let found = try await resolver.cellAtEndpoint(endpoint: "cell:///TrustedIssuers", requester: holder)
+        let cell = try XCTUnwrap(found as? Meddle)
+        let answer = try await cell.set(keypath: "trustedIssuers.evaluate", value: .object([
+            "issuerId": .string(issuer), "contextId": .string(context),
+            "requesterId": .string(try holder.did()),
+            "candidateVc": .object(try JSONDecoder().decode(Object.self, from: try JSONEncoder().encode(credential))),
+        ]), requester: holder)
+        switch answer {
+        case .object(let body)?:
+            guard case .string(let decision)? = body["decision"], case .list(let reasons)? = body["reasons"] else {
+                throw GroupEntityTestFailure(what: "evaluate answered \(body)")
+            }
+            return (decision, reasons)
+        case .string(let text)?:
+            return (text, [])
+        default:
+            throw GroupEntityTestFailure(what: "evaluate answered \(String(describing: answer))")
+        }
+    }
+
+    private func held(_ stage: GroupStage, holder: Identity) async throws -> VCClaim {
+        let credentialID = try await issueRoleThroughTheGroup(stage, to: holder, validUntil: Self.validUntil)
+        return try await credential(credentialID, of: stage, heldBy: holder)
+    }
+
+    private func contexts(of issuer: String) async throws -> [ValueType]? {
+        let profile = try await TrustedIssuerReading(resolver: resolver, owner: nodeOwner).issuers().first {
+            $0["issuerId"] == .string(issuer)
+        }
+        guard case .list(let contexts)? = profile?["contexts"] else { return nil }
+        return contexts
+    }
+
+    func testAGroupIsTrustedOnlyWhereTheNodeOwnerListsIt() async throws {
+        let stage = try await startStage()
+        try await registerTrustedIssuers()
+        let holder = try await identity("student:ada")
+        let credential = try await held(stage, holder: holder)
+        let issuer = try await issuerDID(of: stage)
+        let reading = TrustedIssuerReading(resolver: resolver, owner: nodeOwner)
+
+        // Founded and signing, and trusted nowhere.
+        let awaited1 = try await reading.issuers()
+        XCTAssertEqual(awaited1, [], "founding the group listed its issuer")
+        let awaited2 = try await reading.policies()
+        XCTAssertEqual(awaited2, [])
+        let before = try await decision(on: credential, issuer: issuer, context: "membership", holder: holder)
+        XCTAssertNotEqual(before.decision, "trusted")
+
+        let listed = try await directorySet(
+            GroupDirectoryContract.trustList, listPayload(stage.definition.anchor, context: "membership"), as: nodeOwner)
+        XCTAssertEqual(listed[DirectoryField.issuerDID], .string(issuer))
+        XCTAssertEqual(listed[DirectoryField.contextID], .string("membership"))
+        XCTAssertEqual(listed[DirectoryField.policyWritten], .bool(true))
+        let after = try await decision(on: credential, issuer: issuer, context: "membership", holder: holder)
+        XCTAssertEqual(after.decision, "trusted", "\(after.reasons)")
+        XCTAssertTrue(after.reasons.contains(.string("revocation_status_valid")), "\(after.reasons)")
+        XCTAssertTrue(after.reasons.contains(.string("vc_signature_valid")), "\(after.reasons)")
+
+        // Listed for students, a supervisor's role does not count there.
+        let teacher = try await identity("supervisor:bo")
+        let teacherID = try await issueRoleThroughTheGroup(stage, to: teacher, role: "supervisor", validUntil: Self.validUntil)
+        let teachers = try await self.credential(teacherID, of: stage, heldBy: teacher)
+        let refused = try await decision(on: teachers, issuer: issuer, context: "membership", holder: teacher)
+        XCTAssertEqual(refused.decision, "untrusted")
+        XCTAssertTrue(refused.reasons.contains(.string("claim_predicate_not_met")), "\(refused.reasons)")
+    }
+
+    func testTwoConsumerContextsDoNotOverwriteEachOther() async throws {
+        let first = try await startStage()
+        let other = try await secondGroup()
+        try await startNode([first.definition, other.definition])
+        let stage = try await stageOnCurrentNode(
+            parties: first.parties, definition: first.definition, verifier: first.verifier)
+        let trusted = try await registerTrustedIssuers()
+        let holder = try await identity("student:ada")
+        let credential = try await held(stage, holder: holder)
+        let issuer = try await issuerDID(of: stage)
+        // A context the node owner set up by hand, for another issuer.
+        _ = try await trusted.set(keypath: "trustedIssuers.policy.upsert", value: .object([
+            "contextId": .string("library"), "displayName": .string("Library"),
+            "threshold": .float(0.9), "maximumCredentialAgeSeconds": .float(3_600), "status": .string("active"),
+        ]), requester: nodeOwner)
+        let handMade = try await TrustedIssuerReading(resolver: resolver, owner: nodeOwner).policies()
+        XCTAssertEqual(handMade.count, 1)
+
+        let anchor = stage.definition.anchor
+        let membership = try await directorySet(GroupDirectoryContract.trustList, listPayload(anchor, context: "membership"), as: nodeOwner)
+        let seminar = try await directorySet(GroupDirectoryContract.trustList, listPayload(anchor, context: "seminar"), as: nodeOwner)
+        XCTAssertEqual(membership[DirectoryField.policyWritten], .bool(true))
+        XCTAssertEqual(seminar[DirectoryField.policyWritten], .bool(true))
+        let awaited3 = try await contexts(of: issuer)
+        XCTAssertEqual(awaited3, [.string("membership"), .string("seminar")],
+                       "the second context replaced the first")
+        for context in ["membership", "seminar"] {
+            let answer = try await decision(on: credential, issuer: issuer, context: context, holder: holder)
+            XCTAssertEqual(answer.decision, "trusted", "\(context): \(answer.reasons)")
+        }
+
+        // Listing again changes nothing.
+        let again = try await directorySet(GroupDirectoryContract.trustList, listPayload(anchor, context: "membership"), as: nodeOwner)
+        XCTAssertEqual(again[DirectoryField.policyWritten], .bool(false))
+        let awaited4 = try await contexts(of: issuer)
+        XCTAssertEqual(awaited4, [.string("membership"), .string("seminar")])
+        let policies = try await TrustedIssuerReading(resolver: resolver, owner: nodeOwner).policies()
+        XCTAssertEqual(Set(policies.compactMap { $0["contextId"] }), [.string("library"), .string("membership"), .string("seminar")])
+        XCTAssertEqual(policies.first { $0["contextId"] == .string("library") }, handMade.first,
+                       "the hand-made context was touched")
+
+        // A second group, whose credentials are of another type: the context
+        // names one type, so it is refused there and listed in its own.
+        let otherIssuer = try XCTUnwrap(try? IdentityLinkProtocolService.did(for: other.definition.custodianKey))
+        let shared = await directoryRefusal {
+            try await self.directorySet(GroupDirectoryContract.trustList,
+                                        self.listPayload(other.definition.anchor, context: "membership"), as: self.nodeOwner)
+        }
+        XCTAssertEqual(shared, "trust_context_conflict")
+        let own = try await directorySet(
+            GroupDirectoryContract.trustList, listPayload(other.definition.anchor, context: "second-membership"), as: nodeOwner)
+        XCTAssertEqual(own[DirectoryField.policyWritten], .bool(true))
+        let awaited5 = try await contexts(of: otherIssuer)
+        XCTAssertEqual(awaited5, [.string("second-membership")])
+        let awaited6 = try await contexts(of: issuer)
+        XCTAssertEqual(awaited6, [.string("membership"), .string("seminar")])
+    }
+
+    func testAContextHoldingAnotherClaimIsRefused() async throws {
+        let stage = try await startStage()
+        try await registerTrustedIssuers()
+        let anchor = stage.definition.anchor
+        let reading = TrustedIssuerReading(resolver: resolver, owner: nodeOwner)
+        try await directorySet(GroupDirectoryContract.trustList, listPayload(anchor, context: "membership"), as: nodeOwner)
+        let policies = try await reading.policies()
+        let issuers = try await reading.issuers()
+
+        let conflict = await directoryRefusal {
+            try await self.directorySet(
+                GroupDirectoryContract.trustList,
+                self.listPayload(anchor, context: "membership", expected: "teacher"), as: self.nodeOwner)
+        }
+        XCTAssertEqual(conflict, "trust_context_conflict")
+        let awaited7 = try await reading.policies()
+        XCTAssertEqual(awaited7, policies, "the conflicting listing changed a policy")
+        let awaited8 = try await reading.issuers()
+        XCTAssertEqual(awaited8, issuers)
+
+        var looser = listPayload(anchor, context: "membership")
+        looser[DirectoryField.requireRevocationCheck] = .bool(false)
+        let unchecked = await directoryRefusal {
+            try await self.directorySet(GroupDirectoryContract.trustList, looser, as: self.nodeOwner)
+        }
+        XCTAssertEqual(unchecked, "trust_context_conflict", "a listing dropped the revocation check of a context")
+        let awaited9 = try await reading.policies()
+        XCTAssertEqual(awaited9, policies)
+    }
+
+    func testTrustListingNeedsTheNodeOwnersTrustedIssuers() async throws {
+        let stage = try await startStage()
+        let anchor = stage.definition.anchor
+        func list(_ payload: Object) async -> String? {
+            await directoryRefusal {
+                try await self.directorySet(GroupDirectoryContract.trustList, payload, as: self.nodeOwner)
+            }
+        }
+        let awaited10 = await list(listPayload(anchor, context: "membership"))
+        XCTAssertEqual(awaited10, "trusted_issuers_unavailable")
+
+        let stranger = try await identity("stranger")
+        let foreign = try await registerTrustedIssuers(owner: stranger)
+        let awaited11 = await list(listPayload(anchor, context: "membership"))
+        XCTAssertEqual(awaited11, "trusted_issuers_unavailable",
+                       "a TrustedIssuers the node owner does not own was written")
+        let held = try await TrustedIssuerReading(resolver: resolver, owner: stranger).policies()
+        XCTAssertEqual(held, [])
+        _ = foreign
+
+        var unknown = listPayload(anchor, context: "membership")
+        unknown[DirectoryField.anchorID] = .string("entity:nobody-here")
+        let awaited12 = await list(unknown)
+        XCTAssertEqual(awaited12, "not_registered")
+        var noContext = listPayload(anchor, context: "membership")
+        noContext[DirectoryField.contextID] = .string("")
+        let awaited13 = await list(noContext)
+        XCTAssertNotNil(awaited13)
+        var noAge = listPayload(anchor, context: "membership")
+        noAge[DirectoryField.maximumCredentialAgeSeconds] = .float(0)
+        let awaited14 = await list(noAge)
+        XCTAssertNotNil(awaited14)
+    }
+}
