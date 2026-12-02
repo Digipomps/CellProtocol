@@ -201,6 +201,12 @@ jobs:
           set -euo pipefail
           gate_root="${RUNNER_TEMP}/device-ingress-linux"
           diagnostic_path="${RUNNER_TEMP}/group-entity-production-probe.txt"
+          # Only CellBase, CellBaseTestSupport and test targets of this
+          # package take package access; every production target here,
+          # also one added later, is checked in the manifest itself.
+          swift package dump-package --scratch-path "${RUNNER_TEMP}/package-access-check" \
+            > "${RUNNER_TEMP}/package-dump.json"
+          swift Tests/Linux/PackageAccessCheck.swift < "${RUNNER_TEMP}/package-dump.json"
           # A target without package access builds against the production
           # initialiser.
           swift build \

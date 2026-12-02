@@ -50,15 +50,16 @@ let package = Package(
         .package(url: "https://github.com/attaswift/BigInt.git", from: "5.4.0"),
     ],
     targets: [
-        .target(name: "CellNearby", path: "Packages/CellNearby/Sources/CellNearby"),
+        .target(name: "CellNearby", path: "Packages/CellNearby/Sources/CellNearby", packageAccess: false),
         .testTarget(name: "CellNearbyTests", dependencies: ["CellNearby"], path: "Packages/CellNearby/Tests/CellNearbyTests"),
         .target(name: "CombineHelpers",
                 dependencies: [
                     "OpenCombine",
                     .product(name: "OpenCombineFoundation", package: "OpenCombine"),
                     .product(name: "OpenCombineDispatch", package: "OpenCombine"),
-                ]),
-        .target(name: "CodableHelpers"),
+                ],
+                packageAccess: false),
+        .target(name: "CodableHelpers", packageAccess: false),
         .target(
             name: "CellBase",
             dependencies: [
@@ -88,9 +89,11 @@ let package = Package(
                     .product(name: "CFileUtils", package: "fileutils-c"),
                 ],
                 resources: [.copy("Resources/haven-localization.js"), .copy("Resources/haven-localization-NOTICES.txt")],
-                // Production targets take no package access: CellBase's
-                // package-level test API (the group entity's clocked test
-                // host) is out of their reach.
+                // Only CellBase, CellBaseTestSupport and the test targets
+                // take package access: CellBase's package-level test API
+                // (the group entity's clocked test host) is out of reach of
+                // every other target. The Linux gate checks the manifest
+                // (Tests/Linux/PackageAccessCheck.swift).
                 packageAccess: false),
         .target(name: "CellVapor",
                 dependencies: [
@@ -105,21 +108,24 @@ let package = Package(
                 packageAccess: false),
         .target(
             name: "HavenCoreSchemas",
-            path: "commons/schemas/haven.core/Sources/HavenCoreSchemas"
+            path: "commons/schemas/haven.core/Sources/HavenCoreSchemas",
+            packageAccess: false
         ),
         .target(
             name: "HavenPerspectiveSchemas",
             dependencies: [
                 .target(name: "HavenCoreSchemas"),
             ],
-            path: "commons/schemas/haven.perspective/Sources/HavenPerspectiveSchemas"
+            path: "commons/schemas/haven.perspective/Sources/HavenPerspectiveSchemas",
+            packageAccess: false
         ),
         .target(
             name: "TaxonomyResolver",
             dependencies: [
                 .target(name: "HavenCoreSchemas"),
             ],
-            path: "commons/resolver/taxonomy-resolver/Sources/TaxonomyResolver"
+            path: "commons/resolver/taxonomy-resolver/Sources/TaxonomyResolver",
+            packageAccess: false
         ),
         .target(
             name: "KeyPathResolver",
@@ -127,7 +133,8 @@ let package = Package(
                 .target(name: "HavenCoreSchemas"),
                 .target(name: "TaxonomyResolver"),
             ],
-            path: "commons/resolver/keypath-resolver/Sources/KeyPathResolver"
+            path: "commons/resolver/keypath-resolver/Sources/KeyPathResolver",
+            packageAccess: false
         ),
         .target(
             name: "PurposeInterestBenchmarkSupport",
@@ -135,19 +142,22 @@ let package = Package(
                 .target(name: "CellBase"),
                 .target(name: "HavenPerspectiveSchemas"),
             ],
-            path: "commons/benchmarks/purpose-interest/Sources/PurposeInterestBenchmarkSupport"
+            path: "commons/benchmarks/purpose-interest/Sources/PurposeInterestBenchmarkSupport",
+            packageAccess: false
         ),
         .executableTarget(
             name: "ReferenceLoadBenchmark",
             dependencies: [
                 .target(name: "CellBase"),
-            ]
+            ],
+            packageAccess: false
         ),
         .executableTarget(
             name: "SkeletonCheckCLI",
             dependencies: [
                 .target(name: "CellBase"),
-            ]
+            ],
+            packageAccess: false
         ),
         .executableTarget(
             name: "HavenCommonsCLI",
@@ -155,7 +165,8 @@ let package = Package(
                 .target(name: "KeyPathResolver"),
                 .target(name: "PurposeInterestBenchmarkSupport"),
             ],
-            path: "commons/cli/haven-commons/Sources/haven-commons"
+            path: "commons/cli/haven-commons/Sources/haven-commons",
+            packageAccess: false
         ),
         .executableTarget(
             name: "CellRuntimeBenchmarks",
@@ -163,7 +174,8 @@ let package = Package(
                 .target(name: "CellBase"),
                 .target(name: "CellVapor"),
             ],
-            path: "Benchmarks/CellRuntimeBenchmarks"
+            path: "Benchmarks/CellRuntimeBenchmarks",
+            packageAccess: false
         ),
 //        .target(name: "CellVaporV2",
 //                dependencies: [

@@ -113,12 +113,15 @@ public final class GroupEntityHost: @unchecked Sendable {
 
     /// The test host. Package access: only targets of this package that
     /// take package access reach it, and `CellBaseTestSupport` is the one
-    /// that names it. A module outside the package, or a target here built
-    /// without package access (the production targets), cannot construct a
-    /// host with a clock of its own, with or without an SPI import. The
-    /// clock is fixed here for the life of the host, every state the host's
-    /// cells serve carries `testHost: true`, and a group that requires a
-    /// non-exportable key is refused.
+    /// that names it. In this package only CellBase, CellBaseTestSupport
+    /// and the test targets take package access, and the Linux gate checks
+    /// the manifest for it, so no production target here can construct a
+    /// host with a clock of its own, with or without an SPI import; nor can
+    /// a module outside the package, except through the public
+    /// `CellBaseTestSupport` product, which is test support and is never a
+    /// production dependency. The clock is fixed here for the life of the
+    /// host, every state the host's cells serve carries `testHost: true`,
+    /// and a group that requires a non-exportable key is refused.
     package convenience init(
         testingResolver resolver: CellResolver,
         identityVault: IdentityVaultProtocol,
