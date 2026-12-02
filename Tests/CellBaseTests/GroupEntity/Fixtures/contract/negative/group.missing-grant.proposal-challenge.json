@@ -1,0 +1,13 @@
+{
+  "cell": "group",
+  "key": "proposal.challenge",
+  "method": "set",
+  "requester": "narrowFounder",
+  "payload": {
+    "proposalID": "x",
+    "decision": "approve"
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

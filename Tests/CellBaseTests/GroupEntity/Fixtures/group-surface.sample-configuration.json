@@ -1,0 +1,44 @@
+{
+  "cellReferences": [
+    {
+      "endpoint": "cell:///InformasjonssystemerGroup",
+      "label": "group",
+      "setKeysAndValues": [],
+      "subscribeFeed": true,
+      "subscriptions": []
+    }
+  ],
+  "description": null,
+  "name": "Informasjonssystemer (kontraktprøve)",
+  "skeleton": {
+    "VStack": [
+      {
+        "Text": {
+          "text": "Informasjonssystemer (Ifi, UiO)"
+        }
+      },
+      {
+        "Visualization": {
+          "id": "0F42308D-8006-449F-95EA-B81730F02246",
+          "keypath": "group.state.owners",
+          "kind": "table"
+        }
+      },
+      {
+        "Visualization": {
+          "id": "57443073-B19F-4AF2-BC22-E19056952625",
+          "keypath": "group.state.proposals",
+          "kind": "table"
+        }
+      },
+      {
+        "Visualization": {
+          "id": "AF5BD54D-08A2-41FB-B5D7-0B94AA8A6089",
+          "keypath": "group.state.journal",
+          "kind": "table"
+        }
+      }
+    ]
+  },
+  "uuid": "6F0A5C1E-7B1D-4E55-9C0B-3A1D2E4F5A60"
+}

@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "catalogue.propose",
+  "method": "set",
+  "requester": "narrowFounder",
+  "payload": {
+    "mode": "open"
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

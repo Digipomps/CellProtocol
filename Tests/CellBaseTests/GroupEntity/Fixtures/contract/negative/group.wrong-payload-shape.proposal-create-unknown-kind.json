@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "proposal.create",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "kind": "role.delete"
+  },
+  "expect": "refused",
+  "reasonCode": "kind_unsupported",
+  "given": "ready"
+}

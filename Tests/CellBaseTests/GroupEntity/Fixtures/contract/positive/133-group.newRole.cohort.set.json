@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "newRole.cohort.set",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "id": "MasterHAVEN26"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

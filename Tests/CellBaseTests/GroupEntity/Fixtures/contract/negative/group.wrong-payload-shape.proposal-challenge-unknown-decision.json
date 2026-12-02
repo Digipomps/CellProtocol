@@ -1,0 +1,13 @@
+{
+  "cell": "group",
+  "key": "proposal.challenge",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "proposalID": "x",
+    "decision": "maybe"
+  },
+  "expect": "refused",
+  "reasonCode": "decision_unknown",
+  "given": "ready"
+}

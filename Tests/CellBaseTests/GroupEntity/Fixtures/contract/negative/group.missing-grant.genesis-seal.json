@@ -1,0 +1,10 @@
+{
+  "cell": "group",
+  "key": "genesis.seal",
+  "method": "get",
+  "requester": "narrowFounder",
+  "payload": null,
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "awaitingGenesis"
+}

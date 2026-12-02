@@ -1,0 +1,13 @@
+{
+  "cell": "group",
+  "key": "genesis.create",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "sealHash": "$sealHash",
+    "purposeRef": "purpose://prompt.unknown"
+  },
+  "expect": "refused",
+  "reasonCode": "purpose_unknown",
+  "given": "awaitingGenesis"
+}

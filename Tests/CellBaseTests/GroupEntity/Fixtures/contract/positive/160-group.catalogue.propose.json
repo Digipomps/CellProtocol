@@ -1,0 +1,31 @@
+{
+  "cell": "group",
+  "key": "catalogue.propose",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "mode": "closed",
+    "roles": [
+      {
+        "id": "student",
+        "label": "Student"
+      },
+      {
+        "id": "researcher",
+        "label": "Forsker (researcher)"
+      },
+      {
+        "id": "supervisor",
+        "label": "Veileder (supervisor)"
+      },
+      {
+        "id": "alumnus",
+        "label": "Alumnus"
+      }
+    ],
+    "purposeRef": "purpose://candidate.informasjonssystemer-gruppeentitet.roles"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

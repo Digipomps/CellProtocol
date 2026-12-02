@@ -1,0 +1,16 @@
+{
+  "cell": "group",
+  "key": "proposal.create",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "kind": "role.issue",
+    "subject": "$descriptor:student",
+    "role": "student",
+    "cohort": "MasterHAVEN26",
+    "validUntil": "2027-06-30T00:00:00Z"
+  },
+  "expect": "refused",
+  "reasonCode": "wrong_phase",
+  "given": "awaitingGenesis"
+}

@@ -1,0 +1,10 @@
+{
+  "cell": "group",
+  "key": "newRole.cancel",
+  "method": "set",
+  "requester": "founder",
+  "payload": {},
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

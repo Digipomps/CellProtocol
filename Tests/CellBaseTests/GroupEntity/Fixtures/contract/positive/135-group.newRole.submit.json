@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "newRole.submit",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "purposeRef": "purpose://candidate.informasjonssystemer-gruppeentitet.owner-surface"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

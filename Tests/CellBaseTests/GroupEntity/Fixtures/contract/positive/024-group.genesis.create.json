@@ -1,0 +1,13 @@
+{
+  "cell": "group",
+  "key": "genesis.create",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "sealHash": "$sealHash",
+    "purposeRef": "purpose://candidate.informasjonssystemer-gruppeentitet.genesis"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "awaitingGenesis"
+}

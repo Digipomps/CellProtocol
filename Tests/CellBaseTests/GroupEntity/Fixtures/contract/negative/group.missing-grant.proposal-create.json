@@ -1,0 +1,16 @@
+{
+  "cell": "group",
+  "key": "proposal.create",
+  "method": "set",
+  "requester": "narrowFounder",
+  "payload": {
+    "kind": "role.issue",
+    "subject": "$descriptor:student",
+    "role": "student",
+    "cohort": "MasterHAVEN26",
+    "validUntil": "2027-06-30T00:00:00Z"
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

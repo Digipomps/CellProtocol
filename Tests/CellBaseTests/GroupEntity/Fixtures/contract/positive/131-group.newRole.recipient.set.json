@@ -1,0 +1,12 @@
+{
+  "cell": "group",
+  "key": "newRole.recipient.set",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "value": "ADA-1"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}
