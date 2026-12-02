@@ -35,7 +35,10 @@ jobs:
       - name: Check out exact revision
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
 
-      - name: Verify toolchain and immutable dependencies
+      # The steps marked with an anchor are run again, unchanged, by the
+      # pinned-toolchain job below.
+      - &verify-toolchain
+        name: Verify toolchain and immutable dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -46,7 +49,8 @@ jobs:
             exit 1
           fi
 
-      - name: Compile and test descriptor bounds on Linux
+      - &descriptor-bounds
+        name: Compile and test descriptor bounds on Linux
         shell: bash
         run: |
           set -euo pipefail
@@ -57,7 +61,8 @@ jobs:
             -o "${RUNNER_TEMP}/persisted-cell-file-io-linux"
           "${RUNNER_TEMP}/persisted-cell-file-io-linux"
 
-      - name: Compile and test device ingress authority on Linux
+      - &linux-gate
+        name: Compile and test device ingress authority on Linux
         shell: bash
         run: |
           set -euo pipefail
@@ -154,7 +159,8 @@ jobs:
             --disable-automatic-resolution \
             --jobs 2
 
-      - name: Prove transport cannot invoke staged authority API
+      - &transport-proof
+        name: Prove transport cannot invoke staged authority API
         shell: bash
         run: |
           set -euo pipefail
@@ -188,7 +194,8 @@ jobs:
 
       # Runs after the transport proof on purpose: the same flags, so the
       # attempt reuses the CellBase that proof built.
-      - name: Prove production modules cannot construct the clocked group host
+      - &group-host-proof
+        name: Prove production modules cannot construct the clocked group host
         shell: bash
         run: |
           set -euo pipefail
@@ -227,6 +234,45 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          git diff --exit-code -- Package.swift Package.resolved Sources Tests
+
+  linux-gate-pinned-swift:
+    # The same gate as `persisted-cell-file-bounds`, step for step (the
+    # anchored steps above), on two pinned toolchains: the oldest Swift the
+    # group entity is built for and the newest. Images are pinned by digest,
+    # as in the musl job.
+    name: Linux gate (Swift ${{ matrix.swift }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - swift: "6.1.3"
+            image: swift:6.1.3-noble@sha256:42b58c8cff07f45e6f083ade65743b5b147d0c01d4370d602fcf3c7b37dc1cac
+          - swift: "6.4.3"
+            image: swift:6.4.3-noble@sha256:4ed5e0210b244aab174450e0b79014c17db60c63c6daf0709347fe50c767293a
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - *verify-toolchain
+
+      - *descriptor-bounds
+
+      - *linux-gate
+
+      - *transport-proof
+
+      - *group-host-proof
+
+      - name: Verify source and dependency lock remained unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git diff --exit-code -- Package.swift Package.resolved Sources Tests
 
   cellbase-static-linux-musl:
