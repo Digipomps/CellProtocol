@@ -67,7 +67,8 @@ jobs:
             "${gate_root}/Tests/DeviceIngressLinuxTests" \
             "${gate_root}/Tests/DeviceIngressLinuxTests/Fixtures" \
             "${gate_root}/Tests/DeviceIngressTransportProbe" \
-            "${gate_root}/Tests/DeviceIngressCompositionRootProbe"
+            "${gate_root}/Tests/DeviceIngressCompositionRootProbe" \
+            "${gate_root}/Tests/GroupEntityProductionProbe"
           cp Tests/Linux/DeviceIngressLinuxPackage.swift "${gate_root}/Package.swift"
           cp Tests/Linux/VaporIdentityVaultLinuxPackage.resolved \
             "${gate_root}/Package.resolved"
@@ -145,6 +146,8 @@ jobs:
             "${gate_root}/Tests/DeviceIngressTransportProbe/"
           cp Tests/Linux/DeviceIngressCompositionRootPositive.swift \
             "${gate_root}/Tests/DeviceIngressCompositionRootProbe/"
+          cp Tests/Linux/GroupEntityProductionProbe.swift \
+            "${gate_root}/Tests/GroupEntityProductionProbe/"
           swift test \
             --package-path "${gate_root}" \
             --disable-sandbox \
@@ -182,6 +185,43 @@ jobs:
             exit 1
           fi
           test -s "$diagnostic_path"
+
+      # Runs after the transport proof on purpose: the same flags, so the
+      # attempt reuses the CellBase that proof built.
+      - name: Prove production modules cannot construct the clocked group host
+        shell: bash
+        run: |
+          set -euo pipefail
+          gate_root="${RUNNER_TEMP}/device-ingress-linux"
+          diagnostic_path="${RUNNER_TEMP}/group-entity-production-probe.txt"
+          # A target without package access builds against the production
+          # initialiser.
+          swift build \
+            --package-path "${gate_root}" \
+            --target GroupEntityProductionProbe \
+            --disable-sandbox \
+            --disable-automatic-resolution \
+            --jobs 2
+          # The clocked test-host initialiser is out of its reach, whatever
+          # it imports.
+          if swift build \
+            --package-path "${gate_root}" \
+            --target GroupEntityProductionProbe \
+            --disable-sandbox \
+            --disable-automatic-resolution \
+            --jobs 2 \
+            -Xswiftc -D \
+            -Xswiftc ATTEMPT_AUTHORITY_BYPASS \
+            >"$diagnostic_path" 2>&1; then
+            echo "A production module constructed the clocked group host" >&2
+            exit 1
+          fi
+          grep -Eq 'GroupEntityProductionProbe\.swift:[0-9]+:[0-9]+: error: .*(package|inaccessible|testingResolver)' \
+            "$diagnostic_path" || {
+            cat "$diagnostic_path" >&2
+            echo "The probe failed for another reason than access to the clocked initialiser" >&2
+            exit 1
+          }
 
       - name: Verify source and dependency lock remained unchanged
         shell: bash

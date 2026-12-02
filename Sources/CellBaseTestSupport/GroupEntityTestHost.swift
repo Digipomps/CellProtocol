@@ -2,13 +2,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 
 import Foundation
-@_spi(GroupEntityTesting) import CellBase
+import CellBase
 
 // The test host of the group entity. A production host has no clock to set:
 // `GroupEntityHost.init(resolver:identityVault:nodeOwner:adapters:)` takes
 // none and reads the system's. A test needs to stand before, inside and after
 // a genesis window, so this product, and only this product, can make a host
-// with a clock of its own.
+// with a clock of its own: the clocked initialiser has package access, and
+// this target is the one in the package that names it.
 //
 // What makes it visible: every state a cell of a test host serves carries
 // `testHost: true`, and a test host refuses every group whose definition
