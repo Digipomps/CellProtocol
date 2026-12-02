@@ -80,9 +80,20 @@ extension GroupEntityCellTests {
         )
         XCTAssertEqual(waiting.first?["decidedByRequester"], .bool(false))
 
-        // 3. The owner approves with their own key and a passkey assertion.
-        //    One owner is enough for a role, so the vault signs.
-        let decided = try await decide(created, in: group, as: founder)
+        // 3. The owner approves with their own key and a passkey assertion
+        //    over the nonce the group cell issued. One owner is enough for a
+        //    role, so the vault signs.
+        let issued = try await challenge(created.proposalID, .approve, as: founder, in: group)
+        let approval = try await approvalJSON(
+            created.proposal, by: founder, .approve,
+            evidence: evidence(challenge: issued.challenge, approver: founder))
+        guard case .object(let decided)? = try await group.set(
+            keypath: GroupEntityContract.proposalApprove,
+            value: decidePayload(created.proposalID, approval),
+            requester: founder
+        ) else {
+            return XCTFail("the approval was not answered")
+        }
         XCTAssertEqual(decided[Proposal.proposalID], .string(created.proposalID))
         XCTAssertEqual(decided[Proposal.status], .string("signed"))
         XCTAssertEqual(decided[Proposal.statusReason], .null)
@@ -92,10 +103,15 @@ extension GroupEntityCellTests {
         let asked = try XCTUnwrap(stage.verifier?.calls)
         XCTAssertEqual(asked.count, 1)
         XCTAssertEqual(asked.first?.approverUUID, founder.uuid)
-        // The verifier was asked about the challenge the approval carried,
-        // which is bound to this proposal, decision and approver.
-        let kept = try XCTUnwrap(group.currentLog.records.first?.approvals.first?.freshAuthEvidence)
-        XCTAssertEqual(asked.first?.challenge, kept.challenge)
+        // The verifier was asked about the challenge bound to this proposal,
+        // this decision, this approver and the nonce the cell issued,
+        // computed here on its own.
+        XCTAssertEqual(asked.first?.challenge, GroupApprovalChallenge.challenge(
+            proposalHash: created.proposalHash,
+            decision: .approve,
+            approverUUID: founder.uuid,
+            nonce: issued.nonce
+        ))
 
         // 4. The signed credential is in the vault's ledger, with the journal
         //    entry that says who approved it.
