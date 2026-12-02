@@ -87,6 +87,7 @@ All command-style operations use `SET <keypath>` with payload object, same style
 - `SET trustedIssuers.policy.upsert`
 - `SET trustedIssuers.policy.delete`
 - `SET trustedIssuers.issuer.upsert`
+- `SET trustedIssuers.issuer.addContext`
 - `SET trustedIssuers.issuer.delete`
 - `SET trustedIssuers.attestation.publish`
 - `SET trustedIssuers.attestation.revoke`
@@ -139,6 +140,21 @@ The current evaluator implements `did:key`; `did:web` remains a future interoper
   "status": "active"
 }
 ```
+
+`issuer.upsert` replaces the whole profile, including its `contexts`.
+
+### `SET trustedIssuers.issuer.addContext`
+
+```json
+{
+  "issuerId": "did:key:z6MkExampleIssuer",
+  "contextId": "income_proof"
+}
+```
+
+Adds one context to an existing issuer profile and leaves the other fields as they were, so two consumers that list the same issuer do not overwrite each other. Owner only. An unknown `issuerId` is refused with `error: issuer not found`; a context that is already listed is accepted and changes nothing.
+
+Accepted policy, issuer and attestation writes are written to storage at once when the cell is declared persistent. The write is not yet read back and verified.
 
 ### `SET trustedIssuers.attestation.publish`
 
