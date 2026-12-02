@@ -231,7 +231,15 @@ extension GroupEntityHost {
         // groups; what fails later is held as that group's refusal.
         var refusedEarly: [GroupAnchor: GroupEntityRefusal] = [:]
         for definition in definitions {
-            if let code = await configurationFault(of: definition) {
+            var cellsRecorded = false
+            if case .verified(let view) = held {
+                cellsRecorded = view.group(definition.anchor)?.cells != nil
+            }
+            var fault = await configurationFault(of: definition)
+            if fault == nil {
+                fault = await nameAuthorityFault(of: definition.names, cellsRecorded: cellsRecorded)
+            }
+            if let code = fault {
                 guard options.optional.contains(definition.anchor) else {
                     throw GroupStartError.group(definition.anchor, code)
                 }
@@ -385,6 +393,23 @@ extension GroupEntityHost {
         return nil
     }
 
+    /// Whether the host's own name authority holds a cell name of `names`
+    /// that the node ledger does not: a stored cell the ledger has no
+    /// `cells` record for, which new cells would collide with. Answers the
+    /// name-collision refusal, `definition_conflict`, also when the host's
+    /// authority does not answer: a name nobody can say is free is not
+    /// taken. A group whose cells the ledger records is the ledger's, and
+    /// is not asked about. Without a host authority there is no fault.
+    func nameAuthorityFault(of names: GroupNames, cellsRecorded: Bool) async -> GroupEntityRefusal? {
+        guard cellsRecorded == false, adapters.additionalNameAuthority != nil else { return nil }
+        for name in [names.group, names.vault] {
+            if await adapters.nameMapping(forCellNamed: name, ledger: .notMapped) != .notMapped {
+                return GroupTableRefusal.duplicateCellName.refusal
+            }
+        }
+        return nil
+    }
+
     /// Registers one group and restores or founds its cells, as the ledger
     /// says. Throws `GroupEntityRefused` only for what `configurationFault`
     /// checks; everything else is held as the group's refusal.
@@ -455,6 +480,13 @@ extension GroupEntityHost {
         let owner = try await cellOwner(of: definition)
         guard let book = openedLedger?.book else {
             try refuse(anchor, .ledgerUnavailable)
+            return
+        }
+        // Asked again where the cells are built: a stored cell the host's
+        // authority took the name for since the last check is never
+        // shadowed by a new one.
+        if let code = await nameAuthorityFault(of: definition.names, cellsRecorded: false) {
+            try refuse(anchor, code)
             return
         }
         let vault: OrganizationVaultCell

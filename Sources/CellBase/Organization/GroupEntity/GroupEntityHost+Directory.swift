@@ -307,11 +307,17 @@ extension GroupEntityHost {
 
     /// Whether a new definition under `anchor` with `displayName` would take
     /// something the node holds: the anchor, its derived cell names, or the
-    /// folded display name. Nothing is changed.
-    private func freshNameFault(anchor: GroupAnchor, displayName: String, view: GroupLedgerView) -> GroupDirectoryError? {
+    /// folded display name, or a cell name the host's own name authority
+    /// holds or cannot say is free. Nothing is changed.
+    private func freshNameFault(
+        anchor: GroupAnchor, displayName: String, view: GroupLedgerView
+    ) async -> GroupDirectoryError? {
         let names = GroupNames(derivedFrom: anchor)
         if view.group(anchor) != nil || entry(for: anchor) != nil
             || names.foldedNames.contains(where: { resolver.groupTable.holdsCellName($0) }) {
+            return .slugTaken
+        }
+        if await nameAuthorityFault(of: names, cellsRecorded: false) != nil {
             return .slugTaken
         }
         let folded = GroupNameFolding.fold(displayName)
@@ -396,7 +402,7 @@ extension GroupEntityHost {
                 throw GroupDirectoryError.slugReserved
             }
             let (_, view) = try await directoryLedger()
-            if let fault = freshNameFault(anchor: anchor, displayName: request.displayName, view: view) {
+            if let fault = await freshNameFault(anchor: anchor, displayName: request.displayName, view: view) {
                 throw fault
             }
             func definition(_ keys: GroupProvisionedKeys) throws -> GroupDefinition {
@@ -460,6 +466,9 @@ extension GroupEntityHost {
                 return await status(of: definition.anchor) ?? .refused(.notRegistered)
             }
             if let fault = await configurationFault(of: definition) {
+                throw GroupDirectoryError(fault)
+            }
+            if let fault = await nameAuthorityFault(of: definition.names, cellsRecorded: false) {
                 throw GroupDirectoryError(fault)
             }
             try await appendForDirectory(.declared(definition), actor: nodeOwnerKey) {
@@ -792,7 +801,7 @@ extension GroupEntityHost {
             if let refusal = adapters.creation.refusal(forCreatorHolding: held) {
                 throw GroupDirectoryError(refusal)
             }
-            if let fault = freshNameFault(anchor: anchor, displayName: displayName, view: view) {
+            if let fault = await freshNameFault(anchor: anchor, displayName: displayName, view: view) {
                 throw fault
             }
             func made(_ keys: GroupProvisionedKeys) throws -> GroupDefinition {
