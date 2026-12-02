@@ -957,11 +957,20 @@ final class InteropFixturesV1Tests: XCTestCase {
         }
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
         let entries = try XCTUnwrap(manifest["cases"] as? [[String: Any]])
-        XCTAssertGreaterThanOrEqual(entries.count, 46)
+        XCTAssertGreaterThanOrEqual(entries.count, 119)
 
         // Freshly built cases must agree with the files on everything that is
         // deterministic on every platform: canonical bytes and verdicts.
         let fresh = Dictionary(uniqueKeysWithValues: try await Self.buildCases().map { ($0.id, $0) })
+
+        // The manifest lists exactly the cases this platform builds: a case
+        // that was added to the builder and not committed, or taken out of
+        // the manifest, fails here by id.
+        let listed = Set(entries.compactMap { $0["id"] as? String })
+        XCTAssertEqual(listed.count, entries.count, "a case id is listed twice")
+        XCTAssertEqual(Set(fresh.keys).subtracting(listed).sorted(), [], "built but not in the manifest")
+        XCTAssertEqual(listed.subtracting(fresh.keys).sorted(), [], "in the manifest but no longer built")
+        XCTAssertGreaterThanOrEqual(listed.filter { $0.hasPrefix("group.") }.count, 50)
 
         for entry in entries {
             let id = try XCTUnwrap(entry["id"] as? String)
@@ -989,6 +998,13 @@ final class InteropFixturesV1Tests: XCTestCase {
                                "\(id): builder output drifted from the fixture")
             }
             XCTAssertEqual(freshCase.verdict, expect["verdict"] as? String, "\(id): verdict drifted")
+            // The group cases are unsigned and the same on every platform,
+            // and much of what a port must match is in `related`: hashes,
+            // identity contexts, endpoints, the folded name, the challenge.
+            if freshCase.flow == "group" {
+                XCTAssertEqual(freshCase.related, file["related"] as? [String: String] ?? [:], "\(id): related values drifted")
+                XCTAssertEqual(freshCase.type, type, "\(id): type drifted")
+            }
         }
     }
 
