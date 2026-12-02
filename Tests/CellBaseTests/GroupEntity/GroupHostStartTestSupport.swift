@@ -16,6 +16,8 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
     var anchorDirectory: URL!
     var ledgerAnchoring: GroupLedgerAnchoring = .sameNode(acknowledging: .pinOnSameDisk)
     var lastReport: GroupRegistrationReport?
+    /// The creation policy of the next process.
+    var creation: GroupCreationPolicy = .closed
 
     override func setUp() async throws {
         try await super.setUp()
@@ -25,6 +27,7 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
         try FileManager.default.createDirectory(at: anchorDirectory, withIntermediateDirectories: true)
         ledgerAnchoring = .sameNode(acknowledging: .pinOnSameDisk)
         lastReport = nil
+        creation = .closed
     }
 
     override func tearDown() async throws {
@@ -46,7 +49,7 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
                 custody: custody,
                 nodeAnchor: FileGroupNodeAnchorStore(directory: anchorDirectory),
                 ledgerAnchoring: ledgerAnchoring,
-                creation: .closed,
+                creation: creation,
                 delivery: base.delivery
             )
         }
@@ -55,7 +58,7 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
             freshAuth: base.freshAuth,
             recipients: base.recipients,
             ledgerAnchoring: ledgerAnchoring,
-            creation: .closed,
+            creation: creation,
             delivery: base.delivery
         )
     }
