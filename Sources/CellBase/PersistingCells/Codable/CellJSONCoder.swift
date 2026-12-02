@@ -74,6 +74,10 @@ public struct CellJSONCoder {
     
     public static func encodeCell(cellClassName: String, cell: Codable) throws -> Data {
         let typedCell = TypedCell(cellTypeString: cellClassName, cell: cell)
-        return try JSONEncoder().encode(typedCell)
+        // Sorted keys: a Cell whose state did not change encodes to the same
+        // bytes in every process, whatever order its dictionaries hold.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(typedCell)
     }
 }
