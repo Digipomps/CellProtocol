@@ -36,20 +36,30 @@ await mirror.start()          // fetches status.list every 120 s (a fifth of the
 ```
 
 or, without a group host, `GroupStatusMirror(trusting:registry:markStore:fetch:)`
-with any fetch that returns the `statusListJSON` bytes of the group cell's
-`status.list` answer.
+with any fetch that returns the group cell's `status.list` answer as a
+`GroupStatusListAnswer`: `GroupStatusListAnswer(value)` reads it from the
+answer's `ValueType`, and `GroupStatusListAnswer.Field` names the fields
+(`statusListJSON`, `freshnessJSON`, ...) for a transport of your own.
 
 The mirror installs a list only when it names exactly the trusted issuer DID
-and anchor and is signed by that DID. The node's high-water marks are loaded
+and anchor, is signed by that DID, and comes with the group's signed
+statement that it is the group's current list (`GroupStatusFreshness`: same
+DID, anchor, sequence and payload hash, dated no more than 600 s ago and not
+ahead of the node's clock by more than 300 s). The node's high-water marks are loaded
 from the mark store before the first list, and a raised mark is stored before
 the list that raised it is served, so an older list is refused after a
 restart. When the mirror cannot refresh, it installs nothing and the
 registry's age rule turns the group's credentials `unknown` after 600 s.
 `health()` reports `.fresh(sequence:age:)` or `.unknown(failure)`.
 
-Freshness means "fetched from the group's cell recently". The list carries no
-signed time, so fetch from the group's own node over an authenticated
-channel.
+Freshness means "the group itself said, at most 600 s ago, that this was its
+current list": the mirror's age is counted from the instant in the group's
+statement, not from when the bytes arrived. The vault signs a new statement
+at most once a minute when the list is read, and at once for a new list.
+Whoever answers the fetch (a bridge, a cache, another host at that endpoint)
+can only hand on what the group signed; replaying an old answer keeps the
+mirror fresh until 600 s after the group signed it, then the group's
+credentials read `unknown` (the refresh fails with `.stale`).
 
 ## 3. The check
 
@@ -86,29 +96,65 @@ A check made at admission or earlier in the call does not count: a
 revocation can land on the mirror while the call awaits anything else.
 
 Where the write itself is synchronous, `performIfValid` closes the window
-completely: the status lookup and the write run as one step on the registry,
-so no list can be accepted between them.
+completely: the status lookup and the write run as one step, under the
+registry's fence, so no list can be accepted between them. The write runs in
+the caller's own isolation, so an actor or a cell can change its own state
+in it:
 
 ```swift
-let sequence = try await GroupCredentialStatusCheck.performIfValid(
-    credential, presentedBy: requester, requirement: requirement
-) { status in
-    try applyStaffChange(payload)    // runs on the registry; keep it short, never await
-    return status.sequence
+actor HouseStaff {
+    var staff: Set<String> = []
+
+    func add(_ id: String, credential: VCClaim, requester: Identity,
+             requirement: GroupRoleRequirement) async throws -> Int? {
+        try await GroupCredentialStatusCheck.performIfValid(
+            credential, presentedBy: requester, requirement: requirement
+        ) { status in
+            self.staff.insert(id)    // on this actor; keep it short, never await
+            return status.sequence
+        }
+    }
 }
 ```
 
 It throws `GroupCredentialNotValid` (with the status) when the credential is
-not valid; the write did not run.
+not valid; the write did not run. A list that arrives while the write runs
+waits for it, and is in force for the next check.
 
 ### Inside an Agreement condition
 
-`check(_ presented: ValueType?, in: ConnectContext, requirement:)` takes the
-requester from the context and the presented value as a condition reads it
-(`verifiableCredential`, a credential object, or JSON bytes).
-`status.conditionState` is `.met` only when valid. A practical form is the
-one the group cell uses for its own owners: the consumer cell answers an open
-probe key by running this check on the credential the requester presented to
-it, and its Agreement template carries a `LookupCondition` on
-`target.<probe>`, which is evaluated again at every access. The re-check
+`GroupRoleCondition` is the condition an Agreement template carries. It
+holds the trusted anchor, issuer DID, role and optional credential type, and
+the keypath under the requester's own identity where the presented
+credential is read:
+
+```swift
+let condition = GroupRoleCondition(
+    name: "house.staff", anchor: group.anchor, issuerDID: group.issuerDID,
+    role: "staff", credentialType: groupCredentialType,
+    credentialKeypath: "identity.credentials.house_staff")
+try template.addCondition(condition)
+```
+
+It runs the same check with the context's identity as the requester, and is
+`.met` only when the answer is `valid`; `status(context:)` gives the reason.
+Unlike `ProvedClaimCondition`, it compares the mirrored list's anchor with
+the trusted one and needs no TrustedIssuers policy. A template with
+`.automaticWhenConditionsMet` admits on it. It is encoded in the Agreement
+as condition type `groupRole`.
+
+An admission holds for as long as the contract runs; the re-check right
 before the write is still needed.
+
+For a value the consumer already holds, `check(_ presented: ValueType?, in:
+ConnectContext, requirement:)` takes the requester from the context and the
+presented value (`verifiableCredential`, a credential object, or JSON bytes).
+`status.conditionState` is `.met` only when valid.
+
+## 4. What a stranger learns
+
+`status.list` is open, as the design has it: the signed list names no one,
+but whether the group is ready is public there (a ready group has a list),
+and so is the number of revocations by sequence and opaque ids.
+`credentials.mine` gives a stranger who holds nothing one answer in every
+phase, so it tells nothing beyond that.

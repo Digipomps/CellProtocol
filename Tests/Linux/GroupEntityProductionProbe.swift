@@ -54,6 +54,45 @@ func writeIfTheRoleHolds(
     }
 }
 
+// A consumer's own actor writes its own state inside the fence, and a
+// fetch over its own transport names the answer's fields through public
+// API.
+actor ProductionStaffBook {
+    private(set) var staff: Set<String> = []
+
+    func add(_ id: String, credential: VCClaim, requester: Identity, requirement: GroupRoleRequirement) async throws {
+        try await GroupCredentialStatusCheck.performIfValid(
+            credential, presentedBy: requester, requirement: requirement
+        ) { _ in
+            self.staff.insert(id)
+        }
+    }
+}
+
+func mirrorOverOwnTransport(
+    group: GroupTrustedIssuer,
+    markStore: any GroupNodeAnchorStoring,
+    read: @escaping @Sendable () async throws -> [String: ValueType]
+) throws -> GroupStatusMirror {
+    try GroupStatusMirror(trusting: group, markStore: markStore) {
+        let answer = try await read()
+        guard case .data(let list)? = answer[GroupStatusListAnswer.Field.statusListJSON] else {
+            throw GroupStatusMirrorFailure.fetchFailed
+        }
+        var freshness: Data?
+        if case .data(let bytes)? = answer[GroupStatusListAnswer.Field.freshnessJSON] {
+            freshness = bytes
+        }
+        return GroupStatusListAnswer(statusListJSON: list, freshnessJSON: freshness)
+    }
+}
+
+func roleConditionForTemplate(_ template: Agreement, group: GroupTrustedIssuer) throws {
+    try template.addCondition(GroupRoleCondition(
+        name: "consumer.staff", anchor: group.anchor, issuerDID: group.issuerDID, role: "staff",
+        credentialKeypath: "identity.credentials.staff"))
+}
+
 #if ATTEMPT_AUTHORITY_BYPASS
 func attemptClockedGroupHostFromProduction(
     resolver: CellResolver,
