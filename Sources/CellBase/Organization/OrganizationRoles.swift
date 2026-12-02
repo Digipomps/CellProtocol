@@ -154,6 +154,25 @@ public enum CredentialStatusMirrorError: Error, Equatable, Sendable {
     /// The list is older than the highest sequence this node has ever accepted
     /// for the issuer. Raised also when no mirror is held, e.g. after a restart.
     case sequenceBelowHighWaterMark(mark: Int, offered: Int)
+    /// No mirror is held and the list has the sequence of the high-water mark,
+    /// but it is not the list the mark was set by: a second list signed at the
+    /// same sequence, or the mark carries no payload hash to recognise it by.
+    case notTheListAtHighWaterMark(sequence: Int)
+}
+
+/// The highest status list a node has accepted for one issuer: its sequence
+/// and the hash of its canonical payload. The hash lets a restarted node take
+/// back exactly that list and refuse another one signed at the same sequence.
+public struct CredentialStatusHighWaterMark: Codable, Equatable, Sendable {
+    public var sequence: Int
+    /// `OrganizationRoleStatusList.payloadHash()` of the accepted list. Nil when
+    /// only the sequence is known; then only a strictly newer list is accepted.
+    public var payloadHash: Data?
+
+    public init(sequence: Int, payloadHash: Data? = nil) {
+        self.sequence = sequence
+        self.payloadHash = payloadHash
+    }
 }
 
 /// What the mirror knows about one credential, for a consumer that must check
@@ -196,23 +215,29 @@ public actor CredentialStatusRegistry {
         var refreshedAt: Date
     }
     private var mirrors: [String: Mirror] = [:]
-    /// Highest sequence ever accepted per issuer DID. Outlives the mirror when
+    /// Highest list ever accepted per issuer DID. Outlives the mirror when
     /// the host saves it and restores it at construction.
-    private var marks: [String: Int] = [:]
+    private var marks: [String: CredentialStatusHighWaterMark] = [:]
+    private var saver: (@Sendable ([String: CredentialStatusHighWaterMark]) throws -> Void)?
 
     public init() {}
 
     /// Accepts a newer signed list, or refreshes the mirror time when the same
     /// list is offered again (the organization's "still current" heartbeat).
-    /// A list below the issuer's high-water mark is refused, mirror or not.
+    ///
+    /// The issuer's high-water mark holds mirror or not: a list below it is
+    /// refused, and without a mirror a list at the mark's sequence is accepted
+    /// only when its payload hash is the one the mark recorded.
+    ///
+    /// When a list raises the mark and a saver is set, the saver runs first; if
+    /// it throws, the list is not installed and the error is rethrown.
     public func accept(_ list: OrganizationRoleStatusList, now: Date = Date()) throws {
         guard list.signatureIsValid() else { throw CredentialStatusMirrorError.signatureInvalid }
         let mark = marks[list.issuerDID]
         if let current = mirrors[list.issuerDID] {
+            // A held mirror is never below its mark: accept sets both together
+            // and restoring a higher mark drops the mirror.
             if current.list == list {
-                if let mark, list.sequence < mark {
-                    throw CredentialStatusMirrorError.sequenceBelowHighWaterMark(mark: mark, offered: list.sequence)
-                }
                 mirrors[list.issuerDID]?.refreshedAt = now
                 return
             }
@@ -220,30 +245,73 @@ public actor CredentialStatusRegistry {
                 throw CredentialStatusMirrorError.sequenceNotNewer(current: current.list.sequence, offered: list.sequence)
             }
         }
-        if let mark, list.sequence < mark {
-            throw CredentialStatusMirrorError.sequenceBelowHighWaterMark(mark: mark, offered: list.sequence)
+        let payloadHash = try list.payloadHash()
+        if let mark {
+            if list.sequence < mark.sequence {
+                throw CredentialStatusMirrorError.sequenceBelowHighWaterMark(mark: mark.sequence, offered: list.sequence)
+            }
+            if list.sequence == mark.sequence, mark.payloadHash != payloadHash {
+                throw CredentialStatusMirrorError.notTheListAtHighWaterMark(sequence: list.sequence)
+            }
+        }
+        let accepted = CredentialStatusHighWaterMark(sequence: list.sequence, payloadHash: payloadHash)
+        if accepted != mark, let saver {
+            var next = marks
+            next[list.issuerDID] = accepted
+            try saver(next)
         }
         mirrors[list.issuerDID] = Mirror(list: list, refreshedAt: now)
-        marks[list.issuerDID] = max(mark ?? list.sequence, list.sequence)
+        marks[list.issuerDID] = accepted
     }
 
-    /// Highest accepted sequence per issuer DID. The host saves this and hands
-    /// it back through `restoreHighWaterMarks(_:)` after a restart.
+    /// Highest accepted sequence per issuer DID. This form drops the payload
+    /// hash; a host that saves marks should save `highWaterMarkRecords()`.
     public func highWaterMarks() -> [String: Int] {
+        marks.mapValues(\.sequence)
+    }
+
+    /// Restores marks that hold only a sequence. With such a mark and no
+    /// mirror the node cannot recognise the list it had, so the issuer reads
+    /// `unknown` until a list strictly above the mark arrives. Rules otherwise
+    /// as for `restoreHighWaterMarkRecords(_:)`.
+    public func restoreHighWaterMarks(_ restored: [String: Int]) {
+        restoreHighWaterMarkRecords(restored.mapValues { CredentialStatusHighWaterMark(sequence: $0) })
+    }
+
+    /// Highest accepted list per issuer DID, with its payload hash. The host
+    /// saves this and hands it back through `restoreHighWaterMarkRecords(_:)`
+    /// at construction, before anything can offer a list.
+    public func highWaterMarkRecords() -> [String: CredentialStatusHighWaterMark] {
         marks
     }
 
     /// Restores saved marks. A mark is only ever raised, never lowered. A held
     /// mirror that is below a restored mark is dropped, so its issuer reads as
-    /// `unknown` until a list at or above the mark arrives.
-    public func restoreHighWaterMarks(_ restored: [String: Int]) {
-        for (issuerDID, sequence) in restored {
-            let mark = max(marks[issuerDID] ?? sequence, sequence)
-            marks[issuerDID] = mark
-            if let mirror = mirrors[issuerDID], mirror.list.sequence < mark {
+    /// `unknown` until the list at the mark (same payload hash) or a newer one
+    /// arrives. At an equal sequence the mark already held is kept; a restored
+    /// hash only fills in a missing one.
+    public func restoreHighWaterMarkRecords(_ restored: [String: CredentialStatusHighWaterMark]) {
+        for (issuerDID, record) in restored {
+            guard let held = marks[issuerDID] else {
+                marks[issuerDID] = record
+                continue
+            }
+            if record.sequence > held.sequence {
+                marks[issuerDID] = record
+                // The mirror was at or below the old mark, so it is below the new one.
                 mirrors[issuerDID] = nil
+            } else if record.sequence == held.sequence, held.payloadHash == nil {
+                marks[issuerDID] = record
             }
         }
+    }
+
+    /// Sets what makes a raised mark durable. It is called inside `accept`,
+    /// with all marks as they will be, before the new list is installed and
+    /// served; throwing refuses the list. It is not called for a heartbeat or
+    /// by a restore. It runs on the registry, so it must not call back into it.
+    public func setHighWaterMarkSaver(_ saver: (@Sendable ([String: CredentialStatusHighWaterMark]) throws -> Void)?) {
+        self.saver = saver
     }
 
     public func hasMirror(issuerDID: String) -> Bool {
@@ -285,6 +353,7 @@ public actor CredentialStatusRegistry {
         )
     }
 
+    /// Drops mirrors and marks. A saver that was set stays set.
     public func clear() {
         mirrors.removeAll()
         marks.removeAll()
