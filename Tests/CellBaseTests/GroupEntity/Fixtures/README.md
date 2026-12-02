@@ -11,7 +11,13 @@ fixture.
   deploy would write it.
 - `gruppe.v1.json`, `gi-rolle.v1.json`: byte-identical copies of the approved
   surface skeletons. The tests read the keypaths the surfaces call from them;
-  they are not edited here.
+  they are not edited here. `GroupSurfaceConfigurationTests` holds what
+  `GroupSurfaceConfiguration` builds for the fixture group equal to them,
+  byte for byte.
+- `group-surface-text.informasjonssystemer.json`: the words of the fixture
+  group's owner surface, as a deploy would write them beside the definition:
+  every text the approved skeletons show, by code. `owner.title` is
+  `{group}`, the group's display name.
 - `group-state.genesis.json`: `state` of a group right after genesis, as its
   one founder reads it. The seal hash and the founder's uuid are
   placeholders.
