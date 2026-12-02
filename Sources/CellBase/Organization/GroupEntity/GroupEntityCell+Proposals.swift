@@ -444,7 +444,7 @@ extension GroupEntityCell {
             }
             // Choosing the template in force is choosing nothing.
             let inForce = Self.templateID(of: ledger.policy)
-            cell.updateDraft(of: requester) { $0.selectedTemplate = wanted == inForce ? nil : wanted }
+            try cell.updateDraft(of: requester) { $0.selectedTemplate = wanted == inForce ? nil : wanted }
             return .object([StateField.selectedTemplate: .string(wanted)])
         }
 
@@ -463,7 +463,7 @@ extension GroupEntityCell {
                 $0[ProposalField.kind] = .string(OrganizationActionClass.policyAmend)
                 $0[ProposalField.templateID] = .string(wanted)
             }, requester: requester, view: view)
-            cell.updateDraft(of: requester) { $0.selectedTemplate = nil }
+            try cell.updateDraft(of: requester) { $0.selectedTemplate = nil }
             return created
         }
 
@@ -494,7 +494,7 @@ extension GroupEntityCell {
                     : "Clears the requester's own draft for a new role."
             ) { cell, _, requester, view in
                 let (ledger, bound) = try cell.ready(view)
-                cell.updateDraft(of: requester) { $0.newRole = NewRoleDraft() }
+                try cell.updateDraft(of: requester) { $0.newRole = NewRoleDraft() }
                 return cell.newRoleValue(NewRoleDraft(), ledger: ledger, bound: bound)
             }
         }
@@ -573,7 +573,7 @@ extension GroupEntityCell {
                     $0[ProposalField.cohort] = .string(cohort)
                 }
             }, requester: requester, view: view)
-            cell.updateDraft(of: requester) { $0.newRole = NewRoleDraft() }
+            try cell.updateDraft(of: requester) { $0.newRole = NewRoleDraft() }
             return created
         }
     }
@@ -607,7 +607,7 @@ extension GroupEntityCell {
             var next = cell.draft(of: requester).newRole
             try await change(cell, text, requester, bound, &next)
             let changed = next
-            cell.updateDraft(of: requester) { $0.newRole = changed }
+            try cell.updateDraft(of: requester) { $0.newRole = changed }
             return cell.newRoleValue(changed, ledger: ledger, bound: bound)
         }
     }
