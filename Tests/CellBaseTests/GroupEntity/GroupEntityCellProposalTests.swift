@@ -373,6 +373,40 @@ extension GroupEntityCellTests {
         XCTAssertEqual(state[GroupState.policyLabel], .string("Policy v2 · siden 02.12.2026"))
     }
 
+    func testARejectionStillVetoesWhenStorageTurnsTheRecordBackToPending() async throws {
+        let stage = try await makeGroupStage(founderNames: ["kjetil", "petter"])
+        let (kjetil, petter) = (stage.founders[0], stage.founders[1])
+        let ada = await identity("student:ada", displayName: "Ada")
+
+        // One owner is enough for a role. Kjetil rejects it.
+        let created = try await createProposal(try roleRequest(subject: ada), in: stage.group, as: kjetil)
+        let rejected = try await decide(created, in: stage.group, as: kjetil, .reject)
+        XCTAssertEqual(rejected[Proposal.status], .string("rejected"))
+
+        // Someone with the disk turns the record back to pending. The events
+        // are left as they were, so the chain still verifies.
+        var tampered = try await storedLog(of: stage.group)
+        tampered.records[0].status = .pending
+        XCTAssertTrue(tampered.isIntact())
+        try await rewriteStoredLog(of: stage.group, to: try GroupEntityCell.jsonData(tampered))
+        let restarted = try await restartGroup(stage)
+        let admitted = await admit(petter, to: restarted.group)
+        XCTAssertEqual(admitted, .signed)
+        XCTAssertEqual(try record(restarted.group, created).status, .pending)
+
+        // Petter approves. Kjetil's rejection is still a veto: nothing is
+        // signed, and the record is over as the rejection said.
+        let decided = try await decide(created, in: restarted.group, as: petter)
+        XCTAssertEqual(decided[Proposal.status], .string("rejected"))
+        XCTAssertEqual(decided[Proposal.resultRef], .null)
+        let journal = try await vaultJournalCount(restarted)
+        XCTAssertEqual(journal, .integer(1), "the vault signed a role an owner rejected")
+        let ledger = try await vaultLedger(restarted.vault, as: restarted.cellOwner)
+        XCTAssertEqual(rows(ledger[Ledger.credentials]), [])
+        XCTAssertEqual(try record(restarted.group, created).status, .rejected)
+        XCTAssertEqual(logKinds(restarted.group).suffix(2), ["approved", "rejected"])
+    }
+
     // MARK: One owner, one key
 
     func testOneOwnerOneKeySecondDecisionFromSamePersonIsRefused() async throws {

@@ -1079,12 +1079,24 @@ extension GroupEntityCell {
             throw GroupEntityCellError.refused("proposal_unknown")
         }
         guard record.status == .pending else { return record }
-        let bundle = ApprovalBundle(
-            proposal: record.proposal,
-            approvals: record.approvals.filter { $0.decision == .approve }
-        )
+        // Every decision goes to the evaluator, rejections too, so a
+        // rejection is a veto by the evaluator's rule and not only by the
+        // record's status, which storage could have turned back to pending.
+        let bundle = ApprovalBundle(proposal: record.proposal, approvals: record.approvals)
         do {
             _ = try GovernancePolicyEvaluator.evaluate(policy: ledger.policy, bundle: bundle, now: bound.context.now)
+        } catch GovernanceEvaluationError.rejected {
+            // A record that waits while it holds a rejection was not left so
+            // by this cell. It is over, as the rejection said.
+            return await settleRecord(
+                proposalID,
+                status: .rejected,
+                reason: "rejected",
+                resultRef: nil,
+                kind: GroupProposalEventKind.rejected,
+                topic: Self.proposalRejectedTopic,
+                bound: bound
+            ) ?? record
         } catch {
             // Not enough approvals yet, or something the sweep will end.
             return record
