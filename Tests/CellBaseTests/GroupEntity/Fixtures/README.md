@@ -13,7 +13,10 @@ fixture.
   `cell`, `referenceLabel`, `agreementTemplate`, `get`, `set`, `stateFields`,
   `flowTopics`, `refusalCodes` and `errorCodes` with what the running cell
   reports (its Explore manifest and its Agreement template). The other fields
-  are prose for the reader. Keys are relative to the reference label.
+  are prose for the reader. Keys are relative to the reference label. The
+  file names no group: in the `cell` section `$vaultCellName` stands for the
+  vault cell name of a group's definition and `$ownerContext` for its owner
+  identity context.
 - `contract/positive/`, `contract/negative/`: one call per file, made through
   the cell's own key as the requester the file names.
 

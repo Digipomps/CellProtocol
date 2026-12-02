@@ -223,6 +223,9 @@ final class OrganizationVaultCellContractFixtureTests: GroupVaultCellTestCase {
         XCTAssertEqual(expected, found, "\(Self.contractFile): \(name) is not what the cell reports. The cell:\n\(found)", line: line)
     }
 
+    static let vaultCellNamePlaceholder = "$vaultCellName"
+    static let ownerContextPlaceholder = "$ownerContext"
+
     func testContractFileMatchesTheExploreManifest() async throws {
         let parties = try await makeParties()
         let definition = try makeDefinition(parties)
@@ -230,16 +233,38 @@ final class OrganizationVaultCellContractFixtureTests: GroupVaultCellTestCase {
         let contract = try jsonObject(Self.contractFile)
         let manifest = try await cell.exploreManifest(requester: parties.cellOwner)
 
+        // The file names no group: the cell's name and its owner context are
+        // placeholders, so the same file is the contract of any group's
+        // vault cell.
         try assertSection("cell", in: contract, is: [
-            "name": definition.names.vault,
+            "name": Self.vaultCellNamePlaceholder,
             "type": manifest.cellType,
             "module": "CellBase (CellProtocol)",
-            "endpoint": FixtureGroup.vaultEndpoint,
+            "endpoint": "cell:///\(Self.vaultCellNamePlaceholder)",
             "sourceFile": "Sources/CellBase/Organization/GroupEntity/OrganizationVaultCell.swift",
-            "ownerIdentityDomain": definition.anchor.ownerContext,
+            "ownerIdentityDomain": Self.ownerContextPlaceholder,
             "scope": "scaffoldUnique",
             "persistancy": "persistant",
         ])
+        let contractText = String(decoding: try Data(contentsOf: FixtureGroup.fixtureURL(Self.contractFile)), as: UTF8.self)
+        for groupData in [
+            definition.names.vault, definition.names.group, definition.anchor.id, definition.anchor.ownerContext,
+            definition.anchor.custodianContext, definition.displayName,
+        ] {
+            XCTAssertFalse(
+                contractText.contains(groupData), "\(Self.contractFile) names the fixture group: \(groupData)")
+        }
+        // With the placeholders filled in from a definition, the section is
+        // what this group's cell is registered as (asserted further down).
+        let section = try XCTUnwrap(contract["cell"] as? [String: String])
+        func filled(_ key: String) -> String? {
+            section[key]?
+                .replacingOccurrences(of: Self.vaultCellNamePlaceholder, with: definition.names.vault)
+                .replacingOccurrences(of: Self.ownerContextPlaceholder, with: definition.anchor.ownerContext)
+        }
+        XCTAssertEqual(filled("name"), definition.names.vault)
+        XCTAssertEqual(filled("endpoint"), FixtureGroup.vaultEndpoint)
+        XCTAssertEqual(filled("ownerIdentityDomain"), definition.anchor.ownerContext)
         XCTAssertEqual(manifest.cellType, "OrganizationVaultCell")
         try assertSection("referenceLabel", in: contract, is: OrganizationVaultCellContract.label)
         try assertSection("agreementTemplate", in: contract, is: try templateSection(of: cell))
