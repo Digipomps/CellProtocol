@@ -159,6 +159,20 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let mode = "mode"
     }
 
+    /// Fields of `status.list`.
+    enum StatusListField {
+        /// The signed list, as JSON bytes. The only field a mirror relies
+        /// on; the others repeat what it says, for a reader that only looks.
+        static let statusListJSON = "statusListJSON"
+        static let issuerDID = "issuerDID"
+        static let organizationAnchorID = "organizationAnchorID"
+        static let sequence = "sequence"
+        /// How often the group's node offers the list to its own mirror
+        /// again, in whole seconds. A mirror elsewhere fetches at least as
+        /// often as its own window needs (`GroupStatusMirror`).
+        static let heartbeatSeconds = "heartbeatSeconds"
+    }
+
     /// Fields of `credentials.mine`.
     enum CredentialField {
         static let credentials = "credentials"
@@ -328,6 +342,9 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         var statusSequence: Int
         var revoked: Set<String>
         var credentials: [VCClaim]
+        /// The signed status list, as the vault holds it, and its bytes.
+        var statusList: OrganizationRoleStatusList
+        var statusListJSON: Data
     }
 
     struct Runtime {
@@ -747,7 +764,10 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
               case .integer(let statusSequence)? = object[Field.statusSequence],
               case .list(let revokedValues)? = object[Field.revokedCredentialIDs],
               case .list(let journalValues)? = object[Field.journal],
-              case .list(let credentialValues)? = object[Field.credentials] else {
+              case .list(let credentialValues)? = object[Field.credentials],
+              case .data(let statusListJSON)? = object[Field.statusListJSON],
+              let statusList = try? JSONDecoder().decode(OrganizationRoleStatusList.self, from: statusListJSON),
+              statusList.sequence == statusSequence else {
             return nil
         }
         var revoked = Set<String>()
@@ -755,6 +775,8 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
             guard case .string(let id) = value else { return nil }
             revoked.insert(id)
         }
+        // The list and the ids beside it are one snapshot of the vault.
+        guard Set(statusList.revokedCredentialIDs) == revoked else { return nil }
         var journal: [JournalRow] = []
         for value in journalValues {
             guard case .object(let entry) = value,
@@ -799,7 +821,9 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
             journal: journal,
             statusSequence: statusSequence,
             revoked: revoked,
-            credentials: credentials
+            credentials: credentials,
+            statusList: statusList,
+            statusListJSON: statusListJSON
         )
     }
 
@@ -1195,6 +1219,23 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
                 return .string("denied")
             }
             return try await self.credentialsMine(presented)
+        }
+
+        await registerExploreContract(
+            requester: owner,
+            key: GroupEntityContract.statusList,
+            method: .get,
+            returns: Self.statusListSchema,
+            permissions: ["r---"],
+            description: .string("The group's signed status list: issuer DID, anchor, sequence and revoked credential ids. Proof of key control required.")
+        )
+        await addInterceptForGet(requester: owner, key: GroupEntityContract.statusList) { [weak self] _, requester in
+            guard let self else { return .string("failure") }
+            guard let presented = Self.presented(requester),
+                  await self.verifyRequesterIdentityControl(requester) else {
+                return .string("denied")
+            }
+            return try await self.statusListValue(presented)
         }
 
         await registerRead(

@@ -102,12 +102,14 @@ final class GroupEntityContractTests: XCTestCase {
         let groupKeys = GroupEntityContract.openKeys + GroupEntityContract.readKeys + GroupEntityContract.writeKeys
         XCTAssertEqual(Set(groupKeys).count, groupKeys.count)
         // The 20 keys the cells had before the move, the nonce key, the
-        // holder's own credentials and the catalogue proposal.
-        XCTAssertEqual(groupKeys.count, 23)
+        // holder's own credentials, the catalogue proposal and the signed
+        // status list.
+        XCTAssertEqual(groupKeys.count, 24)
         for key in groupKeys {
             XCTAssertFalse(key.hasPrefix(GroupEntityContract.label + "."), key)
         }
-        XCTAssertEqual(GroupEntityContract.openKeys, ["admission.admitted", "identity.describe", "credentials.mine"])
+        XCTAssertEqual(
+            GroupEntityContract.openKeys, ["admission.admitted", "identity.describe", "credentials.mine", "status.list"])
         XCTAssertTrue(GroupEntityContract.writeKeys.contains("catalogue.propose"))
         XCTAssertEqual(GroupEntityContract.readKeys, ["state", "log", "genesis.seal"])
         XCTAssertTrue(GroupEntityContract.writeKeys.contains("proposal.approve"))

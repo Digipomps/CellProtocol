@@ -474,11 +474,16 @@ extension GroupEntityCell {
     /// ready. The key is open to anyone who proves a key, so why the group
     /// is not ready is told only to whom `state` tells it: a founder, or an
     /// owner. Everyone else gets one answer for every phase that is not ready.
+    ///
+    /// A requester who is not an owner and holds nothing from the group
+    /// gets that same answer when the group is ready: the answer tells a
+    /// stranger nothing about the group, not even whether it is ready.
     func credentialsMine(_ presented: IdentityPublicKeyDescriptor) async throws -> ValueType {
         let view = await startedView()
         let phase = self.phase(view)
+        let owner = isOwner(presented, view: view)
         guard phase == .ready, let ledger = view.ledger else {
-            throw isOwner(presented, view: view) ? Self.notReady(phase) : GroupEntityCellError.notReady(nil)
+            throw owner ? Self.notReady(phase) : GroupEntityCellError.notReady(nil)
         }
         guard let did = try? IdentityLinkProtocolService.identity(from: presented).did() else {
             throw GroupEntityCellError.refused("requester_unknown")
@@ -493,6 +498,62 @@ extension GroupEntityCell {
                 $0[CredentialField.revoked] = .bool(ledger.revoked.contains(credential.id))
             }))
         }
+        guard owner || rows.isEmpty == false else {
+            throw GroupEntityCellError.notReady(nil)
+        }
         return .object([CredentialField.credentials: .list(rows)])
+    }
+
+    // MARK: status.list
+
+    static var statusListSchema: ValueType {
+        ExploreContract.objectSchema(properties: GroupEntitySchema.object {
+            $0[StatusListField.statusListJSON] = ExploreContract.schema(
+                type: "data", description: "The signed status list, as JSON bytes. A mirror relies on these alone.")
+            $0[StatusListField.issuerDID] = ExploreContract.schema(type: "string")
+            $0[StatusListField.organizationAnchorID] = ExploreContract.schema(type: "string")
+            $0[StatusListField.sequence] = ExploreContract.schema(type: "integer")
+            $0[StatusListField.heartbeatSeconds] = ExploreContract.schema(
+                type: "integer", description: "How often the group's own node offers the list again, in seconds.")
+        }, requiredKeys: [
+            StatusListField.statusListJSON,
+            StatusListField.issuerDID,
+            StatusListField.organizationAnchorID,
+            StatusListField.sequence,
+            StatusListField.heartbeatSeconds,
+        ])
+    }
+
+    /// The group's signed status list, for anyone who proves a key: it is
+    /// signed public data, names nobody, and is what a node that relies on
+    /// the group mirrors. Served while the vault is ready, stopped or not:
+    /// a stop halts the group's actions, it does not revoke its roles.
+    ///
+    /// The list is served only when it is the group's own: signed by the
+    /// definition's custodian key, for the group's anchor. While there is
+    /// no such list, an owner is told why and everyone else gets the one
+    /// answer a group that is not ready gives.
+    func statusListValue(_ presented: IdentityPublicKeyDescriptor) async throws -> ValueType {
+        let view = await startedView()
+        let phase = self.phase(view)
+        let owner = isOwner(presented, view: view)
+        guard phase == .ready, let ledger = view.ledger, let bound = view.bound else {
+            throw owner ? Self.notReady(phase) : GroupEntityCellError.notReady(nil)
+        }
+        let list = ledger.statusList
+        guard let issuerDID = try? IdentityLinkProtocolService.did(for: bound.definition.custodianKey),
+              list.issuerDID == issuerDID,
+              list.organizationAnchorID == bound.definition.anchor.id,
+              list.signatureIsValid() else {
+            throw owner ? GroupEntityCellError.notReady(.statusListInvalid) : GroupEntityCellError.notReady(nil)
+        }
+        let heartbeat = Int(bound.context.heartbeatInterval.rounded(.up))
+        return .object(GroupEntitySchema.object {
+            $0[StatusListField.statusListJSON] = .data(ledger.statusListJSON)
+            $0[StatusListField.issuerDID] = .string(list.issuerDID)
+            $0[StatusListField.organizationAnchorID] = .string(list.organizationAnchorID)
+            $0[StatusListField.sequence] = .integer(list.sequence)
+            $0[StatusListField.heartbeatSeconds] = .integer(max(heartbeat, 1))
+        })
     }
 }

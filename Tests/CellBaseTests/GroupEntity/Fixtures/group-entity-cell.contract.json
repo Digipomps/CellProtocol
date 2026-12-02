@@ -164,6 +164,14 @@
         "r---"
       ],
       "returns": "object"
+    },
+    {
+      "access": "open",
+      "keypath": "status.list",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
     }
   ],
   "set": [
