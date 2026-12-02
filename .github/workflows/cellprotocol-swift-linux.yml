@@ -119,7 +119,10 @@ jobs:
             GroupLedgerTests GroupHostDefaultsTests GroupNodeAnchorStoreTests \
             GroupResolverTableTests OrganizationVaultCellTests OrganizationVaultCellSigningTests \
             OrganizationVaultCellOperatorTests OrganizationVaultCellBindingTests \
-            OrganizationVaultCellContractFixtureTests; do
+            OrganizationVaultCellContractFixtureTests GroupEntityCellTestSupport GroupEntityCellTests \
+            GroupEntityCellProposalTests GroupEntityCellSurfaceTests GroupEntityCellHardeningTests \
+            GroupEntityAuthNegativeTests GroupEntityContractFixtureTests GroupPasskeyApprovalTests \
+            GroupEntityCellBindingTests GroupEntityCellNonceTests GroupEntityCellCatalogueTests; do
             test -f "${gate_root}/Tests/DeviceIngressLinuxTests/GroupEntity/${suite}.swift"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \
