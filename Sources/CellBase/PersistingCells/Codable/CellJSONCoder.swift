@@ -13,14 +13,31 @@ public struct CellJSONCoder {
     typealias DecoderFunction = (TypedCell.DecodingContext) throws -> Codable
     typealias Decoders = [String: DecoderFunction]
 
+    /// The type behind each coding name. A decoder closure cannot be compared,
+    /// so this is what tells a repeated registration from a name collision.
+    private var registeredTypes = [String: ObjectIdentifier]()
+
     mutating func register<T: Codable> (name: String, type: T.Type) throws {
         if decoders[name] != nil {
             throw TypedCellUtilityError.duplicatedCodingName
         }
         CellBase.diagnosticLog("CellJSONCoder registering decoder for \(name) as \(type)", domain: .lifecycle)
+        // `T`, not the metatype value: a subclass metatype passed through a
+        // superclass-typed variable still gets the superclass decoder below.
+        registeredTypes[name] = ObjectIdentifier(T.self)
         decoders[name] = { context in
             try context.container.decode(T.self, forKey: context.key)
         }
+    }
+
+    /// Registers the decoder unless this exact type already holds the coding
+    /// name. A different type under the same name is still a collision and
+    /// throws `duplicatedCodingName`, because only one decoder can own a name.
+    mutating func registerIfNeeded<T: Codable> (name: String, type: T.Type) throws {
+        if decoders[name] != nil, registeredTypes[name] == ObjectIdentifier(T.self) {
+            return
+        }
+        try register(name: name, type: type)
     }
     
     public func decode(from data: Data) throws -> Encodable {
