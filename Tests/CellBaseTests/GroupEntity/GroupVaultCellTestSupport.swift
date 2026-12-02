@@ -186,7 +186,7 @@ final class GroupTestCustody: OrganizationKeyCustodyProviding, @unchecked Sendab
     private let lock = NSLock()
     private var calls = 0
     private var failure: (afterCalls: Int, error: GroupKeyCustodyError)?
-    private var exportable = true
+    private var sealedCalls = 0
 
     init(vault: IdentityVaultProtocol) {
         base = SoftwareTestKeyCustody(vault: vault, durable: true, acknowledging: .exportableTestKey)
@@ -197,7 +197,17 @@ final class GroupTestCustody: OrganizationKeyCustodyProviding, @unchecked Sendab
     var keysAreExportable: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return exportable
+        return calls >= sealedCalls
+    }
+
+    /// For the first `calls` lookups custody says its keys cannot be
+    /// exported, and hands out custodians that say the same. After that it
+    /// is the software custody it wraps again. Stands in for a key store
+    /// that turns out not to be what it said.
+    func claimNonExportable(forCalls calls: Int) {
+        lock.lock()
+        sealedCalls = calls
+        lock.unlock()
     }
 
     /// The first `afterCalls` lookups answer; every later one throws `error`.
@@ -216,15 +226,16 @@ final class GroupTestCustody: OrganizationKeyCustodyProviding, @unchecked Sendab
     func custodian(
         for anchor: GroupAnchor, expecting key: IdentityPublicKeyDescriptor
     ) async throws -> any OrganizationKeyCustodian {
-        let refusal: GroupKeyCustodyError? = {
+        let (refusal, sealed): (GroupKeyCustodyError?, Bool) = {
             lock.lock()
             defer { lock.unlock() }
             calls += 1
-            if let failure, calls > failure.afterCalls { return failure.error }
-            return nil
+            if let failure, calls > failure.afterCalls { return (failure.error, false) }
+            return (nil, calls <= sealedCalls)
         }()
         if let refusal { throw refusal }
-        return try await base.custodian(for: anchor, expecting: key)
+        let custodian = try await base.custodian(for: anchor, expecting: key)
+        return sealed ? GroupTestSealedCustodian(base: custodian) : custodian
     }
 
     func provision(for anchor: GroupAnchor) async throws -> GroupProvisionedKeys {
@@ -234,6 +245,17 @@ final class GroupTestCustody: OrganizationKeyCustodyProviding, @unchecked Sendab
     func discard(for anchor: GroupAnchor) async throws {
         try await base.discard(for: anchor)
     }
+}
+
+/// A custodian that says its key cannot be exported. The key is the software
+/// key of the custodian it wraps.
+struct GroupTestSealedCustodian: OrganizationKeyCustodian {
+    let base: any OrganizationKeyCustodian
+    let keyIsExportable = false
+
+    func publicKey() async throws -> IdentityPublicKeyDescriptor { try await base.publicKey() }
+    func sign(_ data: Data) async throws -> Data { try await base.sign(data) }
+    func signingIdentity() async throws -> Identity { try await base.signingIdentity() }
 }
 
 /// Stands between a test resolver and the in-memory storage, and can do the
@@ -402,6 +424,9 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
     var heartbeat: TimeInterval = GroupEntityHost.heartbeatInterval
     /// Applied to the custody of the next process.
     var custodyFailure: (error: GroupKeyCustodyError, afterCalls: Int)?
+    /// Applied to the custody of the next process: see
+    /// `GroupTestCustody.claimNonExportable(forCalls:)`.
+    var custodySealedCalls = 0
     /// Owners whose mark or links in the process-wide link registry the test
     /// leaves behind.
     var linkedOwnerUUIDs: [String] = []
@@ -432,6 +457,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         nodeOwner = try await identity("node-owner")
         heartbeat = GroupEntityHost.heartbeatInterval
         custodyFailure = nil
+        custodySealedCalls = 0
         vaultUUID = nil
     }
 
@@ -544,6 +570,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         if let custodyFailure {
             custody.fail(with: custodyFailure.error, afterCalls: custodyFailure.afterCalls)
         }
+        custody.claimNonExportable(forCalls: custodySealedCalls)
         let made = try await GroupEntityHost(
             testing: next,
             identityVault: vault,
