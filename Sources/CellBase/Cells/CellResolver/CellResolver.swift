@@ -719,7 +719,8 @@ public class CellResolver: CellResolverProtocol {
             for: cell,
             fallbackOwnerIdentityUUID: fallbackOwnerIdentityUUID
         )
-        tcUtility.storeAsTypedCell(
+        storeTypedCellSerialised(
+            tcUtility,
             cellName: typeName,
             cell: codableEmit,
             uuid: cell.uuid,
@@ -729,18 +730,45 @@ public class CellResolver: CellResolverProtocol {
         return true
     }
 
+    /// Log-and-continue write of a Cell snapshot, serialised per uuid with
+    /// every other resolver write of the same Cell.
+    private func storeTypedCellSerialised(
+        _ tcUtility: TypedCellUtility,
+        cellName: String,
+        cell: Codable,
+        uuid: String,
+        options: CellStorageWriteOptions
+    ) {
+        PersistedCellWriteGate.shared.withExclusiveAccess(uuid: uuid) {
+            tcUtility.storeAsTypedCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+        }
+    }
+
     /// Writes the current state of a declared-persistent Cell, reloads it
     /// through storage and compares the digest of the reloaded snapshot with
     /// the digest of the live Cell.
     ///
     /// Unlike `persistCellSnapshot`, a write that failed, was dropped or came
     /// back different is never reported as stored: every such case throws a
-    /// `CellPersistVerificationError`. The encode, the read-back and both
-    /// digests run through `CellLargeStackCoding`.
+    /// `CellPersistVerificationError`. The digest, the encode and the
+    /// read-back run as one step through `CellLargeStackCoding`.
     ///
-    /// The digest of the live Cell is taken before the write. A Cell that is
-    /// mutated while the write is in flight fails with `.digestMismatch`; the
-    /// mutation owner decides whether to retry.
+    /// **Writers of one Cell are serialised.** The digest, the write and the
+    /// read-back hold a per-uuid gate that `persistCellSnapshot`, the
+    /// lifecycle persist and the first write of a new Cell also take. Two
+    /// overlapping persists of the same Cell therefore run one after the
+    /// other, each reads back its own write, and the snapshot that was
+    /// encoded last is the one that stays in storage. The gate does not stop
+    /// the Cell itself from being mutated while it is encoded; that fails
+    /// with `.digestMismatch`.
+    ///
+    /// **A thrown error does not undo the write.** Storage is not restored to
+    /// the previous snapshot. `CellPersistVerificationError
+    /// .storedSnapshotMayHaveBeenReplaced` tells whether the stored snapshot
+    /// can differ from what it was before the call. When it is `true`, the
+    /// stored snapshot is unconfirmed: a caller that rolls its mutation back
+    /// must persist the rolled-back state with this method again, and must
+    /// not treat storage as known until one call has returned.
     ///
     /// The reloaded instance is only used for the comparison. It is not made
     /// runtime-ready, not registered and not handed out.
@@ -774,31 +802,65 @@ public class CellResolver: CellResolverProtocol {
         await ensurePersistedCellMasterKeyLoaded()
         let writeOptions = persistenceWriteOptions(for: cell, fallbackOwnerIdentityUUID: nil)
 
+        // No suspension point between the digest and the read-back: the whole
+        // step runs synchronously on the large stack, inside the gate.
+        let verifiedDigest: Data
+        do {
+            verifiedDigest = try CellLargeStackCoding.run {
+                try PersistedCellWriteGate.shared.withExclusiveAccess(uuid: uuid) {
+                    try Self.writeAndVerifySnapshot(
+                        of: verifiable,
+                        codable: codableEmit,
+                        typeName: typeName,
+                        uuid: uuid,
+                        options: writeOptions,
+                        through: tcUtility
+                    )
+                }
+            }
+        } catch let error as CellPersistVerificationError {
+            if case .digestMismatch = error {
+                CellBase.diagnosticLog(
+                    "Persisted snapshot of Cell \(uuid) does not match the state that was written",
+                    domain: .lifecycle
+                )
+            }
+            throw error
+        }
+        await lifecycleTracker.touchPersistedCell(uuid: uuid)
+        return verifiedDigest
+    }
+
+    /// Digest, write, read-back and comparison. Runs with the write gate of
+    /// `uuid` held.
+    private static func writeAndVerifySnapshot(
+        of verifiable: VerifiablePersistedState,
+        codable: Codable,
+        typeName: String,
+        uuid: String,
+        options: CellStorageWriteOptions,
+        through tcUtility: TypedCellUtility
+    ) throws -> Data {
         let expectedDigest: Data
         do {
-            expectedDigest = try CellLargeStackCoding.run { try verifiable.persistedStateDigest() }
+            expectedDigest = try verifiable.persistedStateDigest()
         } catch {
             throw CellPersistVerificationError.digestFailed(String(describing: error))
         }
 
         do {
-            try CellLargeStackCoding.run {
-                try tcUtility.storeTypedCellOrThrow(
-                    cellName: typeName,
-                    cell: codableEmit,
-                    uuid: uuid,
-                    options: writeOptions
-                )
-            }
+            try tcUtility.storeTypedCellOrThrow(
+                cellName: typeName,
+                cell: codable,
+                uuid: uuid,
+                options: options
+            )
         } catch {
             throw CellPersistVerificationError.writeFailed(String(describing: error))
         }
 
-        let reloaded = try CellLargeStackCoding.run {
-            tcUtility.loadTypedEmitCellResult(with: uuid)
-        }
         let storedCell: Emit
-        switch reloaded {
+        switch tcUtility.loadTypedEmitCellResult(with: uuid) {
         case .loaded(let loaded):
             storedCell = loaded
         case .missing:
@@ -811,21 +873,16 @@ public class CellResolver: CellResolverProtocol {
         }
         let storedDigest: Data
         do {
-            storedDigest = try CellLargeStackCoding.run { try storedVerifiable.persistedStateDigest() }
+            storedDigest = try storedVerifiable.persistedStateDigest()
         } catch {
             throw CellPersistVerificationError.readBackDigestFailed(String(describing: error))
         }
         guard storedDigest == expectedDigest else {
-            CellBase.diagnosticLog(
-                "Persisted snapshot of Cell \(uuid) does not match the state that was written",
-                domain: .lifecycle
-            )
             throw CellPersistVerificationError.digestMismatch(
                 expected: expectedDigest,
                 stored: storedDigest
             )
         }
-        await lifecycleTracker.touchPersistedCell(uuid: uuid)
         return expectedDigest
     }
 
@@ -2368,7 +2425,8 @@ public class CellResolver: CellResolverProtocol {
         {
             let typeName = String(String(describing: instance.self).split(separator: ".").last ?? "err")
             await ensurePersistedCellMasterKeyLoaded()
-            tcUtility.storeAsTypedCell(
+            storeTypedCellSerialised(
+                tcUtility,
                 cellName: typeName,
                 cell: codableEmit,
                 uuid: cell.uuid,
@@ -2428,7 +2486,8 @@ public class CellResolver: CellResolverProtocol {
         {
             let typeName = String(String(describing: instance.self).split(separator: ".").last ?? "err")
             await ensurePersistedCellMasterKeyLoaded()
-            tcUtility.storeAsTypedCell(
+            storeTypedCellSerialised(
+                tcUtility,
                 cellName: typeName,
                 cell: codableEmit,
                 uuid: cell.uuid,

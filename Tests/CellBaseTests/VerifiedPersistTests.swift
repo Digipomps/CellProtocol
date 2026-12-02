@@ -52,6 +52,20 @@ private final class ScriptedCellStorage: CellStorage, @unchecked Sendable {
     private var readTransform: ((Data) -> Data)?
     private var storeCalls = 0
     private var loadCalls = 0
+    private var parkNextStore: TimeInterval?
+    private let parked = DispatchSemaphore(value: 0)
+
+    /// The next write encodes the Cell, then waits `seconds` before it
+    /// replaces the snapshot: a writer caught between encode and rename.
+    func parkNextStoreAfterEncode(for seconds: TimeInterval) {
+        lock.lock(); defer { lock.unlock() }
+        parkNextStore = seconds
+    }
+
+    /// Blocks until the parked write has encoded its snapshot.
+    func waitUntilAWriteIsParked() -> Bool {
+        parked.wait(timeout: .now() + 10) == .success
+    }
 
     func setWriteBehaviour(_ behaviour: WriteBehaviour) {
         lock.lock(); defer { lock.unlock() }
@@ -106,6 +120,15 @@ private final class ScriptedCellStorage: CellStorage, @unchecked Sendable {
             return
         case .store:
             let data = try CellJSONCoder.encodeCell(cellClassName: cellName, cell: cell)
+            let park: TimeInterval? = {
+                lock.lock(); defer { lock.unlock() }
+                defer { parkNextStore = nil }
+                return parkNextStore
+            }()
+            if let park {
+                parked.signal()
+                Thread.sleep(forTimeInterval: park)
+            }
             lock.lock(); defer { lock.unlock() }
             snapshots[uuid] = data
         }
@@ -242,6 +265,134 @@ final class VerifiedPersistTests: XCTestCase {
         }
     }
 
+    // MARK: - Overlapping writers
+
+    func testOverlappingVerifiedPersistsLeaveTheLatestStateInStorage() async throws {
+        let storage = try installStorage()
+        let cell = try await makeProbeCell(value: 1)
+        storage.parkNextStoreAfterEncode(for: 0.5)
+
+        let first = Task { try await CellResolver.sharedInstance.persistCellSnapshotVerified(cell) }
+        XCTAssertTrue(storage.waitUntilAWriteIsParked())
+
+        // The first writer has encoded value 1 and not yet replaced the
+        // snapshot. The second writer carries the newer state.
+        cell.value = 2
+        let secondDigest = try await CellResolver.sharedInstance.persistCellSnapshotVerified(cell)
+        let firstDigest = try await first.value
+
+        XCTAssertEqual(firstDigest, Data("\(cell.uuid)|1".utf8))
+        XCTAssertEqual(secondDigest, Data("\(cell.uuid)|2".utf8))
+        XCTAssertEqual(
+            try storedValue(of: cell), 2,
+            "a persist that was reported as verified must not be overwritten by an older encoding"
+        )
+    }
+
+    func testVerifiedPersistIsNotOverwrittenByAnOverlappingUnverifiedPersist() async throws {
+        let storage = try installStorage()
+        let cell = try await makeProbeCell(value: 1)
+        storage.parkNextStoreAfterEncode(for: 0.5)
+
+        let stale = Task { await CellResolver.sharedInstance.persistCellSnapshot(cell) }
+        XCTAssertTrue(storage.waitUntilAWriteIsParked())
+
+        cell.value = 2
+        try await CellResolver.sharedInstance.persistCellSnapshotVerified(cell)
+        let staleReported = await stale.value
+
+        XCTAssertTrue(staleReported)
+        XCTAssertEqual(try storedValue(of: cell), 2)
+    }
+
+    func testPersistsOfDifferentCellsDoNotWaitForEachOther() async throws {
+        let storage = try installStorage()
+        let slow = try await makeProbeCell(value: 1)
+        let other = try await makeProbeCell(value: 5)
+        storage.parkNextStoreAfterEncode(for: 0.5)
+
+        let slowPersist = Task { try await CellResolver.sharedInstance.persistCellSnapshotVerified(slow) }
+        XCTAssertTrue(storage.waitUntilAWriteIsParked())
+
+        try await CellResolver.sharedInstance.persistCellSnapshotVerified(other)
+        XCTAssertNil(storage.snapshot(for: slow.uuid), "the other Cell must not wait for the parked write")
+        XCTAssertEqual(try storedValue(of: other), 5)
+
+        try await slowPersist.value
+        XCTAssertEqual(try storedValue(of: slow), 1)
+    }
+
+    // MARK: - What storage holds after a failure
+
+    func testErrorsTellWhetherTheStoredSnapshotMayHaveBeenReplaced() {
+        let untouched: [CellPersistVerificationError] = [
+            .cellNotPersistent, .cellNotVerifiable, .cellNotCodable, .runtimeNotReady("x"),
+            .storageNotConfigured, .digestFailed("x"), .writeFailed("x")
+        ]
+        let unconfirmed: [CellPersistVerificationError] = [
+            .readBackMissing, .readBackUnavailable, .readBackNotVerifiable,
+            .readBackDigestFailed("x"), .digestMismatch(expected: Data([1]), stored: Data([2]))
+        ]
+        for error in untouched {
+            XCTAssertFalse(error.storedSnapshotMayHaveBeenReplaced, "\(error)")
+        }
+        for error in unconfirmed {
+            XCTAssertTrue(error.storedSnapshotMayHaveBeenReplaced, "\(error)")
+        }
+    }
+
+    func testRefusedWriteLeavesThePreviousSnapshotAndSaysSo() async throws {
+        let storage = try installStorage()
+        let cell = try await makeProbeCell(value: 1)
+        try await CellResolver.sharedInstance.persistCellSnapshotVerified(cell)
+
+        cell.value = 2
+        storage.setWriteBehaviour(.fail)
+
+        await assertVerifiedPersist(of: cell) { error in
+            XCTAssertFalse(error.storedSnapshotMayHaveBeenReplaced)
+        }
+        XCTAssertEqual(try storedValue(of: cell), 1)
+    }
+
+    func testUnconfirmedWriteStaysInStorageUntilTheKeptStateIsPersistedAgain() async throws {
+        let storage = try installStorage()
+        let cell = try await makeProbeCell(value: 1)
+        try await CellResolver.sharedInstance.persistCellSnapshotVerified(cell)
+
+        // The mutation is written, but the read-back fails.
+        cell.value = 2
+        storage.setReadTransform { data in data.prefix(data.count / 2) }
+        await assertVerifiedPersist(of: cell) { error in
+            XCTAssertEqual(error, .readBackUnavailable)
+            XCTAssertTrue(error.storedSnapshotMayHaveBeenReplaced)
+        }
+        storage.setReadTransform(nil)
+        XCTAssertEqual(
+            try storedValue(of: cell), 2,
+            "the unconfirmed write is not undone; the error says so"
+        )
+
+        // The caller refuses the mutation, rolls back and persists what it keeps.
+        cell.value = 1
+        try await CellResolver.sharedInstance.persistCellSnapshotVerified(cell)
+        XCTAssertEqual(try storedValue(of: cell), 1)
+    }
+
+    func testAlteredReadBackIsReportedAsUnconfirmed() async throws {
+        let storage = try installStorage()
+        let cell = try await makeProbeCell(value: 4242)
+        storage.setReadTransform { data in
+            let text = String(decoding: data, as: UTF8.self)
+            return Data(text.replacingOccurrences(of: "4242", with: "4243").utf8)
+        }
+
+        await assertVerifiedPersist(of: cell) { error in
+            XCTAssertTrue(error.storedSnapshotMayHaveBeenReplaced)
+        }
+        XCTAssertNotNil(storage.snapshot(for: cell.uuid))
+    }
+
     // MARK: - Preconditions
 
     func testVerifiedPersistThrowsWithoutStorage() async throws {
@@ -322,6 +473,16 @@ final class VerifiedPersistTests: XCTestCase {
         CellBase.typedCellUtility = utility
         CellResolver.sharedInstance.tcUtility = utility
         return storage
+    }
+
+    /// The value in the snapshot that storage holds, read without the probe's
+    /// read transform getting a say in which bytes were written.
+    private func storedValue(of cell: VerifiedPersistProbeCell) throws -> Int {
+        let stored = try XCTUnwrap(
+            CellResolver.sharedInstance.tcUtility?.loadTypedEmitCell(with: cell.uuid)
+                as? VerifiedPersistProbeCell
+        )
+        return stored.value
     }
 
     private func makeOwner() async throws -> Identity {
