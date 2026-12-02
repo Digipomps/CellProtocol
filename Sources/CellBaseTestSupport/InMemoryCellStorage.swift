@@ -7,10 +7,10 @@ import Foundation
 // What this product holds, and what it does not hold yet.
 //
 // `CellBaseTestSupport` is planned with three parts: this in-memory storage,
-// an accepting verifier, and a test-host initialiser. Only the storage is
-// here. The accepting verifier and the test-host initialiser depend on types
-// that later changes add to CellBase, and they are added to this product
-// together with those types. Their absence is deliberate, not an omission.
+// an accepting verifier, and a test-host initialiser. The storage is here and
+// the test-host initialiser is in `GroupEntityTestHost.swift`. The accepting
+// verifier depends on the group cell, and is added to this product together
+// with it. Its absence is deliberate, not an omission.
 
 /// A `CellStorage` that keeps the stored bytes of every cell in memory, for
 /// tests only.
