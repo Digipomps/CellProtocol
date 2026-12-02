@@ -64,7 +64,7 @@ actor ProductionStaffBook {
         try await GroupCredentialStatusCheck.performIfValid(
             credential, presentedBy: requester, requirement: requirement
         ) { _ in
-            self.staff.insert(id)
+            _ = self.staff.insert(id)
         }
     }
 }
