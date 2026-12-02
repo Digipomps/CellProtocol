@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "ledger",
+  "method": "get",
+  "requester": "cellOwner",
+  "payload": null,
+  "expect": "refused",
+  "reasonCode": "wrong_phase",
+  "given": "awaitingGenesis"
+}

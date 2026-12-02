@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "sign",
+  "method": "set",
+  "requester": "cellOwner",
+  "payload": {},
+  "expect": "refused",
+  "reasonCode": "bundleJSON_missing",
+  "given": "ready"
+}

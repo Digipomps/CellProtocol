@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "state2",
+  "method": "set",
+  "requester": "nodeOwner",
+  "payload": {},
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

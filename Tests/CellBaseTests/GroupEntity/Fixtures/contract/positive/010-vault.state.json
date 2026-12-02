@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "state",
+  "method": "get",
+  "requester": "cellOwner",
+  "payload": null,
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "awaitingGenesis"
+}

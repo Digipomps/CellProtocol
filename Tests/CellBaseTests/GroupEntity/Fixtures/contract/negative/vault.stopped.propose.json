@@ -1,0 +1,16 @@
+{
+  "cell": "vault",
+  "key": "propose",
+  "method": "set",
+  "requester": "cellOwner",
+  "payload": {
+    "kind": "role.issue",
+    "proposer": "$descriptorData:founder",
+    "subject": "$descriptorData:student",
+    "role": "student",
+    "validUntil": "2027-06-30T00:00:00Z"
+  },
+  "expect": "refused",
+  "reasonCode": "stopped",
+  "given": "stopped"
+}

@@ -1,0 +1,13 @@
+{
+  "cell": "vault",
+  "key": "sign",
+  "method": "set",
+  "requester": "cellOwner",
+  "payload": {
+    "bundleJSON": "$bundleJSON",
+    "payloadJSON": "$payloadJSON"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

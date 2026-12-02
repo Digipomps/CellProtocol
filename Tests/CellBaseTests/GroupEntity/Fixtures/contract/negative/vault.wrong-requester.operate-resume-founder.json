@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "operate.resume",
+  "method": "set",
+  "requester": "founder",
+  "payload": {},
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "stopped"
+}

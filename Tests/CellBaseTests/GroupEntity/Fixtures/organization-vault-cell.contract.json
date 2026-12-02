@@ -1,0 +1,200 @@
+{
+  "version": 2,
+  "status": "Built in CellBase (CellProtocol). The cell's name and owner are group data; this file states them for the fixture group.",
+  "lastVerifiedAgainstCode": "OrganizationVaultCellContractFixtureTests.testContractFileMatchesTheExploreManifest",
+  "cell": {
+    "endpoint": "cell:///InformasjonssystemerVault",
+    "module": "CellBase (CellProtocol)",
+    "name": "InformasjonssystemerVault",
+    "ownerIdentityDomain": "entity:ifi-informasjonssystemer",
+    "persistancy": "persistant",
+    "scope": "scaffoldUnique",
+    "sourceFile": "Sources/CellBase/Organization/GroupEntity/OrganizationVaultCell.swift",
+    "type": "OrganizationVaultCell"
+  },
+  "responsibility": "Holds a group's vault (OrganizationVault): builds proposals from its own state, signs with the group key when given an approved bundle, keeps the journal and the status list. Only the group's cell identity reaches it, and the node owner on the operate keys.",
+  "referenceLabel": "vault",
+  "referenceLabelExample": "vault.operate.stop → OrganizationVaultCell.set(\"operate.stop\")",
+  "binding": "The cell finds its group at every access in the table of its own resolver, by the fingerprint of its proven owner key, and only as the cell the host recorded as the group's vault. Nothing it has stored takes part; the anchor in its file can only refuse.",
+  "accessKinds": {
+    "open": "Answered before an Agreement exists, after proof of key control.",
+    "agreement": "The operator template: only the node owner of the host on the cell's resolver gets it, and it carries only operate.state, operate.stop and operate.resume.",
+    "ownerProof": "Only the cell's owner (the identity of the group's owner context) with owner proof. No grant in the template covers the key, so no Agreement can give it."
+  },
+  "agreementTemplate": {
+    "admission": "automaticWhenConditionsMet",
+    "conditions": [
+      {
+        "expectedValue": true,
+        "keypath": "target.admission.operator"
+      }
+    ],
+    "grants": [
+      {
+        "keypath": "operate.resume",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "operate.state",
+        "permission": "r---"
+      },
+      {
+        "keypath": "operate.stop",
+        "permission": "-w--"
+      }
+    ]
+  },
+  "get": [
+    {
+      "access": "open",
+      "keypath": "admission.operator",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "bool"
+    },
+    {
+      "access": "ownerProof",
+      "keypath": "ledger",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "keypath": "operate.state",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "ownerProof",
+      "keypath": "state",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    }
+  ],
+  "set": [
+    {
+      "access": "ownerProof",
+      "expects": "object",
+      "keypath": "genesis",
+      "permissions": [
+        "-w-s"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "operate.resume",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "operate.stop",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "ownerProof",
+      "expects": "object",
+      "keypath": "propose",
+      "permissions": [
+        "-w-s"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "ownerProof",
+      "expects": "object",
+      "keypath": "sign",
+      "permissions": [
+        "-w-s"
+      ],
+      "returns": "object"
+    }
+  ],
+  "stateFields": {
+    "refused": [
+      "keyIsExportable",
+      "phase",
+      "refusal",
+      "stopped"
+    ],
+    "operate": [
+      "phase",
+      "recorded",
+      "refusal",
+      "stopped",
+      "stoppedAt"
+    ],
+    "testHostOnly": [
+      "testHost"
+    ]
+  },
+  "flowTopics": [
+    "vault.operate.resumed",
+    "vault.operate.stopped"
+  ],
+  "refusalCodes": [
+    "cell_owner_not_expected",
+    "cell_owner_unavailable",
+    "cell_restore_rejected",
+    "cell_storage_missing",
+    "cell_storage_unavailable",
+    "creation_closed",
+    "creation_limit",
+    "credential_type_not_expected",
+    "credentials_invalid",
+    "custodian_key_mismatch",
+    "custodian_key_not_expected",
+    "custodian_unavailable",
+    "definition_conflict",
+    "deployment_missing",
+    "display_name_taken",
+    "group_binding_mismatch",
+    "host_already_attached",
+    "journal_invalid",
+    "key_store_not_durable",
+    "ledger_invalid",
+    "ledger_unavailable",
+    "log_undecodable",
+    "not_registered",
+    "owner_descriptor_label_differs",
+    "policy_chain_invalid",
+    "restore_failed",
+    "seal_not_expected",
+    "snapshot_missing",
+    "snapshot_schema_unsupported",
+    "snapshot_undecodable",
+    "software_key_not_allowed",
+    "status_list_invalid",
+    "storage_missing",
+    "vault_behind_group_log",
+    "vault_binding_mismatch",
+    "vault_unreachable"
+  ],
+  "errorCodes": [
+    "persistence_unavailable",
+    "retry",
+    "stop_not_recorded",
+    "stopped",
+    "wrong_phase"
+  ],
+  "fixtures": {
+    "positive": "contract/positive/",
+    "negative": "contract/negative/",
+    "format": "{cell, key, method, requester, payload, expect, reasonCode, given}; see README.md"
+  }
+}

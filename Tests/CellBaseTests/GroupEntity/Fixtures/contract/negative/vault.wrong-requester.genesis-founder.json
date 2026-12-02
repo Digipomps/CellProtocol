@@ -1,0 +1,12 @@
+{
+  "cell": "vault",
+  "key": "genesis",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "sealJSON": "$sealJSON"
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "awaitingGenesis"
+}
