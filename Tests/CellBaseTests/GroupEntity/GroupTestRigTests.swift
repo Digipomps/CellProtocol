@@ -14,12 +14,17 @@ import CellBaseTestSupport
 //   a body that never returns                testWithTimeoutReportsABodyThatNeverReturns
 //   a second resolver reads the first's      testSecondIsolatedResolverReadsTheFirstOnesStorageThroughTheNameMapping
 //   no mapping, a new cell                   testWithoutTheNameMappingTheSecondResolverMakesANewCell
+//   identity-scoped names carried too        testIdentityScopedNamesAreCarriedOverAsSharedOnesAre
+//   a restart forgets process memory         testARestartForgetsTheStatusRegistryAndItsBindingOfTheLastProcess
+//   no master key, no process                testWithoutACellMasterKeyNoProcessIsStarted
 final class GroupTestRigTests: GroupVaultCellTestCase {
 
-    private func registerProbe(on resolver: CellResolver, owner: Identity) async throws {
+    private func registerProbe(
+        on resolver: CellResolver, owner: Identity, scope: CellUsageScope = .scaffoldUnique
+    ) async throws {
         try await resolver.addCellResolve(
             name: GroupRigProbeCell.cellName,
-            cellScope: .scaffoldUnique,
+            cellScope: scope,
             persistency: .persistant,
             identityDomain: GroupRigProbeCell.identityDomain,
             owner: owner,
@@ -35,7 +40,7 @@ final class GroupTestRigTests: GroupVaultCellTestCase {
 
     /// A first process with the probe registered, its note set and stored.
     private func storedProbe(_ note: String, owner: Identity) async throws -> (CellResolver, GroupRigProbeCell) {
-        let first = await node.restartResolver()
+        let first = try await node.restartResolver()
         try await registerProbe(on: first, owner: owner)
         let cell = try await probe(as: owner)
         cell.note = note
@@ -53,7 +58,7 @@ final class GroupTestRigTests: GroupVaultCellTestCase {
         first.note = "only in memory"
         let loadsBefore = storage.loadAttempts
 
-        let second = await node.restartResolver(keepingNamedCells: true)
+        let second = try await node.restartResolver(keepingNamedCells: true)
         XCTAssertFalse(second === firstResolver)
         XCTAssertTrue(node.resolver === second)
         XCTAssertNil(node.host, "a restart without a host carried the old host over")
@@ -70,7 +75,7 @@ final class GroupTestRigTests: GroupVaultCellTestCase {
         let persisted = await second.persistCellSnapshot(restored)
         XCTAssertTrue(persisted)
         restored.note = "only in memory, again"
-        _ = await node.restartResolver(keepingNamedCells: true)
+        _ = try await node.restartResolver(keepingNamedCells: true)
         try await registerProbe(on: try XCTUnwrap(node.resolver), owner: owner)
         let third = try await probe(as: owner)
         XCTAssertFalse(third === restored)
@@ -129,7 +134,7 @@ final class GroupTestRigTests: GroupVaultCellTestCase {
         let mapping = await firstResolver.namedCells(requester: owner)
         XCTAssertEqual(mapping[GroupRigProbeCell.cellName], first.uuid)
 
-        let second = await node.restartResolver(keepingNamedCells: true)
+        let second = try await node.restartResolver(keepingNamedCells: true)
         XCTAssertFalse(second === firstResolver)
         let carried = await second.namedCells(requester: owner)
         XCTAssertEqual(carried[GroupRigProbeCell.cellName], first.uuid)
@@ -149,7 +154,7 @@ final class GroupTestRigTests: GroupVaultCellTestCase {
         let owner = try await identity(GroupRigProbeCell.identityDomain)
         let (_, first) = try await storedProbe("left behind", owner: owner)
 
-        let second = await node.restartResolver()
+        let second = try await node.restartResolver()
         let carried = await second.namedCells(requester: owner)
         XCTAssertNil(carried[GroupRigProbeCell.cellName])
         try await registerProbe(on: second, owner: owner)
@@ -157,6 +162,84 @@ final class GroupTestRigTests: GroupVaultCellTestCase {
         XCTAssertNotEqual(fresh.uuid, first.uuid)
         XCTAssertEqual(fresh.note, "")
         XCTAssertNotNil(storage.storedBytes(uuid: first.uuid), "the stored cell was taken away")
+    }
+
+    /// An orchestrator restores both of its name maps at boot. With
+    /// `keepingNamedCells` the rig carries the identity-scoped one as well,
+    /// so a cell each identity has of its own is read back, not made anew.
+    func testIdentityScopedNamesAreCarriedOverAsSharedOnesAre() async throws {
+        let owner = try await identity(GroupRigProbeCell.identityDomain)
+        let first = try await node.restartResolver()
+        try await registerProbe(on: first, owner: owner, scope: .identityUnique)
+        let cell = try await probe(as: owner)
+        cell.note = "the owner's own"
+        let persisted = await first.persistCellSnapshot(cell)
+        XCTAssertTrue(persisted)
+        let mapping = await first.identityNamedCells(requester: owner)
+        XCTAssertFalse(mapping.isEmpty, "the probe was not registered under an identity-scoped name")
+
+        let second = try await node.restartResolver(keepingNamedCells: true)
+        let carried = await second.identityNamedCells(requester: owner)
+        XCTAssertEqual(carried, mapping)
+        try await registerProbe(on: second, owner: owner, scope: .identityUnique)
+        let restored = try await probe(as: owner)
+        XCTAssertFalse(restored === cell)
+        XCTAssertEqual(restored.uuid, cell.uuid, "the restart made a new cell for the identity")
+        XCTAssertEqual(restored.note, "the owner's own")
+    }
+
+    /// A new process starts with an empty credential status registry that
+    /// saves to no node anchor. A mark held in memory by the last process
+    /// is gone, and the registry can be bound to another anchor.
+    func testARestartForgetsTheStatusRegistryAndItsBindingOfTheLastProcess() async throws {
+        let registry = CredentialStatusRegistry.shared
+        let directories = (0..<2).map { _ in
+            FileManager.default.temporaryDirectory
+                .appendingPathComponent("group-rig-anchor-\(UUID().uuidString)", isDirectory: true)
+        }
+        for directory in directories {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        defer {
+            for directory in directories {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+        _ = try await node.restartResolver()
+        await registry.restoreHighWaterMarks(["did:test:group-rig": 3])
+        try await GroupStatusHighWaterMarks.bind(registry, to: FileGroupNodeAnchorStore(directory: directories[0]))
+
+        _ = try await node.restartResolver()
+        let marks = await registry.highWaterMarks()
+        XCTAssertEqual(marks, [:], "the last process's marks are still in memory")
+        // Bound for its life to the first anchor, a registry that was not
+        // forgotten refuses the second.
+        try await GroupStatusHighWaterMarks.bind(registry, to: FileGroupNodeAnchorStore(directory: directories[1]))
+        await IsolatedGroupTestNode.forgetProcessMemory()
+    }
+
+    /// The rig seals stored bytes under the key the test set, and under no
+    /// other: with no key set, no process is started and none is derived.
+    func testWithoutACellMasterKeyNoProcessIsStarted() async throws {
+        let key = CellBase.persistedCellMasterKey
+        CellBase.persistedCellMasterKey = nil
+        defer { CellBase.persistedCellMasterKey = key }
+        do {
+            _ = try await node.restartResolver()
+            XCTFail("a process was started with no cell master key")
+        } catch let error as IsolatedGroupTestNodeError {
+            XCTAssertEqual(error, .noCellMasterKey)
+        }
+        XCTAssertNil(node.resolver)
+        XCTAssertNil(CellBase.persistedCellMasterKey, "a key was installed for the process")
+        let custody = GroupTestCustody(vault: vault)
+        do {
+            _ = try await node.restart(adapters: node.adapters(custody: custody))
+            XCTFail("a host was started with no cell master key")
+        } catch let error as IsolatedGroupTestNodeError {
+            XCTAssertEqual(error, .noCellMasterKey)
+        }
+        XCTAssertNil(node.host)
     }
 }
 

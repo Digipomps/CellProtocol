@@ -10,8 +10,20 @@ import CellBase
 // isolated resolver and a new test host on the same stored bytes and the
 // same node anchor, so whatever a restarted group holds it read from
 // storage. It does not import XCTest and sets no process default: the
-// shared resolver, the default identity vault and the typed-cell utility are
-// left as the test found them.
+// shared resolver, the default identity vault, the typed-cell utility and the
+// cell master key are left as the test found them.
+//
+// What it needs the test to have set: `CellBase.persistedCellMasterKey`.
+// Stored cell bytes are sealed to their UUID under that key; without it a
+// first write would derive a key from whatever identity vault the process
+// has and install it for the whole process, or store bytes with no seal at
+// all. A process is not started on a node while no key is set.
+//
+// What a new process does not inherit: the process-wide credential status
+// registry and which node anchor it saves its marks to. Both are forgotten
+// at every restart, as a new process starts without them, so a mark a
+// restarted group holds is one it read back from its node anchor. Nodes in
+// one test share that registry: a restart of one forgets it for all.
 
 /// One node of a test: its storage, clock, node owner and node anchor
 /// directory, and the resolver and host of its current process.
@@ -76,29 +88,52 @@ public final class IsolatedGroupTestNode: @unchecked Sendable {
     // MARK: Processes
 
     /// A resolver that shares nothing in memory with any other, reading and
-    /// writing `storage` and nothing else.
+    /// writing `storage` and nothing else. In every build configuration: a
+    /// target that links this product can make one beside the shared
+    /// resolver, so no production target may link it.
     public static func makeIsolatedResolver(on storage: CellStorage) -> CellResolver {
         let resolver = CellResolver.makeIsolatedForTestSupport()
         resolver.tcUtility = TypedCellUtility(storage: storage)
         return resolver
     }
 
+    /// What a process keeps in memory beside its resolver and host, and a
+    /// new process starts without: the process-wide credential status
+    /// registry's mirrors and marks, and which node anchor it saves them to.
+    /// Every restart forgets them; a test that ends, or one that starts
+    /// beside a process another test left, can forget them too.
+    public static func forgetProcessMemory() async {
+        await GroupStatusHighWaterMarks.resetBindingsForTesting(CredentialStatusRegistry.shared)
+        await CredentialStatusRegistry.shared.clear()
+    }
+
     /// A new process with no host: a new isolated resolver on this node's
-    /// storage, seen through `front` when one is given. With
-    /// `keepingNamedCells` the previous resolver's name mapping is carried
-    /// over, as an orchestrator that restores its named cells at boot does;
-    /// without it the new resolver knows no stored cell by name.
+    /// storage, seen through `front` when one is given, with what the last
+    /// process held in memory forgotten (`forgetProcessMemory`). With
+    /// `keepingNamedCells` the previous resolver's name mappings, shared and
+    /// identity-scoped, are carried over, as an orchestrator that restores
+    /// its named cells at boot does; without it the new resolver knows no
+    /// stored cell by name.
+    ///
+    /// - Throws: `IsolatedGroupTestNodeError.noCellMasterKey` while
+    ///   `CellBase.persistedCellMasterKey` is not set. Nothing is restarted.
     @discardableResult
     public func restartResolver(
         keepingNamedCells: Bool = false,
         front: ((InMemoryCellStorage) -> CellStorage)? = nil
-    ) async -> CellResolver {
+    ) async throws -> CellResolver {
+        guard let key = CellBase.persistedCellMasterKey, key.isEmpty == false else {
+            throw IsolatedGroupTestNodeError.noCellMasterKey
+        }
         let previous = resolver
         let storage = self.storage
+        await Self.forgetProcessMemory()
         let next = Self.makeIsolatedResolver(on: front?(storage) ?? storage)
         if keepingNamedCells, let previous {
             let named = await previous.namedCells(requester: nodeOwner)
             await next.setNamedCells(named, requester: nodeOwner)
+            let identityNamed = await previous.identityNamedCells(requester: nodeOwner)
+            await next.setIdentityNamedCells(identityNamed, requester: nodeOwner)
         }
         locked {
             currentResolver = next
@@ -117,7 +152,7 @@ public final class IsolatedGroupTestNode: @unchecked Sendable {
         heartbeat: TimeInterval = GroupEntityHost.heartbeatInterval,
         front: ((InMemoryCellStorage) -> CellStorage)? = nil
     ) async throws -> GroupEntityHost {
-        let next = await restartResolver(keepingNamedCells: false, front: front)
+        let next = try await restartResolver(keepingNamedCells: false, front: front)
         let made = try await GroupEntityHost(
             testing: next,
             identityVault: identityVault,
@@ -183,6 +218,9 @@ public final class IsolatedGroupTestNode: @unchecked Sendable {
 public enum IsolatedGroupTestNodeError: Error, Equatable, Sendable {
     /// Nothing has been started on the node yet.
     case noProcess
+    /// `CellBase.persistedCellMasterKey` is not set, so stored bytes would
+    /// not be sealed under a key the test chose.
+    case noCellMasterKey
 }
 
 // MARK: Time limits
