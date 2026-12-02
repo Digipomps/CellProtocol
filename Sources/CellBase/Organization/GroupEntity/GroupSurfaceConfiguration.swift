@@ -5,100 +5,16 @@ import Foundation
 
 // The owner surface of a group: the approved skeletons, the same for every
 // group. What differs between two groups is the cell the surface references
-// and the words it shows. The cell is the group's own, by its `GroupNames`;
-// the words come from a `GroupSurfaceText` the host gives, and CellBase ships
-// only the neutral English one. No group's name and no other sentence is in
-// this file.
+// and the words it shows. Both come from the one group definition: the cell
+// is the group's own, by its `GroupNames`, and the words are the codes of its
+// `messages` table that have a `surface`. No group's name and no other
+// sentence is in this file.
 
-/// The words of the owner surface. The raw value is the key a surface text
-/// file uses.
-public enum GroupSurfaceTextCode: String, CaseIterable, Sendable, Codable {
-    case ownerTitle = "owner.title"
-    case ownerAbout = "owner.about"
-    case ownerPendingHeading = "owner.pending.heading"
-    case ownerPendingApprove = "owner.pending.approve"
-    case ownerPendingReject = "owner.pending.reject"
-    case ownerOwnersHeading = "owner.owners.heading"
-    case ownerOwnersPropose = "owner.owners.propose"
-    case ownerAgreementHeading = "owner.agreement.heading"
-    case ownerAgreementSwitch = "owner.agreement.switch"
-    case ownerAgreementChoose = "owner.agreement.choose"
-    case ownerAgreementPropose = "owner.agreement.propose"
-    case ownerAgreementNote = "owner.agreement.note"
-    case ownerRolesHeading = "owner.roles.heading"
-    case ownerRolesRevoke = "owner.roles.revoke"
-    case ownerRolesNew = "owner.roles.new"
-    case ownerJournalHeading = "owner.journal.heading"
-
-    case newRoleTitle = "new-role.title"
-    case newRoleRecipient = "new-role.recipient"
-    case newRoleRecipientPlaceholder = "new-role.recipient.placeholder"
-    case newRoleRole = "new-role.role"
-    case newRoleRolePlaceholder = "new-role.role.placeholder"
-    case newRoleCohort = "new-role.cohort"
-    case newRoleCohortPlaceholder = "new-role.cohort.placeholder"
-    case newRoleValidUntil = "new-role.valid-until"
-    case newRoleValidUntilPlaceholder = "new-role.valid-until.placeholder"
-    case newRolePreviewHeading = "new-role.preview.heading"
-    case newRoleSubmit = "new-role.submit"
-    case newRoleCancel = "new-role.cancel"
-
-    /// The one name any text may use: `{group}`, the group's display name.
-    /// No text must use it.
-    public static let groupPlaceholder = "group"
-
-    /// The surface this text is shown on.
-    public var surface: GroupSurface {
-        rawValue.hasPrefix("owner.") ? .owner : .newRole
-    }
-
-    /// The text CellBase ships.
-    public var neutralEnglish: String {
-        switch self {
-        case .ownerTitle: return "{group}"
-        case .ownerAbout: return "The owners of this group decide together what the group signs."
-        case .ownerPendingHeading: return "Awaiting approval"
-        case .ownerPendingApprove: return "Approve with passkey"
-        case .ownerPendingReject: return "Reject"
-        case .ownerOwnersHeading: return "Owners"
-        case .ownerOwnersPropose: return "Propose a new owner"
-        case .ownerAgreementHeading: return "Ownership agreement"
-        case .ownerAgreementSwitch: return "Switch to another agreement"
-        case .ownerAgreementChoose: return "Choose a template"
-        case .ownerAgreementPropose: return "Propose change"
-        case .ownerAgreementNote:
-            return "A change becomes a new policy version and must be approved under the governance rule."
-        case .ownerRolesHeading: return "Issued roles"
-        case .ownerRolesRevoke: return "Revoke"
-        case .ownerRolesNew: return "Give role"
-        case .ownerJournalHeading: return "Journal"
-        case .newRoleTitle: return "Give a role in {group}"
-        case .newRoleRecipient: return "Recipient (invitation code or identity)"
-        case .newRoleRecipientPlaceholder: return "e.g. K7QX-2M"
-        case .newRoleRole: return "Role"
-        case .newRoleRolePlaceholder: return "Choose a role"
-        case .newRoleCohort: return "Cohort"
-        case .newRoleCohortPlaceholder: return "Choose a cohort"
-        case .newRoleValidUntil: return "Valid until"
-        case .newRoleValidUntilPlaceholder: return "yyyy-mm-dd"
-        case .newRolePreviewHeading: return "What the group signs"
-        case .newRoleSubmit: return "Approve and give role"
-        case .newRoleCancel: return "Cancel"
-        }
-    }
-}
-
-/// Why a surface text, or a surface built from it, was refused. The code is
-/// carried only when it is one of `GroupSurfaceTextCode`.
-public enum GroupSurfaceTextError: Error, Equatable, Sendable {
-    case unknownCode
-    case emptyText(GroupSurfaceTextCode)
-    case textTooLong(GroupSurfaceTextCode)
-    case unprintableCharacter(GroupSurfaceTextCode)
-    /// A `{` or `}` that is not `{group}`.
-    case unknownPlaceholder(GroupSurfaceTextCode)
+/// Why a surface was not built.
+public enum GroupSurfaceError: Error, Equatable, Sendable {
     /// The display name the surface would show breaks the rules a group
-    /// definition holds its display name to.
+    /// definition holds its display name to. Never expected from a
+    /// definition, which is held to them already.
     case invalidDisplayName
     /// The skeleton did not decode as a skeleton. Never expected: the
     /// skeleton is fixed and every text is escaped.
@@ -106,86 +22,9 @@ public enum GroupSurfaceTextError: Error, Equatable, Sendable {
 
     public var reasonCode: String {
         switch self {
-        case .unknownCode: return "unknown_surface_text_code"
-        case .emptyText: return "empty_surface_text"
-        case .textTooLong: return "surface_text_too_long"
-        case .unprintableCharacter: return "unprintable_character"
-        case .unknownPlaceholder: return "unknown_placeholder"
         case .invalidDisplayName: return "invalid_display_name"
         case .skeletonNotDecodable: return "skeleton_not_decodable"
         }
-    }
-}
-
-/// Code to text for the owner surface of one group. It holds only what the
-/// group words differently; every other code is shown in neutral English.
-///
-/// On the wire it is one JSON object, code to text. Decoding validates.
-public struct GroupSurfaceText: Equatable, Sendable, Codable {
-    /// In Unicode scalars (code points).
-    public static let maximumTextLength = 400
-    /// The text CellBase ships: every code in neutral English.
-    public static let neutralEnglish = GroupSurfaceText()
-
-    /// What this group words differently.
-    public let texts: [GroupSurfaceTextCode: String]
-
-    public init() {
-        self.texts = [:]
-    }
-
-    public init(validating texts: [String: String]) throws {
-        var checked: [GroupSurfaceTextCode: String] = [:]
-        for (key, text) in texts {
-            guard let code = GroupSurfaceTextCode(rawValue: key) else {
-                throw GroupSurfaceTextError.unknownCode
-            }
-            try Self.validate(text, for: code)
-            checked[code] = text
-        }
-        self.texts = checked
-    }
-
-    /// The pattern for `code`, with `{group}` still in it.
-    public func pattern(for code: GroupSurfaceTextCode) -> String {
-        texts[code] ?? code.neutralEnglish
-    }
-
-    /// The text for `code`, each `{group}` replaced by `displayName` once: the
-    /// name is never read as a pattern.
-    public func text(_ code: GroupSurfaceTextCode, displayName: String) -> String {
-        pattern(for: code).replacingOccurrences(of: "{" + GroupSurfaceTextCode.groupPlaceholder + "}", with: displayName)
-    }
-
-    private static func validate(_ text: String, for code: GroupSurfaceTextCode) throws {
-        guard text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
-            throw GroupSurfaceTextError.emptyText(code)
-        }
-        guard GroupNameRules.length(text) <= maximumTextLength else {
-            throw GroupSurfaceTextError.textTooLong(code)
-        }
-        guard GroupNameRules.hasUnprintableInDisplayText(text) == false else {
-            throw GroupSurfaceTextError.unprintableCharacter(code)
-        }
-        let withoutPlaceholder = text.replacingOccurrences(of: "{" + GroupSurfaceTextCode.groupPlaceholder + "}", with: "")
-        guard withoutPlaceholder.contains("{") == false, withoutPlaceholder.contains("}") == false else {
-            throw GroupSurfaceTextError.unknownPlaceholder(code)
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let raw = try container.decode([String: String].self)
-        do {
-            try self.init(validating: raw)
-        } catch let error as GroupSurfaceTextError {
-            throw Swift.DecodingError.dataCorruptedError(in: container, debugDescription: error.reasonCode)
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(Dictionary(uniqueKeysWithValues: texts.map { ($0.key.rawValue, $0.value) }))
     }
 }
 
@@ -197,37 +36,62 @@ public enum GroupSurface: String, CaseIterable, Sendable {
     case newRole = "new-role"
 
     /// The codes this surface shows, each exactly once.
-    public var codes: [GroupSurfaceTextCode] {
-        GroupSurfaceTextCode.allCases.filter { $0.surface == self }
+    public var codes: [GroupMessageCode] {
+        GroupMessageCode.allCases.filter { $0.surface == self }
+    }
+
+    /// The code of the surface's title, which also names its configuration.
+    public var titleCode: GroupMessageCode {
+        switch self {
+        case .owner: return .ownerTitle
+        case .newRole: return .newRoleTitle
+        }
     }
 }
 
 /// Builds the approved owner surface for any group: the same skeleton for
 /// every group, bound with the reference label `group` to that group's own
-/// cell and to no other.
+/// cell and to no other, in the words that group's definition declares.
+///
+/// There is one way in, the definition: the cell a surface signs through, the
+/// name it shows and the words around it cannot come from two groups.
 public enum GroupSurfaceConfiguration {
     /// The label the skeleton reads the group cell by.
     public static let referenceLabel = GroupEntityContract.label
 
-    /// The skeleton of `surface` as JSON: two-space indentation, keys in the
-    /// approved order, one newline at the end. With the text a group gives
-    /// for the approved wording, the bytes are the approved file's.
-    public static func skeletonData(
-        _ surface: GroupSurface,
-        displayName: String,
-        text: GroupSurfaceText = .neutralEnglish
-    ) throws -> Data {
+    /// The skeleton of `surface` for the group `definition` declares, as
+    /// JSON: two-space indentation, keys in the approved order, one newline
+    /// at the end. With the approved wording in the definition, the bytes are
+    /// the approved file's.
+    public static func skeletonData(_ surface: GroupSurface, for definition: GroupDefinition) throws -> Data {
+        try skeletonData(surface, displayName: definition.displayName, messages: definition.messages)
+    }
+
+    /// The skeleton of `surface` for the group `definition` declares.
+    public static func skeleton(_ surface: GroupSurface, for definition: GroupDefinition) throws -> SkeletonElement {
+        try skeleton(surface, displayName: definition.displayName, messages: definition.messages)
+    }
+
+    /// The configuration of `surface` for the group `definition` declares:
+    /// its skeleton, and one reference, to the group cell, with label
+    /// `group`. The vault is not referenced; the owners reach it through the
+    /// group.
+    public static func make(_ surface: GroupSurface, for definition: GroupDefinition) throws -> CellConfiguration {
+        try make(surface, names: definition.names, displayName: definition.displayName, messages: definition.messages)
+    }
+
+    static func skeletonData(_ surface: GroupSurface, displayName: String, messages: GroupMessageTable) throws -> Data {
         try checkDisplayName(displayName)
         var out = ""
         var rest = Substring(template(of: surface))
         while let open = rest.range(of: "{{") {
             out += rest[..<open.lowerBound]
             guard let close = rest[open.upperBound...].range(of: "}}"),
-                  let code = GroupSurfaceTextCode(rawValue: String(rest[open.upperBound..<close.lowerBound])),
+                  let code = GroupMessageCode(rawValue: String(rest[open.upperBound..<close.lowerBound])),
                   code.surface == surface else {
-                throw GroupSurfaceTextError.skeletonNotDecodable
+                throw GroupSurfaceError.skeletonNotDecodable
             }
-            out += jsonEscaped(text.text(code, displayName: displayName))
+            out += jsonEscaped(text(code, displayName: displayName, messages: messages))
             rest = rest[close.upperBound...]
         }
         out += rest
@@ -235,45 +99,34 @@ public enum GroupSurfaceConfiguration {
         return Data(out.utf8)
     }
 
-    /// The skeleton of `surface` as a skeleton.
-    public static func skeleton(
-        _ surface: GroupSurface,
-        displayName: String,
-        text: GroupSurfaceText = .neutralEnglish
-    ) throws -> SkeletonElement {
-        let data = try skeletonData(surface, displayName: displayName, text: text)
+    static func skeleton(_ surface: GroupSurface, displayName: String, messages: GroupMessageTable) throws -> SkeletonElement {
+        let data = try skeletonData(surface, displayName: displayName, messages: messages)
         do {
             return try JSONDecoder().decode(SkeletonElement.self, from: data)
         } catch {
-            throw GroupSurfaceTextError.skeletonNotDecodable
+            throw GroupSurfaceError.skeletonNotDecodable
         }
     }
 
-    /// The configuration of `surface` for the group named `names`: its
-    /// skeleton, and one reference, to the group cell, with label `group`.
-    /// The vault is not referenced; the owners reach it through the group.
-    public static func make(
+    static func make(
         _ surface: GroupSurface,
         names: GroupNames,
         displayName: String,
-        text: GroupSurfaceText = .neutralEnglish
+        messages: GroupMessageTable
     ) throws -> CellConfiguration {
-        let skeleton = try skeleton(surface, displayName: displayName, text: text)
+        let skeleton = try skeleton(surface, displayName: displayName, messages: messages)
         var configuration = CellConfiguration(
-            name: text.text(surface == .owner ? .ownerTitle : .newRoleTitle, displayName: displayName),
+            name: text(surface.titleCode, displayName: displayName, messages: messages),
             cellReferences: [CellReference(endpoint: names.groupEndpoint, subscribeFeed: true, label: referenceLabel)]
         )
         configuration.skeleton = skeleton
         return configuration
     }
 
-    /// The configuration of `surface` for the group `definition` declares.
-    public static func make(
-        _ surface: GroupSurface,
-        for definition: GroupDefinition,
-        text: GroupSurfaceText = .neutralEnglish
-    ) throws -> CellConfiguration {
-        try make(surface, names: definition.names, displayName: definition.displayName, text: text)
+    /// The words for `code`, `{group}` replaced by the display name once:
+    /// the name is never read as a pattern.
+    static func text(_ code: GroupMessageCode, displayName: String, messages: GroupMessageTable) -> String {
+        messages.sentence(code, ["group": displayName])
     }
 
     /// The rules `GroupDefinition` holds its display name to.
@@ -282,7 +135,7 @@ public enum GroupSurfaceConfiguration {
               displayName.isEmpty == false,
               GroupNameRules.length(displayName) <= GroupDefinition.maximumDisplayNameLength,
               GroupNameRules.hasUnprintableInDisplayText(displayName) == false else {
-            throw GroupSurfaceTextError.invalidDisplayName
+            throw GroupSurfaceError.invalidDisplayName
         }
     }
 
@@ -309,7 +162,8 @@ public enum GroupSurfaceConfiguration {
         return out
     }
 
-    /// The approved skeleton of `surface`, each text a `{{code}}`.
+    /// The approved skeleton of `surface`, each text a `{{code}}` of
+    /// `GroupMessageCode`.
     static func template(of surface: GroupSurface) -> String {
         switch surface {
         case .owner: return ownerTemplate
