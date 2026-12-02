@@ -17,6 +17,7 @@ import CellBaseTestSupport
 //   one context, one group                      testAContextNamesOneGroupEvenWithTheSameCredentialType
 //   a stored policy kept only when equal        testAStoredPolicyIsKeptOnlyWhenEveryFieldAgrees
 //   a suspended issuer is not listed            testASuspendedIssuerIsRefused
+//   G17 through ProvedClaimCondition            testAProvedClaimConditionAdmitsOnlyRolesOfTheGroupListedForItsContext
 final class GroupTrustListingTests: GroupDirectoryTestCase {
 
     /// Long enough that the tests hold whenever they run: the evaluation
@@ -390,6 +391,100 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
             let after = try await reading.issuers()
             XCTAssertEqual(after, issuers, status)
         }
+    }
+
+    /// G17 as a consumer meets it: an Agreement template with a
+    /// `ProvedClaimCondition` (a credential type and `credentialSubject.role`)
+    /// admits the holder of a role of the group the node owner listed for
+    /// its context, refuses the same role from a group the node owner did
+    /// not list, and refuses the listed group's role once it is revoked and
+    /// the node's mirror holds the new list.
+    func testAProvedClaimConditionAdmitsOnlyRolesOfTheGroupListedForItsContext() async throws {
+        freshAuthVerifier = StubFreshAuthVerifier()
+        try await startNode([])
+        let trusted = try await registerTrustedIssuers()
+        let chessFounder = try await identity("founder:chess", displayName: "chess founder")
+        let goFounder = try await identity("founder:go", displayName: "go founder")
+        let chess = try await declareThroughTheDirectory(slug: "chess-club", displayName: "Chess club", founders: [chessFounder])
+        let go = try await declareThroughTheDirectory(slug: "go-club", displayName: "Go club", founders: [goFounder])
+        XCTAssertEqual(chess.definition.credentialType, go.definition.credentialType,
+                       "the premise: both groups issue the same credential type")
+        let chessStage = try await declaredStage(chess.definition, founders: [chessFounder])
+        try await createGroupThroughTheGroupCell(chessStage)
+        let goStage = try await declaredStage(go.definition, founders: [goFounder])
+        try await createGroupThroughTheGroupCell(goStage)
+        let ada = try await identity("student:ada")
+        let bo = try await identity("student:bo")
+        let adaID = try await issueRoleThroughTheGroup(chessStage, to: ada, validUntil: Self.validUntil)
+        let adas = try await credential(adaID, of: chessStage, heldBy: ada)
+        let boID = try await issueRoleThroughTheGroup(goStage, to: bo, validUntil: Self.validUntil)
+        let bos = try await credential(boID, of: goStage, heldBy: bo)
+
+        // The node owner lists the chess club, and only it, for the context.
+        _ = try await directorySet(
+            GroupDirectoryContract.trustList, listPayload(chess.definition.anchor, context: "membership"), as: nodeOwner)
+
+        // ProvedClaimCondition reads the holder's credential and the node's
+        // TrustedIssuers through the process's resolver.
+        let previousResolver = CellBase.defaultCellResolver
+        defer { CellBase.defaultCellResolver = previousResolver }
+        let process = MockCellResolver()
+        CellBase.defaultCellResolver = process
+        for (holder, held) in [(ada, adas), (bo, bos)] {
+            let anchor = TestEmitCell(owner: holder, uuid: "entity-anchor-\(UUID().uuidString)")
+            _ = try await anchor.set(
+                keypath: "claims.membership_role", value: .verifiableCredential(held), requester: holder)
+            try await process.registerNamedEmitCell(
+                name: "EntityAnchor", emitCell: anchor, scope: .identityUnique, identity: holder)
+        }
+        try await process.registerNamedEmitCell(
+            name: "TrustedIssuers", emitCell: trusted, scope: .scaffoldUnique, identity: nodeOwner)
+
+        let condition = ProvedClaimCondition(
+            name: "membership",
+            statement: "identity.claims.membership_role = \"student\"",
+            requiredCredentialType: chess.definition.credentialType,
+            subjectClaimPath: "credentialSubject.role")
+        let consumerOwner = try await identity("consumer:house")
+        func consumer() async -> GeneralCell {
+            let cell = await GeneralCell(owner: consumerOwner)
+            cell.agreementAdmissionPolicy = .automaticWhenConditionsMet
+            cell.agreementTemplate.conditions = [condition]
+            cell.agreementTemplate.grants = [Grant("Open the door", keypath: "house.door", permission: "-w--")]
+            return cell
+        }
+        func admit(_ holder: Identity, to cell: GeneralCell) async -> AgreementState {
+            let request = Agreement(owner: consumerOwner)
+            request.conditions = [condition]
+            request.grants = [Grant("Open the door", keypath: "house.door", permission: "-w--")]
+            return await cell.addAgreement(request, for: holder)
+        }
+        let house = await consumer()
+        XCTAssertTrue(house.isAuthorizationEnforcingCondition(condition))
+
+        let admitted = await admit(ada, to: house)
+        XCTAssertEqual(admitted, .signed, "a role of the listed group was refused")
+        let opens = await house.validateAccess("-w--", at: "house.door", for: ada)
+        XCTAssertTrue(opens)
+        let unlisted = await admit(bo, to: house)
+        XCTAssertNotEqual(unlisted, .signed, "a role of a group nobody listed was admitted")
+        let boOpens = await house.validateAccess("-w--", at: "house.door", for: bo)
+        XCTAssertFalse(boOpens)
+        let boEvaluation = try await decision(
+            on: bos, issuer: try go.definition.issuerDID(), context: "membership", holder: bo)
+        XCTAssertTrue(boEvaluation.reasons.contains(.string("issuer_not_registered_or_inactive")), "\(boEvaluation.reasons)")
+
+        // Revoked by the chess club's owners; the node's mirror has the list.
+        let revoke = try await createProposal(revokeRequest([adaID]), in: chessStage.group, as: chessFounder)
+        let decided = try await decide(revoke, in: chessStage.group, as: chessFounder)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        let mirrored = await CredentialStatusRegistry.shared.status(
+            issuerDID: try chess.definition.issuerDID(), credentialID: adaID)
+        XCTAssertEqual(mirrored, .revoked)
+        let afterRevocation = await condition.isMet(context: ConnectContext(source: nil, target: house, identity: ada))
+        XCTAssertEqual(afterRevocation, .unresolved)
+        let again = await admit(ada, to: await consumer())
+        XCTAssertNotEqual(again, .signed, "a revoked role was admitted")
     }
 }
 
