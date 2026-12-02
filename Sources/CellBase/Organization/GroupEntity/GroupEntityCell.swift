@@ -211,8 +211,9 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let ruleCode = "ruleCode"
     }
 
-    /// Requesters with a draft at one time. One more drops the draft that
-    /// was touched longest ago.
+    /// Requesters with a draft at one time. A requester with no draft is
+    /// refused one more (`too_many_drafts`); no draft is ever dropped to
+    /// make room, so one requester cannot clear another's.
     static let maximumDrafts = 64
     /// Longest text a draft field holds.
     static let maximumDraftFieldLength = 256
@@ -348,8 +349,6 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         var emit: ((FlowElement) -> Void)?
         /// Drafts by requester uuid.
         var drafts: [String: Draft] = [:]
-        /// The uuids with a draft, the one touched longest ago first.
-        var draftOrder: [String] = []
         /// The single-use nonces an approval must answer. Never persisted.
         var nonces = GroupApprovalNonceBook()
     }
@@ -466,23 +465,23 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         read { $0.drafts[requester.uuid] ?? Draft() }
     }
 
-    /// Changes the requester's own draft. An empty draft is not kept, and
-    /// the draft touched longest ago goes when there are too many.
-    func updateDraft(of requester: Identity, _ change: (inout Draft) -> Void) {
+    /// Changes the requester's own draft. An empty draft is not kept. A
+    /// requester who has no draft while `maximumDrafts` requesters have one
+    /// is refused (`too_many_drafts`) and nothing changes; clearing a draft
+    /// is never refused.
+    func updateDraft(of requester: Identity, _ change: (inout Draft) -> Void) throws {
         let key = requester.uuid
-        write { runtime in
+        try write { runtime in
             var draft = runtime.drafts[key] ?? Draft()
             change(&draft)
-            runtime.draftOrder.removeAll { $0 == key }
             guard draft != Draft() else {
                 runtime.drafts[key] = nil
                 return
             }
-            runtime.drafts[key] = draft
-            runtime.draftOrder.append(key)
-            while runtime.draftOrder.count > Self.maximumDrafts {
-                runtime.drafts[runtime.draftOrder.removeFirst()] = nil
+            guard runtime.drafts[key] != nil || runtime.drafts.count < Self.maximumDrafts else {
+                throw GroupEntityCellError.refused("too_many_drafts")
             }
+            runtime.drafts[key] = draft
         }
     }
 
@@ -900,9 +899,15 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
     /// was made under is no longer in force, for a revocation when the status
     /// list has moved past the one it would have signed, and for a catalogue
     /// change when another change was applied first. In memory; stored with
-    /// the next mutation. Call inside the gate.
+    /// the next mutation. Drafts of anyone who is no owner now are dropped.
+    /// Call inside the gate.
     func sweep(_ view: VaultView) {
         guard phase(view) == .ready, let ledger = view.ledger, let bound = view.bound else { return }
+        // A draft is its owner's. One held for anyone who is no owner of the
+        // policy in force now is of no use to them, and would take a place
+        // under `maximumDrafts` an owner needs.
+        let owners = Set(ledger.policy.owners.map(\.uuid))
+        write { $0.drafts = $0.drafts.filter { owners.contains($0.key) } }
         let now = bound.context.now
         let anchorID = bound.definition.anchor.id
         let catalogueVersion = read { $0.catalogue?.version ?? 0 }
