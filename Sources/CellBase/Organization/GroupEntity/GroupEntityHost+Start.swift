@@ -85,6 +85,12 @@ public struct GroupRegistrationReport: Equatable, Sendable {
         public let anchor: GroupAnchor
         public let status: GroupStatus
         public let trustTier: GroupTrustTier
+        /// The group's issuer DID (`GroupDefinition.issuerDID()`), from the
+        /// definition the host registered. Nil for a refused group: a
+        /// refused definition may not be the group that runs, and nothing it
+        /// names should be listed. Naming it grants no trust; a node owner
+        /// lists it per context with `trust.list`.
+        public let issuerDID: String?
         /// The cells the group runs on, when it has them.
         public let groupCellUUID: String?
         public let vaultCellUUID: String?
@@ -274,7 +280,7 @@ extension GroupEntityHost {
             let tier = adapters.ledgerAnchoring.tier(for: definition.trust)
             if let code = refusedEarly[anchor] {
                 lines.append(GroupRegistrationReport.Group(
-                    anchor: anchor, status: .refused(code), trustTier: tier,
+                    anchor: anchor, status: .refused(code), trustTier: tier, issuerDID: nil,
                     groupCellUUID: nil, vaultCellUUID: nil, configuredStop: configuredStops[anchor] != nil))
                 continue
             }
@@ -291,7 +297,7 @@ extension GroupEntityHost {
                     _ = try? refuse(anchor, refused.code)
                 } else {
                     lines.append(GroupRegistrationReport.Group(
-                        anchor: anchor, status: .refused(refused.code), trustTier: tier,
+                        anchor: anchor, status: .refused(refused.code), trustTier: tier, issuerDID: nil,
                         groupCellUUID: nil, vaultCellUUID: nil, configuredStop: configuredStops[anchor] != nil))
                     continue
                 }
@@ -316,13 +322,14 @@ extension GroupEntityHost {
             let status = await self.status(of: anchor) ?? .refused(.notRegistered)
             lines.append(GroupRegistrationReport.Group(
                 anchor: anchor, status: status, trustTier: tier,
+                issuerDID: status.refusalCode == nil ? entry.flatMap { try? $0.definition.issuerDID() } : nil,
                 groupCellUUID: entry?.state.groupCellUUID, vaultCellUUID: entry?.state.vaultCellUUID,
                 configuredStop: entry?.state.configuredStop != nil))
         }
         for anchor in stopsWithoutGroup {
             lines.append(GroupRegistrationReport.Group(
                 anchor: anchor, status: .refused(ledgerRefusal ?? .ledgerUnavailable),
-                trustTier: adapters.ledgerAnchoring.ledgerTier,
+                trustTier: adapters.ledgerAnchoring.ledgerTier, issuerDID: nil,
                 groupCellUUID: nil, vaultCellUUID: nil, configuredStop: true))
         }
         if let stopNotTaken {
