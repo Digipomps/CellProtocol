@@ -44,6 +44,7 @@ final class RecordingNameAuthority: GroupNameAuthority, @unchecked Sendable {
 //   asked at start, a free name starts       testAStartAsksTheHostsAuthorityAndAFreeNameStarts
 //   silence is no answer                     testAnAuthorityThatDoesNotAnswerRefusesTheGroup
 //   recorded cells are the ledger's          testAGroupWhoseCellsTheLedgerRecordsIsRestoredWhateverTheHostSays
+//   a ledger that cannot be read or verified testALedgerThatCannotBeReadOrVerifiedIsTheRefusalNotANameCollision
 //   declare.prepare                          testPrepareRefusesASlugWhoseCellNameTheHostHolds
 //   declare.confirm                          testConfirmRefusesANameTheHostTookAfterThePrepare
 final class GroupNameAuthorityTests: GroupDirectoryTestCase {
@@ -116,6 +117,37 @@ final class GroupNameAuthorityTests: GroupDirectoryTestCase {
         XCTAssertEqual(restarted.report.status(of: stage.definition.anchor), .ready)
         XCTAssertEqual(restarted.stage.group.uuid, stage.group.uuid)
         XCTAssertEqual(restarted.stage.vault.uuid, stage.vault.uuid)
+    }
+
+    func testALedgerThatCannotBeReadOrVerifiedIsTheRefusalNotANameCollision() async throws {
+        let stage = try await startStage(create: false)
+        try await startNode([stage.definition])
+        let directory = try XCTUnwrap(directoryCellUUID)
+        let olderLedgerBytes = try XCTUnwrap(storage.storedBytes(uuid: directory))
+        let restarted = try await stageOnCurrentNode(
+            parties: stage.parties, definition: stage.definition, verifier: stage.verifier)
+        try await createGroupThroughTheGroupCell(restarted)
+        let goodBytes = try XCTUnwrap(storage.storedBytes(uuid: directory))
+        // The host's own mapping holds the group's stored cells, as the
+        // scaffold's does.
+        authority.map(FixtureGroup.cellName, FixtureGroup.vaultCellName)
+
+        func assertHeldAsTheLedgerRefusal(_ expected: GroupEntityRefusal, _ what: String, line: UInt = #line) async throws {
+            let asked = authority.asked.count
+            let report = try await startNode([stage.definition])
+            XCTAssertEqual(report.ledgerRefusal, expected, what, line: line)
+            XCTAssertEqual(report.status(of: stage.definition.anchor), .refused(expected), what, line: line)
+            XCTAssertEqual(authority.asked.count, asked, "\(what): the host's authority was asked", line: line)
+        }
+
+        try storage.flipByte(uuid: directory, at: 60)
+        try await assertHeldAsTheLedgerRefusal(.ledgerUnavailable, "a damaged ledger file")
+        storage.replaceStoredBytes(uuid: directory, with: olderLedgerBytes)
+        try await assertHeldAsTheLedgerRefusal(.ledgerInvalid, "a ledger cut back to an older head")
+
+        storage.replaceStoredBytes(uuid: directory, with: goodBytes)
+        let back = try await startNode([stage.definition])
+        XCTAssertEqual(back.status(of: stage.definition.anchor), .ready)
     }
 
     private func prepare(_ slug: String, _ displayName: String, founder: Identity) async throws -> Object {

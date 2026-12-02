@@ -229,14 +229,26 @@ extension GroupEntityHost {
         // identities, the resolver's names, and the table as it stands with
         // the ledger's names held. A start that passes this registers its
         // groups; what fails later is held as that group's refusal.
+        // The host's own name authority is asked only beside a ledger that
+        // was read, or that the node does not have yet: with a ledger that
+        // could not be read or did not verify, nobody can say which stored
+        // cells are the groups' own, and every group is held as the
+        // ledger's refusal (step 5) instead of as a name collision.
         var refusedEarly: [GroupAnchor: GroupEntityRefusal] = [:]
         for definition in definitions {
+            var askNameAuthority = false
             var cellsRecorded = false
-            if case .verified(let view) = held {
+            switch held {
+            case .verified(let view):
+                askNameAuthority = true
                 cellsRecorded = view.group(definition.anchor)?.cells != nil
+            case .absent:
+                askNameAuthority = true
+            case .unavailable, .invalid:
+                break
             }
             var fault = await configurationFault(of: definition)
-            if fault == nil {
+            if fault == nil, askNameAuthority {
                 fault = await nameAuthorityFault(of: definition.names, cellsRecorded: cellsRecorded)
             }
             if let code = fault {
@@ -397,8 +409,8 @@ extension GroupEntityHost {
     /// that the node ledger does not: a stored cell the ledger has no
     /// `cells` record for, which new cells would collide with. Answers the
     /// name-collision refusal, `definition_conflict`, also when the host's
-    /// authority does not answer: a name nobody can say is free is not
-    /// taken. A group whose cells the ledger records is the ledger's, and
+    /// authority does not answer: a name nobody can say is free is treated
+    /// as taken. A group whose cells the ledger records is the ledger's, and
     /// is not asked about. Without a host authority there is no fault.
     func nameAuthorityFault(of names: GroupNames, cellsRecorded: Bool) async -> GroupEntityRefusal? {
         guard cellsRecorded == false, adapters.additionalNameAuthority != nil else { return nil }
