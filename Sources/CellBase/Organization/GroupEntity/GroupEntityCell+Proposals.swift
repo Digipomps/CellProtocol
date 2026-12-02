@@ -206,6 +206,12 @@ extension GroupEntityCell {
         guard changed else {
             throw GroupEntityCellError.refused("nothing_to_amend")
         }
+        // Owners past the cap would compete for draft places with no way to
+        // free them (G7): a policy with more is refused, and no owner is
+        // dropped to make room.
+        guard owners.count <= Self.maximumOwners else {
+            throw GroupEntityCellError.refused("too_many_owners")
+        }
         guard Set(owners.map(\.publicKey)).count == owners.count else {
             throw GroupEntityCellError.refused("duplicate_owner_key")
         }
