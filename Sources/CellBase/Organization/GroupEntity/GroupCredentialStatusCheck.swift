@@ -203,7 +203,8 @@ public enum GroupCredentialStatusCheck {
     /// A check made earlier, at admission or at the start of the call, does
     /// not count: a revocation can land on the mirror while the call waits
     /// for anything else. Where the write itself can be synchronous, prefer
-    /// `performIfValid`, which closes the window entirely.
+    /// `performIfValid`, which closes the window entirely and runs the write
+    /// in the caller's own isolation.
     public static func check(
         _ credential: VCClaim,
         presentedBy requester: Identity,
@@ -267,25 +268,41 @@ public enum GroupCredentialStatusCheck {
 
     /// Checks the credential as `check(_:presentedBy:requirement:...)` does
     /// and runs `write` only when it is valid, with the status lookup and
-    /// `write` as one step on the registry: no status list can be accepted,
-    /// and so no revocation can land, between the decision and the end of
-    /// `write`. The clock for `validUntil` and for the mirror's age is read
-    /// inside that step.
+    /// `write` as one step: no status list can be accepted, and so no
+    /// revocation can land, between the decision and the end of `write`.
+    /// The clock for `validUntil` and for the mirror's age is read inside
+    /// that step.
     ///
-    /// `write` is synchronous and should be short: it runs on the registry,
-    /// and every other status lookup and every list waits for it. It must
-    /// not wait for anything that needs the registry.
+    /// `write` runs synchronously in the caller's own isolation: on the
+    /// caller's actor, or in the cell method that calls it. It can change
+    /// that actor's or cell's state directly:
+    ///
+    /// ```swift
+    /// actor StaffBook {
+    ///     var staff: Set<String> = []
+    ///     func add(_ id: String, credential: VCClaim, requester: Identity,
+    ///              requirement: GroupRoleRequirement) async throws {
+    ///         try await GroupCredentialStatusCheck.performIfValid(
+    ///             credential, presentedBy: requester, requirement: requirement
+    ///         ) { _ in self.staff.insert(id) }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// `write` should be short and must not wait for anything: every list
+    /// offered to `registry` meanwhile waits for it.
     ///
     /// Throws `GroupCredentialNotValid` with the decision when the
     /// credential is not valid; `write` was then not run. An error `write`
     /// throws is rethrown.
-    public static func performIfValid<T: Sendable>(
+    public static func performIfValid<T>(
         _ credential: VCClaim,
         presentedBy requester: Identity,
         requirement: GroupRoleRequirement,
         registry: CredentialStatusRegistry = .shared,
         maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge,
-        _ write: @Sendable (GroupCredentialStatus) throws -> T
+        isolation: isolated (any Actor)? = #isolation,
+        _ write: (GroupCredentialStatus) throws -> T
     ) async throws -> T {
         let held: Held
         switch await examine(
@@ -294,8 +311,10 @@ public enum GroupCredentialStatusCheck {
         case .failed(let status): throw GroupCredentialNotValid(status: status)
         case .held(let found): held = found
         }
+        // Back in the caller's isolation, with no await from here to the end
+        // of `write`.
         let anchor = requirement.anchor
-        return try await registry.withStatusDetail(
+        return try registry.withFencedStatusDetail(
             issuerDID: requirement.issuerDID, credentialID: credential.id, maximumAge: maximumAge
         ) { detail, instant in
             let status = held.decide(detail, anchor: anchor, at: instant)
