@@ -454,6 +454,58 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     private var persistedRevokedBefore: [String: TimeInterval] = [:]
     private let persistedAuthorizationLock = NSLock()
     private let runtimeReadinessCoordinator = CellRuntimeReadinessCoordinator()
+    private let owningResolverLock = NSLock()
+    private weak var owningResolverReference: CellResolver?
+
+    /// The resolver that hosts this Cell, or `nil` for a Cell no resolver
+    /// hosts. The reference is weak: a Cell never keeps its resolver alive.
+    /// It is process-local and is not encoded.
+    ///
+    /// The resolver sets it on every Cell it creates, loads or registers,
+    /// before it calls `ensureRuntimeReady()`. A Cell the resolver creates
+    /// from a resolve also sees it in `init(owner:)` after `super.init`. A
+    /// Cell the resolver loads from storage does not see it in
+    /// `init(from:)`: decoding may run on another thread, so the binding is
+    /// made when the decoded Cell comes back, still before
+    /// `ensureRuntimeReady()`.
+    ///
+    /// A Cell built outside a resolver has none until a resolver registers
+    /// it. If such a Cell makes itself runtime ready first, its bindings are
+    /// installed without a resolver, so bindings read this property when
+    /// they run instead of capturing it when they are installed.
+    ///
+    /// The binding is dropped when the registration that made it fails, and
+    /// when the resolver unregisters or evicts the Cell. A Cell registered
+    /// in two live resolvers stays with the first. Code that needs
+    /// resolver-owned state reads it here instead of
+    /// `CellBase.defaultCellResolver`.
+    public var owningResolver: CellResolver? {
+        owningResolverLock.lock()
+        defer { owningResolverLock.unlock() }
+        return owningResolverReference
+    }
+
+    /// Binds this Cell to `resolver` unless a live resolver already owns it.
+    /// Returns whether `resolver` is the owning resolver afterwards.
+    @discardableResult
+    func adoptOwningResolver(_ resolver: CellResolver) -> Bool {
+        owningResolverLock.lock()
+        defer { owningResolverLock.unlock() }
+        if let current = owningResolverReference {
+            return current === resolver
+        }
+        owningResolverReference = resolver
+        return true
+    }
+
+    /// Drops the binding if `resolver` is the one that holds it.
+    func releaseOwningResolver(_ resolver: CellResolver) {
+        owningResolverLock.lock()
+        defer { owningResolverLock.unlock() }
+        if owningResolverReference === resolver {
+            owningResolverReference = nil
+        }
+    }
     
     
     
@@ -465,6 +517,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         self.cellScopeInternal = .template
         self.persistancy = .ephemeral
         self.name = self.uuid
+        self.owningResolverReference = CellResolver.claimConstructingResolver(for: self)
     }
     
     public func doneInitializing() {
@@ -538,6 +591,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         self.cellScopeInternal = .template
         self.persistancy = .ephemeral
         self.name = self.uuid
+        self.owningResolverReference = CellResolver.claimConstructingResolver(for: self)
     }
     
     deinit {
@@ -600,7 +654,6 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         } else {
             name = String(describing: uuid)
         }
-        
     }
     
     open func encode(to encoder: Encoder) throws {
