@@ -1,4 +1,4 @@
-// swift-tools-version:5.8
+// swift-tools-version:5.9
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 
@@ -72,6 +72,14 @@ let package = Package(
             name: "DeviceIngressTransportProbe",
             dependencies: ["CellBase"],
             path: "Tests/DeviceIngressTransportProbe"
+        ),
+        // A production module: it takes no package access, so CellBase's
+        // package-level test host is out of its reach.
+        .target(
+            name: "GroupEntityProductionProbe",
+            dependencies: ["CellBase"],
+            path: "Tests/GroupEntityProductionProbe",
+            packageAccess: false
         ),
         .target(
             name: "DeviceIngressCompositionRootProbe",

@@ -1,4 +1,4 @@
-// swift-tools-version:5.8
+// swift-tools-version:5.9
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 
@@ -15,8 +15,8 @@ let package = Package(
         // Products define the executables and libraries a package produces, and make them visible to other packages.
         .library(name: "CellBase", targets: ["CellBase"]),
         // Test doubles for packages that test against CellBase. Not for production targets.
-        // Holds the in-memory CellStorage and the group entity's test-host initialiser. The
-        // accepting verifier planned for this product is added with the group cell.
+        // Holds the in-memory CellStorage, the group entity's test host (it alone names
+        // CellBase's package-level clocked initialiser) and the accepting verifier.
         .library(name: "CellBaseTestSupport", targets: ["CellBaseTestSupport"]),
         .library(name: "CellNearby", targets: ["CellNearby"]),
         .library(name: "CombineHelpers", targets: ["CombineHelpers"]),
@@ -87,7 +87,11 @@ let package = Package(
                     .target(name: "CodableHelpers"),
                     .product(name: "CFileUtils", package: "fileutils-c"),
                 ],
-                resources: [.copy("Resources/haven-localization.js"), .copy("Resources/haven-localization-NOTICES.txt")]),
+                resources: [.copy("Resources/haven-localization.js"), .copy("Resources/haven-localization-NOTICES.txt")],
+                // Production targets take no package access: CellBase's
+                // package-level test API (the group entity's clocked test
+                // host) is out of their reach.
+                packageAccess: false),
         .target(name: "CellVapor",
                 dependencies: [
                     .target(name: "CellBase"),
@@ -97,7 +101,8 @@ let package = Package(
                     .product(name: "NIOSSL", package: "swift-nio-ssl"),
                     .product(name: "NIOHTTP2", package: "swift-nio-http2"),
                     .product(name: "CFileUtils", package: "fileutils-c"),
-                ]),
+                ],
+                packageAccess: false),
         .target(
             name: "HavenCoreSchemas",
             path: "commons/schemas/haven.core/Sources/HavenCoreSchemas"

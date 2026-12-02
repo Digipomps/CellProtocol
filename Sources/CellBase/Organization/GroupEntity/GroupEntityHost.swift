@@ -111,13 +111,15 @@ public final class GroupEntityHost: @unchecked Sendable {
             clock: { Date() }, heartbeatInterval: Self.heartbeatInterval, isTestHost: false)
     }
 
-    /// The test host. Reached through `CellBaseTestSupport`, which is the
-    /// only place that names this initialiser. The clock is fixed here for
-    /// the life of the host, every state the host's cells serve carries
-    /// `testHost: true`, and a group that requires a non-exportable key is
-    /// refused.
-    @_spi(GroupEntityTesting)
-    public convenience init(
+    /// The test host. Package access: only targets of this package that
+    /// take package access reach it, and `CellBaseTestSupport` is the one
+    /// that names it. A module outside the package, or a target here built
+    /// without package access (the production targets), cannot construct a
+    /// host with a clock of its own, with or without an SPI import. The
+    /// clock is fixed here for the life of the host, every state the host's
+    /// cells serve carries `testHost: true`, and a group that requires a
+    /// non-exportable key is refused.
+    package convenience init(
         testingResolver resolver: CellResolver,
         identityVault: IdentityVaultProtocol,
         nodeOwner: Identity,
