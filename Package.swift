@@ -15,8 +15,8 @@ let package = Package(
         // Products define the executables and libraries a package produces, and make them visible to other packages.
         .library(name: "CellBase", targets: ["CellBase"]),
         // Test doubles for packages that test against CellBase. Not for production targets.
-        // Holds the in-memory CellStorage today. The accepting verifier and the test-host
-        // initialiser planned for this product are added with the CellBase types they need.
+        // Holds the in-memory CellStorage and the group entity's test-host initialiser. The
+        // accepting verifier planned for this product is added with the group cell.
         .library(name: "CellBaseTestSupport", targets: ["CellBaseTestSupport"]),
         .library(name: "CellNearby", targets: ["CellNearby"]),
         .library(name: "CombineHelpers", targets: ["CombineHelpers"]),
