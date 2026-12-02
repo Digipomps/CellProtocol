@@ -733,7 +733,7 @@ extension GroupEntityCell {
         var ruleCode: GroupMessageCode?
         if let covering = Self.rule(for: OrganizationActionClass.roleIssue, in: ledger.policy) {
             let requires = Self.requirementText(ruleID: covering.ruleID, in: ledger.policy, messages)
-            rule = messages.sentence(.newRoleRule, ["rule": covering.ruleID, "requires": requires.text])
+            rule = messages.sentence(.newRoleRule, ["rule": messages.ruleName(covering.ruleID), "requires": requires.text])
             ruleCode = .newRoleRule
         }
         return .object(GroupEntitySchema.object {
