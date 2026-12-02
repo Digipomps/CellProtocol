@@ -94,7 +94,7 @@ jobs:
           # Exercise security authorization under OpenCombine, independently of
           # the Apple Combine test run. These tests use only CellBase and fixtures.
           for suite in AgreementSecurityTests FileCryptoSecurityTests \
-            FeedAuthorizationRegistryTests ActiveFeedAuthorizationTests \
+            FeedAuthorizationRegistryTests ActiveFeedAuthorizationTests CellResolveOwnerPolicyTests \
             BridgeIdentityProofAuthorizationTests BridgeIdentityBoundaryTests \
             EphemeralIdentityVaultConcurrencyTests IdentityVaultBindingConcurrencyTests PublisherAsyncLifetimeTests BridgeDescriptionConcurrencyTests BridgePeerRecordLayerTests BridgePeerV3Tests BridgePeerFlowControlTests BridgeCanonicalKeyQuotaTests \
             BridgeResponseLifetimeTests BridgeFeedAndRPCOrderingTests BridgeFactoryLifetimeTests BridgeSigningLifetimeTests BridgeMuxSendLifetimeTests \
