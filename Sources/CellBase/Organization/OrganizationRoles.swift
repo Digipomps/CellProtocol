@@ -151,6 +151,38 @@ public enum CredentialStatusMirrorError: Error, Equatable, Sendable {
     case signatureInvalid
     case sequenceNotNewer(current: Int, offered: Int)
     case issuerMismatch
+    /// The list is older than the highest sequence this node has ever accepted
+    /// for the issuer. Raised also when no mirror is held, e.g. after a restart.
+    case sequenceBelowHighWaterMark(mark: Int, offered: Int)
+}
+
+/// What the mirror knows about one credential, for a consumer that must check
+/// right before a write. `decision` is the same value `status()` returns; the
+/// other fields describe the mirrored list and are nil when no mirror is held.
+public struct CredentialStatusDetail: Equatable, Sendable {
+    public var decision: CredentialStatusDecision
+    /// Sequence of the mirrored list.
+    public var sequence: Int?
+    /// When the mirror last accepted or was refreshed with that list.
+    public var refreshedAt: Date?
+    /// `now - refreshedAt` at the time of the lookup, in seconds.
+    public var age: TimeInterval?
+    /// `organizationAnchorID` of the mirrored list.
+    public var organizationAnchorID: String?
+
+    public init(
+        decision: CredentialStatusDecision,
+        sequence: Int? = nil,
+        refreshedAt: Date? = nil,
+        age: TimeInterval? = nil,
+        organizationAnchorID: String? = nil
+    ) {
+        self.decision = decision
+        self.sequence = sequence
+        self.refreshedAt = refreshedAt
+        self.age = age
+        self.organizationAnchorID = organizationAnchorID
+    }
 }
 
 /// The node's mirror of each issuer's latest status list. Checks are local.
@@ -164,15 +196,23 @@ public actor CredentialStatusRegistry {
         var refreshedAt: Date
     }
     private var mirrors: [String: Mirror] = [:]
+    /// Highest sequence ever accepted per issuer DID. Outlives the mirror when
+    /// the host saves it and restores it at construction.
+    private var marks: [String: Int] = [:]
 
     public init() {}
 
     /// Accepts a newer signed list, or refreshes the mirror time when the same
     /// list is offered again (the organization's "still current" heartbeat).
+    /// A list below the issuer's high-water mark is refused, mirror or not.
     public func accept(_ list: OrganizationRoleStatusList, now: Date = Date()) throws {
         guard list.signatureIsValid() else { throw CredentialStatusMirrorError.signatureInvalid }
+        let mark = marks[list.issuerDID]
         if let current = mirrors[list.issuerDID] {
             if current.list == list {
+                if let mark, list.sequence < mark {
+                    throw CredentialStatusMirrorError.sequenceBelowHighWaterMark(mark: mark, offered: list.sequence)
+                }
                 mirrors[list.issuerDID]?.refreshedAt = now
                 return
             }
@@ -180,7 +220,30 @@ public actor CredentialStatusRegistry {
                 throw CredentialStatusMirrorError.sequenceNotNewer(current: current.list.sequence, offered: list.sequence)
             }
         }
+        if let mark, list.sequence < mark {
+            throw CredentialStatusMirrorError.sequenceBelowHighWaterMark(mark: mark, offered: list.sequence)
+        }
         mirrors[list.issuerDID] = Mirror(list: list, refreshedAt: now)
+        marks[list.issuerDID] = max(mark ?? list.sequence, list.sequence)
+    }
+
+    /// Highest accepted sequence per issuer DID. The host saves this and hands
+    /// it back through `restoreHighWaterMarks(_:)` after a restart.
+    public func highWaterMarks() -> [String: Int] {
+        marks
+    }
+
+    /// Restores saved marks. A mark is only ever raised, never lowered. A held
+    /// mirror that is below a restored mark is dropped, so its issuer reads as
+    /// `unknown` until a list at or above the mark arrives.
+    public func restoreHighWaterMarks(_ restored: [String: Int]) {
+        for (issuerDID, sequence) in restored {
+            let mark = max(marks[issuerDID] ?? sequence, sequence)
+            marks[issuerDID] = mark
+            if let mirror = mirrors[issuerDID], mirror.list.sequence < mark {
+                mirrors[issuerDID] = nil
+            }
+        }
     }
 
     public func hasMirror(issuerDID: String) -> Bool {
@@ -193,12 +256,37 @@ public actor CredentialStatusRegistry {
         now: Date = Date(),
         maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge
     ) -> CredentialStatusDecision {
-        guard let mirror = mirrors[issuerDID] else { return .unknown }
-        guard now.timeIntervalSince(mirror.refreshedAt) <= maximumAge else { return .unknown }
-        return mirror.list.revokedCredentialIDs.contains(credentialID) ? .revoked : .valid
+        statusDetail(issuerDID: issuerDID, credentialID: credentialID, now: now, maximumAge: maximumAge).decision
+    }
+
+    /// Same decision as `status()`, with the facts of the mirrored list. Fails
+    /// closed the same way: `unknown` without a mirror or when it is too old.
+    /// A too-old mirror still reports its sequence, time and anchor.
+    public func statusDetail(
+        issuerDID: String,
+        credentialID: String,
+        now: Date = Date(),
+        maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge
+    ) -> CredentialStatusDetail {
+        guard let mirror = mirrors[issuerDID] else { return CredentialStatusDetail(decision: .unknown) }
+        let age = now.timeIntervalSince(mirror.refreshedAt)
+        let decision: CredentialStatusDecision
+        if age <= maximumAge {
+            decision = mirror.list.revokedCredentialIDs.contains(credentialID) ? .revoked : .valid
+        } else {
+            decision = .unknown
+        }
+        return CredentialStatusDetail(
+            decision: decision,
+            sequence: mirror.list.sequence,
+            refreshedAt: mirror.refreshedAt,
+            age: age,
+            organizationAnchorID: mirror.list.organizationAnchorID
+        )
     }
 
     public func clear() {
         mirrors.removeAll()
+        marks.removeAll()
     }
 }
