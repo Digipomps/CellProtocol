@@ -266,10 +266,17 @@ A `groupRole` condition has the fields `uuid`, `name`,
 out), `credentialKeypath` and `trustContextID`; every one but
 `credentialType` is required, or the Agreement does not decode
 (`undecodable`). It is checkable only when, in this order: the anchor is an
-anchor (`invalid_anchor`), the issuer is a `did:key:` (`issuer_not_did_key`),
-the role is not empty (`role_missing`), the keypath starts with `identity.`
-and names something after it (`keypath_not_requesters`), and the trust
-context is not empty after trimming white space (`trust_context_missing`).
+anchor (`invalid_anchor`); the issuer starts with `did:key:` and has at least
+one character after it, untrimmed (`issuer_not_did_key`: `did:key:` alone is
+refused); the role is not empty after trimming white space (`role_missing`:
+a role of white space only is refused); the keypath, after trimming white
+space at both ends, starts with `identity.` and has at least one character
+after it (`keypath_not_requesters`: ` identity.claims.x` is checkable,
+`identity.` alone is not); and the trust context is not empty after trimming
+white space (`trust_context_missing`). Trimming removes Unicode white space
+and newlines at both ends; it only decides the verdict and never changes the
+encoded field. The keypath read is the trimmed one; the role compared with
+`credentialSubject.role` is the field as written.
 The verdict is the first fault, else `valid`. A runtime that evaluates the
 condition meets it only when the presented role is good on the group's
 mirrored status list and the node's TrustedIssuers trusts the issuer for
