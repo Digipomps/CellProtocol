@@ -820,6 +820,17 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
     /// Call inside the gate.
     func startInsideGate(_ view: VaultView) {
         guard read({ $0.started }) == false, let bound = view.bound else { return }
+        // A log whose genesis names another seal, or that holds another
+        // group's proposals, is another group's log, whatever cell file it
+        // was found in: storage swapped under this group's UUID.
+        if read({ $0.localRefusal }) == nil,
+           Self.logBelongs(read { $0.log }, to: bound.definition) == false {
+            write {
+                if $0.localRefusal == nil {
+                    $0.localRefusal = .sealNotExpected
+                }
+            }
+        }
         switch view.phase {
         case .awaitingGenesis:
             // A log that says the group exists, beside a vault that says it
@@ -857,6 +868,23 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
                 "GroupEntityCell \(uuid) refused: \(refusal.rawValue)",
                 domain: .lifecycle
             )
+        }
+    }
+
+    /// Whether `log` can be the log of the group `definition` describes:
+    /// every genesis event names the seal the definition derives, and every
+    /// record is a proposal for this group or for its catalogue. A
+    /// definition with no seal to expect has an empty log.
+    static func logBelongs(_ log: GroupProposalLog, to definition: GroupDefinition) -> Bool {
+        let anchorID = definition.anchor.id
+        guard let expected = try? definition.expectedSealHash().base64EncodedString() else {
+            return log.events.isEmpty && log.records.isEmpty
+        }
+        for event in log.events where event.kind == GroupProposalEventKind.genesis {
+            guard event.detail == expected else { return false }
+        }
+        return log.records.allSatisfy {
+            $0.proposal.organizationAnchorID == anchorID || isCatalogue($0.proposal, anchorID: anchorID)
         }
     }
 
