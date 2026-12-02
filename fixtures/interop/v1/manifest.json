@@ -494,6 +494,84 @@
       "type" : "GroupDefinitionRefused"
     },
     {
+      "file" : "group.definition-validate.display-name-too-long.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.display-name-too-long",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.display-name-invisible.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.display-name-invisible",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.display-name-too-new.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.display-name-too-new",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.display-name-joiner-first.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.display-name-joiner-first",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.role-id-joiner.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.role-id-joiner",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.null-genesis-window.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.null-genesis-window",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.null-roles.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.null-roles",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.time-zone-abbreviation.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.time-zone-abbreviation",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.time-zone-unknown.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.time-zone-unknown",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.missing-placeholder.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.missing-placeholder",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.key-note-too-short.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.key-note-too-short",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.display-name-longest.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.display-name-longest",
+      "type" : "GroupDefinition"
+    },
+    {
+      "file" : "group.definition-validate.display-name-joiners.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.display-name-joiners",
+      "type" : "GroupDefinition"
+    },
+    {
       "file" : "group.definition-hash.json",
       "flow" : "group",
       "id" : "group.definition-hash",
@@ -611,6 +689,24 @@
       "file" : "group.name-folding.compatibility-capitals.json",
       "flow" : "group",
       "id" : "group.name-folding.compatibility-capitals",
+      "type" : "GroupDisplayName"
+    },
+    {
+      "file" : "group.name-folding.sharp-s.json",
+      "flow" : "group",
+      "id" : "group.name-folding.sharp-s",
+      "type" : "GroupDisplayName"
+    },
+    {
+      "file" : "group.name-folding.dotless-i.json",
+      "flow" : "group",
+      "id" : "group.name-folding.dotless-i",
+      "type" : "GroupDisplayName"
+    },
+    {
+      "file" : "group.name-folding.joiners.json",
+      "flow" : "group",
+      "id" : "group.name-folding.joiners",
       "type" : "GroupDisplayName"
     },
     {

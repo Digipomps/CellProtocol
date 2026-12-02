@@ -133,16 +133,48 @@ Rules another implementation must match:
   descriptor). `keyCustody` is required. `names`, `messages` and
   `genesisOpenUntil` may be left out; the canonical bytes then carry the
   derived names (`Group-<slug>`, `GroupVault-<slug>`) and `"messages":{}`.
+- JSON `null` is never read as a key left out: a definition that holds a
+  `null` anywhere is refused with `null_value`, as a file and as a record.
+  A writer leaves the key out.
 - An anchor is `entity:<slug>`, the slug 3 to 48 of `a-z0-9-`, starting and
   ending with a letter or digit. A cell name is 3 to 64 ASCII characters, a
   letter first, then letters, digits, `-` or `_`; the two names differ when
   lower-cased and neither is `groups`.
-- Display names are folded with NFKC, lower case, final sigma (U+03C2)
-  written as sigma (U+03C3), NFKC again, then every run of Unicode white space
-  becomes one space and the ends are trimmed.
+- Every length limit is a number of Unicode scalars (code points): Python
+  `len`, Go `utf8.RuneCountInString`. Not grapheme clusters and not UTF-16
+  units. The limits are in `group.contract.json` under `textRules.limits`.
+- A text is refused when it holds a scalar of general category Cc, Cf, Zl,
+  Zp, Cs, Co or Cn, a scalar assigned after Unicode 15.0 (so a runtime with
+  newer tables refuses what one with 15.0 tables cannot know), or a scalar in
+  `textRules.invisibleRangesHex` (Default_Ignorable_Code_Point as of 15.0 and
+  U+2800). One exception, for text a person reads (display name, role label,
+  sentence) and never for an identifier (role id, credential type, purpose
+  prefix, key uuid, separator): U+200C, U+200D and U+FE0F are let through
+  when they are not first, do not follow white space and do not follow
+  themselves.
+- Display names are folded with NFKC, lower case, upper case, lower case
+  (full, context-free mappings), final sigma (U+03C2) written as sigma
+  (U+03C3), NFKC again, U+200C, U+200D and U+FE0F taken out, then every run
+  of Unicode white space becomes one space and the ends are trimmed. In
+  Python: `normalize("NFKC", normalize("NFKC", s).lower().upper().lower().replace("ς", "σ"))`.
+- `textRules.tableSHA256Hex` pins both rules over all of Unicode: one line
+  per scalar that text may hold (the three joiners included), in code point
+  order, `<scalar hex>;<the scalars of its fold in hex, one space between>\n`,
+  hex in lower case without padding; the value is the SHA-256 of the lines.
+  The value in the contract was reproduced with Python's `unicodedata`
+  (Unicode 15.1 with the 15.1 additions taken out) before it was committed.
+- A time zone is `UTC` or an IANA name of two or three parts (`Area/Location`)
+  in ASCII letters, digits, `_`, `+` and `-`, at most 64 long, that the
+  runtime's time zone database has. Abbreviations and offsets are refused.
+- A sentence uses only the placeholders its code has and all of
+  `requiredPlaceholders`; `key.note.software` holds at least
+  `textRules.limits.keyNoteLetters` alphabetic scalars. A date pattern holds
+  only `dMy.-/` and space (with `Hm:` for `format.day-month-time`); a
+  separator is 1 to 8 scalars and may be white space.
 - The approval challenge binds the nonce the group cell issued. A nonce is
   32 random bytes, used once, valid at most 120 seconds and kept in memory
-  only.
+  only. One approver holds at most 16 at a time; asking for one more drops
+  that approver's oldest.
 
 The ledger cases (`group.ledger-record`, `group.ledger-verdict`) come with the
 node ledger; the directory cell's part of `group.contract` comes with that cell.

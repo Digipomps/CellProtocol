@@ -131,10 +131,41 @@ extension InteropFixturesV1Tests {
                 "domainSeparator": GroupApprovalChallenge.domainSeparator,
                 "maximumAgeSeconds": Int(GroupApprovalChallenge.maximumAge),
                 "nonceLength": GroupApprovalChallenge.nonceLength,
+                "maximumOutstanding": GroupApprovalNonceBook.maximumOutstanding,
+                "maximumOutstandingPerApprover": GroupApprovalNonceBook.maximumOutstandingPerApprover,
             ] as [String: Any],
             "messageCodes": Dictionary(uniqueKeysWithValues: GroupMessageCode.allCases.map {
-                ($0.rawValue, ["placeholders": $0.placeholders.sorted(), "neutralEnglish": $0.neutralEnglish] as [String: Any])
+                ($0.rawValue, [
+                    "placeholders": $0.placeholders.sorted(),
+                    "requiredPlaceholders": $0.requiredPlaceholders.sorted(),
+                    "kind": $0.isDatePattern ? "date-pattern" : ($0.isSeparator ? "separator" : "sentence"),
+                    "neutralEnglish": $0.neutralEnglish,
+                ] as [String: Any])
             }),
+            "textRules": [
+                "lengthUnit": "unicode-scalar",
+                "maximumUnicodeAge": "\(GroupNameRules.maximumUnicodeAge.major).\(GroupNameRules.maximumUnicodeAge.minor)",
+                "refusedGeneralCategories": ["Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"],
+                "invisibleRangesHex": GroupNameRules.invisibleRanges.map {
+                    [String($0.lowerBound, radix: 16), String($0.upperBound, radix: 16)]
+                },
+                "joinersHex": GroupNameRules.joiners.sorted().map { String($0, radix: 16) },
+                "tableSHA256Hex": GroupTextRulesDigest.computed,
+                "limits": [
+                    "displayName": GroupDefinition.maximumDisplayNameLength,
+                    "credentialType": GroupDefinition.maximumCredentialTypeLength,
+                    "purposePrefix": GroupDefinition.maximumPurposePrefixLength,
+                    "keyUUID": GroupDefinition.maximumKeyUUIDLength,
+                    "timeZoneID": GroupDefinition.maximumTimeZoneIDLength,
+                    "founders": GroupDefinition.maximumFounders,
+                    "roles": GroupRoleCatalogue.maximumRoles,
+                    "roleID": GroupRoleCatalogue.maximumIDLength,
+                    "roleLabel": GroupRoleCatalogue.maximumLabelLength,
+                    "sentence": GroupMessageTable.maximumSentenceLength,
+                    "separator": GroupMessageTable.maximumSeparatorLength,
+                    "keyNoteLetters": GroupMessageTable.minimumKeyNoteLetters,
+                ] as [String: Any],
+            ] as [String: Any],
             "proposalEventKinds": GroupProposalEventKind.all.sorted(),
         ]
     }
@@ -211,6 +242,28 @@ extension InteropFixturesV1Tests {
              { $0["messages"] = ["owner.since": "since {when}"] }),
             ("catalogue-duplicate-role", "One role id twice in a closed catalogue.",
              { $0["initialRoles"] = ["mode": "closed", "roles": [["id": "a", "label": "A"], ["id": "a", "label": "B"]]] as [String: Any] }),
+            ("display-name-too-long", "One letter with 120 combining marks: one character to a reader, 121 code points. Lengths are counted in code points.",
+             { $0["displayName"] = "x" + String(repeating: "\u{0301}", count: 120) }),
+            ("display-name-invisible", "A Hangul filler (U+3164) after the name: it shows nothing, and is neither white space nor a format character.",
+             { $0["displayName"] = "Interop Group\u{3164}" }),
+            ("display-name-too-new", "A character assigned in Unicode 16.0 (U+1FADC). Refused by a runtime that knows it and by one that does not.",
+             { $0["displayName"] = "Interop Group \u{1FADC}" }),
+            ("display-name-joiner-first", "A zero width joiner that joins nothing.",
+             { $0["displayName"] = "\u{200D}Interop Group" }),
+            ("role-id-joiner", "A role id is an identifier: no joiner in it.",
+             { $0["initialRoles"] = ["mode": "closed", "roles": [["id": "stu\u{200C}dent", "label": "Student"]]] as [String: Any] }),
+            ("null-genesis-window", "JSON null is not read as a key left out.",
+             { $0["genesisOpenUntil"] = NSNull() }),
+            ("null-roles", "An open catalogue with roles set to null.",
+             { $0["initialRoles"] = ["mode": "open", "roles": NSNull()] as [String: Any] }),
+            ("time-zone-abbreviation", "A time zone is UTC or an IANA name with an area and a location. An abbreviation is refused whether or not the runtime knows it.",
+             { $0["timeZoneID"] = "PST" }),
+            ("time-zone-unknown", "A well-formed name the time zone database does not have.",
+             { $0["timeZoneID"] = "Europe/Atlantis" }),
+            ("missing-placeholder", "A preview that names neither who gets the role nor which role.",
+             { $0["messages"] = ["new-role.preview": "Confirm routine renewal."] }),
+            ("key-note-too-short", "The software-key note worded as a full stop.",
+             { $0["messages"] = ["key.note.software": "."] }),
         ]
         for (name, text, change) in refused {
             var object = fileObject
@@ -218,6 +271,23 @@ extension InteropFixturesV1Tests {
             let data = try groupJSON(object)
             cases.append(groupCase("group.definition-validate.\(name)", type: "GroupDefinitionRefused",
                 description: text, encoded: data, canonical: data, verdict: groupDefinitionVerdict(data)))
+        }
+
+        // The longest display name, and one written with joiners.
+        for (name, text, displayName) in [
+            ("display-name-longest", "One letter with 119 combining marks: 120 code points, the limit.",
+             "x" + String(repeating: "\u{0301}", count: 119)),
+            ("display-name-joiners", "A name with a zero width non-joiner inside a word and an emoji with its variation selector. Both are kept in the name and left out of the folded name.",
+             "\u{0645}\u{06CC}\u{200C}\u{062F}\u{0647}\u{062F} \u{2764}\u{FE0F}"),
+        ] {
+            var object = fileObject
+            object["displayName"] = displayName
+            let data = try groupJSON(object)
+            let named = try GroupDefinition.decode(data)
+            cases.append(groupCase("group.definition-validate.\(name)", type: "GroupDefinition",
+                description: text, encoded: data, canonical: try named.canonicalFileData(),
+                verdict: groupDefinitionVerdict(data),
+                related: ["foldedDisplayName": named.foldedDisplayName]))
         }
 
         cases.append(groupCase("group.definition-hash", type: "GroupDefinitionHashInput",
@@ -314,6 +384,9 @@ extension InteropFixturesV1Tests {
             ("composed", "A letter and a combining mark become one letter; a ligature becomes its letters.", "A\u{030A}pen ﬁre"),
             ("final-sigma", "A word-final sigma is written as sigma.", "ΟΔΟΣ οδος"),
             ("compatibility-capitals", "A compatibility form that holds capitals (TEL, MHz) is taken apart first and lower-cased after.", "\u{2121} \u{3392}"),
+            ("sharp-s", "Lower case, upper case, lower case: sharp s, capital sharp s and SS are the same.", "Straße STRASSE \u{1E9E}"),
+            ("dotless-i", "Dotless i becomes i on the way through upper case; a dotted capital I keeps its dot.", "\u{0131} I \u{0130}"),
+            ("joiners", "The zero width non-joiner, the zero width joiner and the emoji variation selector are left out.", "Sty\u{200C}ret a\u{200D}b \u{2764}\u{FE0F}"),
         ] {
             let data = try groupJSON(["displayName": input])
             cases.append(groupCase("group.name-folding.\(name)", type: "GroupDisplayName", description: text,
