@@ -729,6 +729,106 @@ public class CellResolver: CellResolverProtocol {
         return true
     }
 
+    /// Writes the current state of a declared-persistent Cell, reloads it
+    /// through storage and compares the digest of the reloaded snapshot with
+    /// the digest of the live Cell.
+    ///
+    /// Unlike `persistCellSnapshot`, a write that failed, was dropped or came
+    /// back different is never reported as stored: every such case throws a
+    /// `CellPersistVerificationError`. The encode, the read-back and both
+    /// digests run through `LargeStackCoding`.
+    ///
+    /// The digest of the live Cell is taken before the write. A Cell that is
+    /// mutated while the write is in flight fails with `.digestMismatch`; the
+    /// mutation owner decides whether to retry.
+    ///
+    /// The reloaded instance is only used for the comparison. It is not made
+    /// runtime-ready, not registered and not handed out.
+    ///
+    /// - Returns: The verified digest of the stored snapshot.
+    @discardableResult
+    public func persistCellSnapshotVerified(_ cell: Emit) async throws -> Data {
+        guard cell.persistancy == .persistant else {
+            throw CellPersistVerificationError.cellNotPersistent
+        }
+        guard let verifiable = cell as? VerifiablePersistedState else {
+            throw CellPersistVerificationError.cellNotVerifiable
+        }
+        guard let codableEmit = cell as? Codable else {
+            throw CellPersistVerificationError.cellNotCodable
+        }
+        do {
+            _ = try await prepareCellForRuntime(cell)
+        } catch {
+            CellBase.diagnosticLog(
+                "Refused to persist Cell \(cell.uuid) before runtime readiness: \(error)",
+                domain: .lifecycle
+            )
+            throw CellPersistVerificationError.runtimeNotReady(String(describing: error))
+        }
+        guard let tcUtility = self.tcUtility else {
+            throw CellPersistVerificationError.storageNotConfigured
+        }
+        let uuid = cell.uuid
+        let typeName = typeNameFromRuntime(type(of: cell))
+        await ensurePersistedCellMasterKeyLoaded()
+        let writeOptions = persistenceWriteOptions(for: cell, fallbackOwnerIdentityUUID: nil)
+
+        let expectedDigest: Data
+        do {
+            expectedDigest = try LargeStackCoding.run { try verifiable.persistedStateDigest() }
+        } catch {
+            throw CellPersistVerificationError.digestFailed(String(describing: error))
+        }
+
+        do {
+            try LargeStackCoding.run {
+                try tcUtility.storeTypedCellOrThrow(
+                    cellName: typeName,
+                    cell: codableEmit,
+                    uuid: uuid,
+                    options: writeOptions
+                )
+            }
+        } catch {
+            throw CellPersistVerificationError.writeFailed(String(describing: error))
+        }
+
+        let reloaded = try LargeStackCoding.run {
+            tcUtility.loadTypedEmitCellResult(with: uuid)
+        }
+        let storedCell: Emit
+        switch reloaded {
+        case .loaded(let loaded):
+            storedCell = loaded
+        case .missing:
+            throw CellPersistVerificationError.readBackMissing
+        case .unavailable:
+            throw CellPersistVerificationError.readBackUnavailable
+        }
+        guard let storedVerifiable = storedCell as? VerifiablePersistedState else {
+            throw CellPersistVerificationError.readBackNotVerifiable
+        }
+        let storedDigest: Data
+        do {
+            storedDigest = try LargeStackCoding.run { try storedVerifiable.persistedStateDigest() }
+        } catch {
+            throw CellPersistVerificationError.readBackDigestFailed(String(describing: error))
+        }
+        guard storedDigest == expectedDigest else {
+            CellBase.diagnosticLog(
+                "Persisted snapshot of Cell \(uuid) does not match the state that was written",
+                domain: .lifecycle
+            )
+            throw CellPersistVerificationError.digestMismatch(
+                expected: expectedDigest,
+                stored: storedDigest
+            )
+        }
+        await lifecycleTracker.touchPersistedCell(uuid: uuid)
+        return expectedDigest
+    }
+
     private func deletePersistedCellData(uuid: String) -> Bool {
         guard let documentRootPath = CellBase.documentRootPath else {
             return false
