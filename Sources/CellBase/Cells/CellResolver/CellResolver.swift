@@ -736,7 +736,7 @@ public class CellResolver: CellResolverProtocol {
     /// Unlike `persistCellSnapshot`, a write that failed, was dropped or came
     /// back different is never reported as stored: every such case throws a
     /// `CellPersistVerificationError`. The encode, the read-back and both
-    /// digests run through `LargeStackCoding`.
+    /// digests run through `CellLargeStackCoding`.
     ///
     /// The digest of the live Cell is taken before the write. A Cell that is
     /// mutated while the write is in flight fails with `.digestMismatch`; the
@@ -776,13 +776,13 @@ public class CellResolver: CellResolverProtocol {
 
         let expectedDigest: Data
         do {
-            expectedDigest = try LargeStackCoding.run { try verifiable.persistedStateDigest() }
+            expectedDigest = try CellLargeStackCoding.run { try verifiable.persistedStateDigest() }
         } catch {
             throw CellPersistVerificationError.digestFailed(String(describing: error))
         }
 
         do {
-            try LargeStackCoding.run {
+            try CellLargeStackCoding.run {
                 try tcUtility.storeTypedCellOrThrow(
                     cellName: typeName,
                     cell: codableEmit,
@@ -794,7 +794,7 @@ public class CellResolver: CellResolverProtocol {
             throw CellPersistVerificationError.writeFailed(String(describing: error))
         }
 
-        let reloaded = try LargeStackCoding.run {
+        let reloaded = try CellLargeStackCoding.run {
             tcUtility.loadTypedEmitCellResult(with: uuid)
         }
         let storedCell: Emit
@@ -811,7 +811,7 @@ public class CellResolver: CellResolverProtocol {
         }
         let storedDigest: Data
         do {
-            storedDigest = try LargeStackCoding.run { try storedVerifiable.persistedStateDigest() }
+            storedDigest = try CellLargeStackCoding.run { try storedVerifiable.persistedStateDigest() }
         } catch {
             throw CellPersistVerificationError.readBackDigestFailed(String(describing: error))
         }
