@@ -15,7 +15,13 @@ import XCTest
 //   ledger unavailable is not empty       testLedgerUnavailableIsNotEmpty
 //   recorded cell, file gone, window open testRecordedCellWhoseFileIsGone...
 //   receipt                               testReceipt...
-//   one writer                            testConcurrentAppends..., testARecordCountsOnlyAfterItIsStored
+//   one writer                            testConcurrentAppends..., testARecordCountsOnlyAfterItIsStored,
+//                                         testASecondWriter..., testAWriteWhoseOutcomeIsNotKnown...
+//   a ledger group needs its record       testCellsOfALedgerGroupNeedItsDefinitionInTheLedger
+//   a definition this build cannot read   testADefinitionThisBuildDoesNotAccept...
+//   time never moves back                 testTimeNeverMovesBackAlongTheChain
+//   plan and append agree                 testStartPlanGivesGenesisOnlyWhereTheLedgerTakesTheCells
+//   a creator's limit                     testWhatCountsAgainstACreatorsLimit
 final class GroupLedgerTests: GroupEntityPureTestCase {
 
     let node = GroupLedgerTestNode("node-owner", uuid: "0D9A0000-0000-4000-8000-00000000A0DE")
@@ -318,10 +324,7 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
             ("a time that is not one", 2, { $0["createdAt"] = "yesterday" }),
             ("an actor without a key", 2, { var actor = $0["actor"] as! [String: Any]; actor["publicKey"] = ""; $0["actor"] = actor }),
             ("declared without its definition", 3, { $0["definition"] = nil }),
-            ("declared with another group's definition", 3, { $0["definition"] = otherBytes.base64EncodedString() }),
-            ("declared with a definition that is not canonical", 3, {
-                let bytes = Data(base64Encoded: $0["definition"] as! String)!
-                $0["definition"] = (Data(" ".utf8) + bytes).base64EncodedString() }),
+            ("declared with an empty definition", 3, { $0["definition"] = "" }),
             ("declared with another definition hash", 3, { $0["definitionHash"] = Data(repeating: 7, count: 32).base64EncodedString() }),
             ("declared with another seal hash", 3, { $0["sealHash"] = Data(repeating: 7, count: 32).base64EncodedString() }),
             ("declared with an expiry", 3, { $0["expiresAt"] = "2026-12-02T12:05:00Z" }),
@@ -337,6 +340,30 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
             XCTAssertTrue(forged.head.signatureIsValid(), what)
             XCTAssertEqual(verdict(forged), .malformedRecord, what)
             XCTAssertEqual(forged.read(nodeKey: node.descriptor), .invalid(.malformedRecord), what)
+        }
+
+        // Definition bytes that are not the record's definition (another
+        // group's, or not canonical) do not make the ledger malformed: the
+        // chain binds the bytes, and whether a build accepts them is that
+        // group's matter. The group is unreadable and nothing else changes.
+        let notTheRecords: [(String, (inout [String: Any]) -> Void)] = [
+            ("declared with another group's definition", { $0["definition"] = otherBytes.base64EncodedString() }),
+            ("declared with a definition that is not canonical", {
+                let bytes = Data(base64Encoded: $0["definition"] as! String)!
+                $0["definition"] = (Data(" ".utf8) + bytes).base64EncodedString() }),
+        ]
+        for (what, change) in notTheRecords {
+            var records = ledger.records
+            records[3] = try GroupLedgerForge.altered(records[3], change)
+            let forged = try GroupLedgerForge.chained(records, signer: node)
+            XCTAssertEqual(verdict(forged), .valid, what)
+            let read = try view(forged)
+            XCTAssertEqual(read.group(declared.anchor)?.isUnreadable, true, what)
+            XCTAssertNil(read.group(declared.anchor)?.declaration?.definition, what)
+            XCTAssertThrowsError(try forged.records[3].recordedDefinition(), what)
+            XCTAssertEqual(GroupStartPlan(definition: declared, ledger: .verified(read), now: t0.addingTimeInterval(6)).step,
+                           .refuse(.definitionConflict), what)
+            XCTAssertEqual(read.group(definition.anchor)?.cells?.groupCellUUID, groupCell, what)
         }
 
         // The longest window and the longest reservation are taken.
@@ -515,19 +542,19 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
         var records = ledger.records
         records[0] = try GroupLedgerForge.altered(records[0]) { $0["vaultCellUUID"] = "5C0FFA1D-0000-4000-8000-0000000000FF" }
         let tampered = GroupLedger(records: records, head: ledger.head)
-        XCTAssertThrowsError(try tampered.prepare(stop, actor: node.descriptor, nodeKey: node.descriptor, now: t0)) {
+        XCTAssertThrowsError(try tampered.prepare(stop, actor: node.descriptor, nodeKey: node.descriptor, now: t0.addingTimeInterval(3))) {
             XCTAssertEqual($0 as? GroupLedgerError, .notValid(.brokenChain))
         }
-        XCTAssertThrowsError(try ledger.prepare(stop, actor: node.descriptor, nodeKey: mallory.descriptor, now: t0)) {
+        XCTAssertThrowsError(try ledger.prepare(stop, actor: node.descriptor, nodeKey: mallory.descriptor, now: t0.addingTimeInterval(3))) {
             XCTAssertEqual($0 as? GroupLedgerError, .notValid(.unknownNodeKey))
         }
         let newer = try append(ledger, stop, at: 3)
         XCTAssertThrowsError(try ledger.prepare(
-            stop, actor: node.descriptor, nodeKey: node.descriptor, knownHeads: [newer.head], now: t0)
+            stop, actor: node.descriptor, nodeKey: node.descriptor, knownHeads: [newer.head], now: t0.addingTimeInterval(3))
         ) { XCTAssertEqual($0 as? GroupLedgerError, .notValid(.sequenceRegression)) }
 
         // The new head is taken only under the node key's signature.
-        let prepared = try ledger.prepare(stop, actor: node.descriptor, nodeKey: node.descriptor, now: t0)
+        let prepared = try ledger.prepare(stop, actor: node.descriptor, nodeKey: node.descriptor, now: t0.addingTimeInterval(3))
         XCTAssertThrowsError(try ledger.committing(prepared, signature: mallory.sign(prepared.signingData))) {
             XCTAssertEqual($0 as? GroupLedgerError, .signatureRefused)
         }
@@ -723,6 +750,327 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
         XCTAssertEqual(plan(reserved, released, at: t0.addingTimeInterval(7)).step, .refuse(.notRegistered))
     }
 
+    // MARK: A ledger group needs its record
+
+    func testCellsOfALedgerGroupNeedItsDefinitionInTheLedger() async throws {
+        let created = try await ledgerDefinition()
+        let creator = try descriptor(try await identity("founder:another-group"))
+        let empty = try GroupLedgerForge.empty(node)
+        let cells = GroupLedgerEntry.cells(of: created, groupCellUUID: groupCell, vaultCellUUID: vaultCell)
+
+        // A ledger definition the ledger never held: nothing is founded on it.
+        assertRefused(.notReserved, empty, cells)
+        assertRefused(.notReserved, empty, .genesisOpened(for: created))
+        assertRefused(.notReserved, empty, .active(created))
+
+        // The reservation was released (it ran out, or was cancelled) while
+        // the creator's confirmation was on its way.
+        let reserved = try append(empty, .reserved(created), actor: creator)
+        let released = try append(reserved, .released(created.anchor), at: 5)
+        assertRefused(.notReserved, released, cells, at: 6)
+        assertRefused(.notReserved, released, .genesisOpened(for: created), at: 6)
+        assertRefused(.notReserved, released, .active(created), at: 6)
+        // The names it let go are someone else's to take, and stay theirs.
+        let taken = try append(released, .reserved(try await ledgerDefinition(slug: "third-group", displayName: "Another group")), at: 6)
+        assertRefused(.notReserved, taken, cells, at: 7)
+        // While reserved, the same record is taken.
+        XCTAssertEqual(verdict(try append(reserved, cells, at: 5)), .valid)
+
+        // The same through the one gate a host has: release first, then the
+        // confirmation's cells.
+        let node = self.node
+        let book = try GroupLedgerBook(opening: reserved, nodeKey: node.descriptor, sign: { node.sign($0) }, store: { _, _ in })
+        try await book.append(.released(created.anchor), actor: node.descriptor, now: t0.addingTimeInterval(5))
+        do {
+            try await book.append(cells, actor: creator, now: t0.addingTimeInterval(5))
+            XCTFail("cells recorded for a released reservation")
+        } catch {
+            XCTAssertEqual(error as? GroupLedgerError, .refused(.notReserved))
+        }
+        guard case .verified(let after) = await book.reading else { return XCTFail("the book's ledger does not verify") }
+        XCTAssertNil(after.group(created.anchor)?.cells)
+
+        // A declared group cannot get round its window by being undeclared.
+        let declared = try append(empty, .declared(created))
+        assertRefused(.genesisClosed, declared, cells, at: 1)
+        // A group from a start-time file needs no record of its definition.
+        let file = try await pinned()
+        XCTAssertEqual(verdict(try append(empty, .cells(of: file, groupCellUUID: groupCell, vaultCellUUID: vaultCell))), .valid)
+    }
+
+    // MARK: A definition this build does not accept
+
+    /// A declared record as an older or other build wrote it: the time zone
+    /// is one this runtime does not have. The record's hashes are the ones
+    /// that build recorded.
+    private func writtenByAnotherBuild(_ record: GroupLedgerRecord) throws -> GroupLedgerRecord {
+        try GroupLedgerForge.altered(record) {
+            var definition = try! JSONSerialization.jsonObject(
+                with: Data(base64Encoded: $0["definition"] as! String)!) as! [String: Any]
+            definition["timeZoneID"] = "Mars/Olympus_Mons"
+            $0["definition"] = try! JSONSerialization.data(withJSONObject: definition, options: [.sortedKeys]).base64EncodedString()
+        }
+    }
+
+    func testADefinitionThisBuildDoesNotAcceptRefusesOnlyItsOwnGroup() async throws {
+        let definition = try await pinned()
+        let second = try await ledgerDefinition()
+        let third = try await ledgerDefinition(slug: "third-group", displayName: "Third group")
+        let fourth = try await ledgerDefinition(slug: "fourth-group", displayName: "Fourth group")
+        var ledger = try founded(definition)
+        ledger = try append(ledger, .declared(second), at: 3)
+        ledger = try append(ledger, .genesisOpened(for: second), at: 4)
+        ledger = try append(ledger, .declared(third), at: 5)
+        ledger = try append(ledger, .reserved(fourth), at: 6)
+
+        var records = ledger.records
+        records[2] = try writtenByAnotherBuild(records[2])
+        XCTAssertThrowsError(try GroupDefinition.decodeRecorded(try XCTUnwrap(records[2].definition))) {
+            XCTAssertEqual($0 as? GroupDefinitionError, .invalidTimeZone)
+        }
+        let drifted = try GroupLedgerForge.chained(records, signer: node)
+
+        // The chain and the signature bind the bytes, so the ledger verifies.
+        XCTAssertEqual(verdict(drifted), .valid)
+        XCTAssertEqual(drifted.read(nodeKey: node.descriptor).refusal, nil)
+        let read = try view(drifted)
+        // Only that group is refused.
+        let unreadable = try XCTUnwrap(read.group(second.anchor))
+        XCTAssertTrue(unreadable.isUnreadable)
+        XCTAssertTrue(unreadable.holdsNames)
+        XCTAssertNil(unreadable.declaration?.definition)
+        XCTAssertEqual(unreadable.declaration?.definitionHash, try second.definitionHash(), "the hashes as recorded")
+        func plan(_ definition: GroupDefinition) -> GroupStartPlan.Step {
+            GroupStartPlan(definition: definition, ledger: .verified(read), now: t0.addingTimeInterval(10)).step
+        }
+        XCTAssertEqual(plan(second), .refuse(.definitionConflict))
+        XCTAssertEqual(plan(try second.with(trust: .pinned(genesisOpenUntil: FixtureGroup.genesisOpenUntil))), .refuse(.definitionConflict))
+        XCTAssertEqual(plan(definition), .restore(groupCellUUID: groupCell, vaultCellUUID: vaultCell))
+        XCTAssertEqual(plan(third), .notFounded)
+        XCTAssertEqual(read.group(third.anchor)?.isUnreadable, false)
+        XCTAssertEqual(read.group(third.anchor)?.declaration?.definition, third)
+
+        // The ledger can still be written: the other groups, and a stop or
+        // an abandonment of the unreadable one.
+        XCTAssertEqual(verdict(try append(drifted, .stopped(definition.anchor, reason: stopReason), at: 10)), .valid)
+        XCTAssertEqual(verdict(try append(drifted, .genesisOpened(for: third), at: 10)), .valid)
+        XCTAssertEqual(verdict(try append(drifted, .stopped(second.anchor, reason: stopReason), at: 10)), .valid)
+        let other = "5C0FFA1D-0000-4000-8000-000000000003"
+        let last = "5C0FFA1D-0000-4000-8000-000000000004"
+        XCTAssertEqual(verdict(try append(drifted, .cells(of: fourth, groupCellUUID: other, vaultCellUUID: last), at: 10)), .valid)
+        // Nothing is founded on it, although its window is open.
+        assertRefused(.definitionUnreadable, drifted, .cells(of: second, groupCellUUID: other, vaultCellUUID: last), at: 10)
+        assertRefused(.definitionUnreadable, drifted, .genesisOpened(for: second), at: 10)
+        assertRefused(.definitionUnreadable, drifted, .declared(second), at: 10)
+        // What names and keys it holds cannot be read, so no new definition
+        // is taken while it holds them.
+        let fifth = try await ledgerDefinition(slug: "fifth-group", displayName: "Fifth group")
+        assertRefused(.definitionUnreadable, drifted, .declared(fifth), at: 10)
+        assertRefused(.definitionUnreadable, drifted, .reserved(fifth), at: 10)
+        let abandoned = try append(drifted, .abandoned(second.anchor), at: 10)
+        assertRefused(.definitionUnreadable, abandoned, .declared(fifth), at: 11)
+
+        // Records written about it before the build changed are read back.
+        var withCells = try append(ledger, .cells(of: second, groupCellUUID: other, vaultCellUUID: last), at: 7)
+        withCells = try append(withCells, .active(second), at: 8)
+        var later = withCells.records
+        later[2] = try writtenByAnotherBuild(later[2])
+        let laterDrifted = try GroupLedgerForge.chained(later, signer: node)
+        XCTAssertEqual(verdict(laterDrifted), .valid)
+        XCTAssertEqual(try view(laterDrifted).group(second.anchor)?.cells?.groupCellUUID, other)
+        XCTAssertEqual(GroupStartPlan(definition: second, ledger: laterDrifted.read(nodeKey: node.descriptor), now: t0).step,
+                       .refuse(.definitionConflict))
+
+        // An unreadable reservation that is released holds nothing any more.
+        var reservedRecords = ledger.records
+        reservedRecords[5] = try writtenByAnotherBuild(reservedRecords[5])
+        let reservedDrifted = try GroupLedgerForge.chained(reservedRecords, signer: node)
+        XCTAssertEqual(try view(reservedDrifted).group(fourth.anchor)?.isUnreadable, true)
+        assertRefused(.definitionUnreadable, reservedDrifted, .declared(fifth), at: 10)
+        let let_go = try append(reservedDrifted, .released(fourth.anchor), at: 10)
+        XCTAssertEqual(verdict(try append(let_go, .declared(fifth), at: 11)), .valid)
+
+        // A new record is still held to everything: the node does not write
+        // a definition this build does not accept.
+        let prepared = try GroupLedgerForge.empty(node).prepare(.declared(second), actor: node.descriptor, nodeKey: node.descriptor, now: t0)
+        var bad = GroupLedgerReplay()
+        XCTAssertThrowsError(try bad.apply(try writtenByAnotherBuild(prepared.record), appending: true)) {
+            XCTAssertEqual($0 as? GroupLedgerRefusal, .malformedRecord)
+        }
+    }
+
+    // MARK: Time never moves back
+
+    func testTimeNeverMovesBackAlongTheChain() async throws {
+        let definition = try await pinned()
+        let declared = try await ledgerDefinition()
+        let day: TimeInterval = 86_400
+        var ledger = try append(try GroupLedgerForge.empty(node), .declared(declared))
+        ledger = try append(ledger, .genesisOpened(for: declared), at: 1)
+        // Three days on the window has long closed.
+        ledger = try append(ledger, .stopped(definition.anchor, reason: stopReason), at: 3 * day)
+        let cells = GroupLedgerEntry.cells(of: declared, groupCellUUID: groupCell, vaultCellUUID: vaultCell)
+        assertRefused(.genesisClosed, ledger, cells, at: 3 * day + 1)
+        // A clock that was set back (or a caller with an old time) does not
+        // open it again.
+        assertRefused(.timeWentBack, ledger, cells, at: 3_600)
+        assertRefused(.timeWentBack, ledger, .resumed(definition.anchor), at: 3 * day - 1)
+        // The same second is not earlier.
+        XCTAssertEqual(verdict(try append(ledger, .resumed(definition.anchor), at: 3 * day)), .valid)
+
+        // A reservation that ran out stays run out.
+        let reserved = try await ledgerDefinition(slug: "third-group", displayName: "Third group")
+        var held = try append(try GroupLedgerForge.empty(node), .reserved(reserved))
+        held = try append(held, .stopped(definition.anchor, reason: stopReason), at: 601)
+        let late = GroupLedgerEntry.cells(of: reserved, groupCellUUID: groupCell, vaultCellUUID: vaultCell)
+        assertRefused(.reservationExpired, held, late, at: 601)
+        assertRefused(.timeWentBack, held, late, at: 599)
+
+        // Written by the node in spite of the rule: the ledger is refused.
+        let honest = try append(ledger, .resumed(definition.anchor), at: 3 * day)
+        var records = honest.records
+        records[3] = try GroupLedgerForge.altered(records[3]) { $0["createdAt"] = "2026-12-02T13:00:00Z" }
+        let backwards = try GroupLedgerForge.chained(records, signer: node)
+        XCTAssertTrue(backwards.head.signatureIsValid())
+        XCTAssertEqual(verdict(backwards), .malformedRecord)
+        XCTAssertEqual(backwards.read(nodeKey: node.descriptor), .invalid(.malformedRecord))
+
+        // The book holds its callers to it too.
+        let node = self.node
+        let book = try GroupLedgerBook(opening: ledger, nodeKey: node.descriptor, sign: { node.sign($0) }, store: { _, _ in })
+        do {
+            try await book.append(cells, actor: node.descriptor, now: t0.addingTimeInterval(3_600))
+            XCTFail("founded three days after the window closed")
+        } catch {
+            XCTAssertEqual(error as? GroupLedgerError, .refused(.timeWentBack))
+        }
+    }
+
+    // MARK: Plan and append agree
+
+    func testStartPlanGivesGenesisOnlyWhereTheLedgerTakesTheCells() async throws {
+        let empty = try GroupLedgerForge.empty(node)
+        let fileWindow = GroupTrustAnchor.pinned(genesisOpenUntil: FixtureGroup.genesisOpenUntil)
+        let day: TimeInterval = 86_400
+
+        /// The plan's step, and what the ledger says to the cells record at
+        /// the same time.
+        func both(_ definition: GroupDefinition, _ ledger: GroupLedger, at offset: TimeInterval,
+                  file: StaticString = #filePath, line: UInt = #line) -> (GroupStartPlan.Step, GroupLedgerError?) {
+            let now = t0.addingTimeInterval(offset)
+            let step = GroupStartPlan(definition: definition, ledger: ledger.read(nodeKey: node.descriptor), now: now).step
+            var refusal: GroupLedgerError?
+            do {
+                _ = try GroupLedgerForge.appending(
+                    ledger, .cells(of: definition, groupCellUUID: groupCell, vaultCellUUID: vaultCell), node: node, now: now)
+            } catch {
+                refusal = error as? GroupLedgerError ?? .unavailable
+            }
+            // The ledger cannot see a file's own window, so it may take cells
+            // the plan does not ask for; what the plan asks for it takes.
+            if step == .genesis {
+                XCTAssertNil(refusal, "the plan says genesis and the ledger refuses the cells", file: file, line: line)
+            }
+            return (step, refusal)
+        }
+
+        // Declared at runtime, no window in the ledger; the same definition
+        // later placed in the start-time files with a window of its own.
+        let declared = try await ledgerDefinition()
+        let inFile = try declared.with(trust: fileWindow)
+        XCTAssertTrue(inFile.genesisIsOpen(now: t0.addingTimeInterval(10)))
+        XCTAssertEqual(try inFile.definitionHash(), try declared.definitionHash())
+        var ledger = try append(empty, .declared(declared))
+        var result = both(inFile, ledger, at: 10)
+        XCTAssertEqual(result.0, .notFounded, "a declared group is founded in a ledger window only")
+        XCTAssertEqual(result.1, .refused(.genesisClosed))
+        ledger = try append(ledger, .genesisOpened(for: declared), at: 11)
+        XCTAssertEqual(both(inFile, ledger, at: 12).0, .genesis)
+        XCTAssertEqual(both(declared, ledger, at: 12).0, .genesis)
+        // The ledger window has run out; the file's own is still open.
+        result = both(inFile, ledger, at: 11 + day)
+        XCTAssertEqual(result.0, .notFounded)
+        XCTAssertEqual(result.1, .refused(.genesisClosed))
+
+        // A reservation is never founded by a start, whatever a file says.
+        let reserved = try await ledgerDefinition(slug: "third-group", displayName: "Third group")
+        let held = try append(empty, .reserved(reserved))
+        XCTAssertEqual(GroupStartPlan(definition: try reserved.with(trust: fileWindow),
+                                      ledger: held.read(nodeKey: node.descriptor), now: t0.addingTimeInterval(10)).step, .notFounded)
+
+        // A file group: a window was opened in the ledger for the file as it
+        // was, and the file is then edited with its own window open.
+        let v1 = try await pinned()
+        let v2 = try GroupDefinition(validating: {
+            var draft = v1.draft
+            draft.credentialType = "ChangedRoleCredential"
+            return draft
+        }())
+        XCTAssertTrue(v2.genesisIsOpen(now: t0.addingTimeInterval(10)))
+        let opened = try append(empty, .genesisOpened(for: v1))
+        XCTAssertEqual(both(v1, opened, at: 10).0, .genesis)
+        result = both(v2, opened, at: 10)
+        XCTAssertEqual(result.0, .notFounded, "a window open in the ledger is for another definition")
+        XCTAssertEqual(result.1, .refused(.definitionHashDiffers))
+        // Once that window has run out it says nothing, and the file's own
+        // window founds the edited group.
+        result = both(v2, opened, at: day)
+        XCTAssertEqual(result.0, .genesis)
+        XCTAssertNil(result.1)
+        // After every window: nothing.
+        let after = FixtureGroup.afterGenesis.timeIntervalSince(t0)
+        XCTAssertEqual(both(v2, opened, at: after).0, .notFounded)
+        XCTAssertEqual(both(v1, opened, at: after).0, .notFounded)
+    }
+
+    // MARK: A creator's limit
+
+    func testWhatCountsAgainstACreatorsLimit() async throws {
+        let created = try await ledgerDefinition()
+        let creator = try descriptor(try await identity("founder:another-group"))
+        let empty = try GroupLedgerForge.empty(node)
+        func group(_ ledger: GroupLedger) throws -> GroupLedgerGroup {
+            try XCTUnwrap(try view(ledger).group(created.anchor))
+        }
+        let at = { (offset: TimeInterval) in self.t0.addingTimeInterval(offset) }
+
+        // An open reservation counts, and is the creator's one open one.
+        let reserved = try append(empty, .reserved(created), actor: creator)
+        XCTAssertEqual(try group(reserved).creator, creator)
+        XCTAssertTrue(try group(reserved).isOpenReservation(now: at(599)))
+        XCTAssertTrue(try group(reserved).countsAgainstCreatorLimit(now: at(599)))
+        // Run out and not yet released: the names are held, the count is not.
+        XCTAssertFalse(try group(reserved).isOpenReservation(now: at(600)))
+        XCTAssertFalse(try group(reserved).countsAgainstCreatorLimit(now: at(600)))
+        XCTAssertTrue(try group(reserved).holdsNames)
+
+        // With cells, and active: a group of the creator's, whatever the time.
+        let cells = try append(reserved, .cells(of: created, groupCellUUID: groupCell, vaultCellUUID: vaultCell), at: 5)
+        XCTAssertFalse(try group(cells).isOpenReservation(now: at(6)))
+        XCTAssertTrue(try group(cells).countsAgainstCreatorLimit(now: at(86_400)))
+        let active = try append(cells, .active(created), at: 6)
+        XCTAssertTrue(try group(active).countsAgainstCreatorLimit(now: at(86_400)))
+
+        // A creation that failed and was abandoned keeps its names for good
+        // and no longer counts.
+        for failed in [try append(cells, .abandoned(created.anchor), at: 6), try append(reserved, .abandoned(created.anchor), at: 6)] {
+            XCTAssertTrue(try group(failed).holdsNames)
+            XCTAssertFalse(try group(failed).isOpenReservation(now: at(7)))
+            XCTAssertFalse(try group(failed).countsAgainstCreatorLimit(now: at(7)))
+        }
+        // Released: nothing held, nothing counted.
+        let released = try append(reserved, .released(created.anchor), at: 6)
+        XCTAssertFalse(try group(released).holdsNames)
+        XCTAssertFalse(try group(released).countsAgainstCreatorLimit(now: at(7)))
+        XCTAssertNil(try group(released).creator)
+        // A group the node owner declared, or one from a file, is nobody's.
+        var declared = try append(empty, .declared(created))
+        declared = try append(declared, .genesisOpened(for: created), at: 1)
+        declared = try append(declared, .cells(of: created, groupCellUUID: groupCell, vaultCellUUID: vaultCell), at: 2)
+        XCTAssertNil(try group(declared).creator)
+        XCTAssertFalse(try group(declared).countsAgainstCreatorLimit(now: at(3)))
+    }
+
     // MARK: Receipt
 
     func testReceiptVerdicts() async throws {
@@ -784,11 +1132,21 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
     private actor Stored {
         var ledgers: [GroupLedger] = []
         var fail = false
-        func take(_ ledger: GroupLedger) throws {
-            if fail { throw GroupLedgerError.notStored }
+        /// Throws after the write has landed, as a failed read-back does.
+        var failAfterWriting = false
+        /// The head storage is at, once it is known.
+        var head: GroupLedgerHead?
+        /// Compare and swap, as `GroupLedgerBook.Store` asks.
+        func take(_ ledger: GroupLedger, replacing: GroupLedgerHead) throws {
+            if fail { throw CocoaError(.fileWriteUnknown) }
+            if let head, head != replacing { throw GroupLedgerError.headMoved }
             ledgers.append(ledger)
+            head = ledger.head
+            if failAfterWriting { throw CocoaError(.fileReadUnknown) }
         }
         func setFail(_ value: Bool) { fail = value }
+        func setFailAfterWriting(_ value: Bool) { failAfterWriting = value }
+        func start(at head: GroupLedgerHead) { self.head = head }
     }
 
     func testConcurrentAppendsNeverShareASequence() async throws {
@@ -801,9 +1159,9 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
                 for _ in 0..<5 { await Task.yield() }
                 return node.sign(data)
             },
-            store: { ledger in
+            store: { ledger, replacing in
                 for _ in 0..<5 { await Task.yield() }
-                try await stored.take(ledger)
+                try await stored.take(ledger, replacing: replacing)
             })
         let count = 24
         let t0 = self.t0
@@ -813,7 +1171,7 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
                     group.addTask {
                         let anchor = try GroupAnchor(slug: "concurrent-\(index)")
                         return try await book.append(
-                            .stopped(anchor, reason: "Stopped by task \(index)"), actor: node.descriptor, now: t0).sequence
+                            .stopped(anchor, reason: "Stopped by task \(index)"), actor: node.descriptor, now: t0).record.sequence
                     }
                 }
                 var out: [UInt64] = []
@@ -852,7 +1210,7 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
                 case .fails: throw GroupLedgerError.unavailable
                 }
             },
-            store: { try await stored.take($0) })
+            store: { try await stored.take($0, replacing: $1) })
         let stop = GroupLedgerEntry.stopped(definition.anchor, reason: stopReason)
 
         // A vault that will not sign, or signs with another key: nothing is
@@ -860,7 +1218,7 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
         for mode in [SignerSwitch.Mode.fails, .other] {
             await signer.set(mode)
             do {
-                try await book.append(stop, actor: node.descriptor, now: t0)
+                try await book.append(stop, actor: node.descriptor, now: t0.addingTimeInterval(3))
                 XCTFail("appended without the node's signature")
             } catch {
                 XCTAssertEqual(error as? GroupLedgerError, .signatureRefused)
@@ -874,29 +1232,30 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
         // A refused step leaves it usable too.
         await signer.set(.node)
         do {
-            try await book.append(.resumed(definition.anchor), actor: node.descriptor, now: t0)
+            try await book.append(.resumed(definition.anchor), actor: node.descriptor, now: t0.addingTimeInterval(3))
             XCTFail("resumed a group that is not stopped")
         } catch {
             XCTAssertEqual(error as? GroupLedgerError, .refused(.notStopped))
         }
 
-        // The write fails: the record does not count, and since what storage
-        // holds is unknown, the ledger is unavailable from here on.
+        // The write fails: the record does not count here, and since what
+        // storage holds is not known, the caller is told exactly that and
+        // the ledger is unavailable from here on.
         await stored.setFail(true)
         do {
-            try await book.append(stop, actor: node.descriptor, now: t0)
+            try await book.append(stop, actor: node.descriptor, now: t0.addingTimeInterval(3))
             XCTFail("a failed write was reported as stored")
         } catch {
-            XCTAssertEqual(error as? GroupLedgerError, .notStored)
+            XCTAssertEqual(error as? GroupLedgerError, .outcomeUnknown)
         }
         let reading = await book.reading
         XCTAssertEqual(reading, .unavailable)
         let current = await book.current
         XCTAssertNil(current)
-        XCTAssertEqual(GroupStartPlan(definition: definition, ledger: reading, now: t0).step, .refuse(.ledgerUnavailable))
+        XCTAssertEqual(GroupStartPlan(definition: definition, ledger: reading, now: t0.addingTimeInterval(3)).step, .refuse(.ledgerUnavailable))
         await stored.setFail(false)
         do {
-            try await book.append(stop, actor: node.descriptor, now: t0)
+            try await book.append(stop, actor: node.descriptor, now: t0.addingTimeInterval(3))
             XCTFail("appended after a failed write")
         } catch {
             XCTAssertEqual(error as? GroupLedgerError, .unavailable)
@@ -911,19 +1270,21 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
         records[0] = try GroupLedgerForge.altered(records[0]) { $0["vaultCellUUID"] = "5C0FFA1D-0000-4000-8000-0000000000FF" }
         XCTAssertThrowsError(try GroupLedgerBook(
             opening: GroupLedger(records: records, head: good.head), nodeKey: node.descriptor,
-            sign: { node.sign($0) }, store: { _ in })
+            sign: { node.sign($0) }, store: { _, _ in })
         ) { XCTAssertEqual($0 as? GroupLedgerError, .notValid(.brokenChain)) }
         let newer = try append(good, stop, at: 3)
         XCTAssertThrowsError(try GroupLedgerBook(
             opening: good, nodeKey: node.descriptor, knownHeads: [newer.head],
-            sign: { node.sign($0) }, store: { _ in })
+            sign: { node.sign($0) }, store: { _, _ in })
         ) { XCTAssertEqual($0 as? GroupLedgerError, .notValid(.sequenceRegression)) }
 
         // And when the write goes through, the record counts.
         let working = try GroupLedgerBook(
-            opening: good, nodeKey: node.descriptor, sign: { node.sign($0) }, store: { try await stored.take($0) })
-        let record = try await working.append(stop, actor: node.descriptor, now: t0.addingTimeInterval(3))
-        XCTAssertEqual(record.sequence, 3)
+            opening: good, nodeKey: node.descriptor, sign: { node.sign($0) }, store: { try await stored.take($0, replacing: $1) })
+        let appended = try await working.append(stop, actor: node.descriptor, now: t0.addingTimeInterval(3))
+        XCTAssertEqual(appended.record.sequence, 3)
+        let workingLedger = await working.current
+        XCTAssertEqual(appended.head, workingLedger?.head)
         let afterAppend = await stored.ledgers
         XCTAssertEqual(afterAppend.count, 1)
         guard case .verified(let view) = await working.reading else {
@@ -931,6 +1292,177 @@ final class GroupLedgerTests: GroupEntityPureTestCase {
         }
         XCTAssertEqual(view.group(definition.anchor)?.stop?.reason, stopReason)
         XCTAssertEqual(afterAppend.first.map { verdict($0) }, .valid)
+    }
+
+    /// Two books on one stored ledger (two hosts, a host built twice, a
+    /// second process): the later write does not replace the earlier one.
+    func testASecondWriterDoesNotOverwriteARecord() async throws {
+        let definition = try await pinned()
+        let other = try await ledgerDefinition()
+        let start = try founded(definition)
+        let stored = Stored()
+        await stored.start(at: start.head)
+        let node = self.node
+        func book() throws -> GroupLedgerBook {
+            try GroupLedgerBook(opening: start, nodeKey: node.descriptor, sign: { node.sign($0) },
+                                store: { try await stored.take($0, replacing: $1) })
+        }
+        let first = try book()
+        let second = try book()
+
+        try await first.append(.stopped(definition.anchor, reason: stopReason), actor: node.descriptor, now: t0.addingTimeInterval(3))
+        do {
+            try await second.append(.declared(other), actor: node.descriptor, now: t0.addingTimeInterval(4))
+            XCTFail("a second writer replaced the ledger")
+        } catch {
+            XCTAssertEqual(error as? GroupLedgerError, .headMoved)
+        }
+        // Storage holds the stop, once.
+        let ledgers = await stored.ledgers
+        XCTAssertEqual(ledgers.count, 1)
+        XCTAssertEqual(try view(try XCTUnwrap(ledgers.last)).group(definition.anchor)?.stop?.reason, stopReason)
+        // The second book knows its ledger is not the stored one.
+        let stale = await second.reading
+        XCTAssertEqual(stale, .unavailable)
+        do {
+            try await second.append(.declared(other), actor: node.descriptor, now: t0.addingTimeInterval(4))
+            XCTFail("appended on a ledger someone else moved")
+        } catch {
+            XCTAssertEqual(error as? GroupLedgerError, .unavailable)
+        }
+        // Having read what storage holds, it sees the stop and goes on from it.
+        try await second.reopen(on: try XCTUnwrap(ledgers.last))
+        guard case .verified(let reopened) = await second.reading else { return XCTFail("not reopened") }
+        XCTAssertNotNil(reopened.group(definition.anchor)?.stop)
+        let appended = try await second.append(.declared(other), actor: node.descriptor, now: t0.addingTimeInterval(4))
+        XCTAssertEqual(appended.record.sequence, 4)
+        let all = await stored.ledgers
+        let final = try XCTUnwrap(all.last)
+        XCTAssertEqual(final.records.map(\.kind), [.cells, .active, .stopped, .declared])
+        XCTAssertEqual(verdict(final), .valid)
+    }
+
+    /// The write landed and its read-back failed: the caller is not told
+    /// the act did not happen, and what happened is read from storage.
+    func testAWriteWhoseOutcomeIsNotKnownIsNotReportedAsNotDone() async throws {
+        let definition = try await pinned()
+        let start = try append(try founded(definition), .stopped(definition.anchor, reason: stopReason), at: 3)
+        let stored = Stored()
+        await stored.start(at: start.head)
+        let node = self.node
+        let book = try GroupLedgerBook(opening: start, nodeKey: node.descriptor, sign: { node.sign($0) },
+                                       store: { try await stored.take($0, replacing: $1) })
+        await stored.setFailAfterWriting(true)
+        do {
+            try await book.append(.resumed(definition.anchor), actor: node.descriptor, now: t0.addingTimeInterval(4))
+            XCTFail("a write that was not read back was reported as stored")
+        } catch {
+            XCTAssertEqual(error as? GroupLedgerError, .outcomeUnknown)
+        }
+        let unknown = await book.reading
+        XCTAssertEqual(unknown, .unavailable, "neither stopped nor resumed is claimed")
+        await stored.setFailAfterWriting(false)
+
+        // A ledger cut back to before the last head the book stored, another
+        // history, and one that does not verify are not taken.
+        let older = try founded(definition)
+        var otherHistory = try append(try GroupLedgerForge.empty(node), .stopped(definition.anchor, reason: stopReason), at: 1)
+        otherHistory = try append(otherHistory, .resumed(definition.anchor), at: 2)
+        otherHistory = try append(otherHistory, .stopped(definition.anchor, reason: stopReason), at: 3)
+        for (candidate, expected) in [(older, GroupLedgerVerdict.sequenceRegression), (otherHistory, .brokenChain),
+                                      (GroupLedger(records: start.records, head: older.head), .brokenChain)] {
+            do {
+                try await book.reopen(on: candidate)
+                XCTFail("reopened on a ledger that is not the stored one")
+            } catch {
+                XCTAssertEqual(error as? GroupLedgerError, .notValid(expected))
+            }
+            let still = await book.reading
+            XCTAssertEqual(still, .unavailable)
+        }
+
+        // What storage holds decides: the resume is there.
+        let written = await stored.ledgers
+        XCTAssertEqual(written.count, 1)
+        let held = try XCTUnwrap(written.last)
+        try await book.reopen(on: held)
+        guard case .verified(let after) = await book.reading else { return XCTFail("not reopened") }
+        XCTAssertEqual(after.records.last?.kind, .resumed)
+        XCTAssertNil(after.group(definition.anchor)?.stop)
+        // And the book goes on from there.
+        do {
+            try await book.append(.resumed(definition.anchor), actor: node.descriptor, now: t0.addingTimeInterval(5))
+            XCTFail("resumed twice")
+        } catch {
+            XCTAssertEqual(error as? GroupLedgerError, .refused(.notStopped))
+        }
+
+        // Had the write not landed, the same reading says so.
+        let second = try GroupLedgerBook(opening: start, nodeKey: node.descriptor, sign: { node.sign($0) },
+                                         store: { _, _ in throw CocoaError(.fileWriteUnknown) })
+        do {
+            try await second.append(.resumed(definition.anchor), actor: node.descriptor, now: t0.addingTimeInterval(4))
+            XCTFail("a failed write was reported as stored")
+        } catch {
+            XCTAssertEqual(error as? GroupLedgerError, .outcomeUnknown)
+        }
+        try await second.reopen(on: start)
+        guard case .verified(let unchanged) = await second.reading else { return XCTFail("not reopened") }
+        XCTAssertNotNil(unchanged.group(definition.anchor)?.stop)
+    }
+
+    /// The receipt comes from the append itself, so another group's record
+    /// landing right after the founding does not take it away.
+    func testAFoundingReceiptSurvivesTheAppendsThatFollow() async throws {
+        let definition = try await pinned()
+        let seal = try definition.unsignedSeal()
+        let node = self.node
+        let t0 = self.t0
+        let cells = try append(try GroupLedgerForge.empty(node), .cells(of: definition, groupCellUUID: groupCell, vaultCellUUID: vaultCell), at: 1)
+        let book = try GroupLedgerBook(
+            opening: cells, nodeKey: node.descriptor,
+            sign: { data in
+                for _ in 0..<5 { await Task.yield() }
+                return node.sign(data)
+            },
+            store: { _, _ in })
+        // The founding and eight other groups' stops wait at the gate together.
+        let found = try await withTimeout(seconds: 60, "founding among other appends") {
+            try await withThrowingTaskGroup(of: GroupLedgerAppended.self) { group in
+                group.addTask {
+                    try await book.append(.active(definition), actor: node.descriptor, now: t0.addingTimeInterval(2))
+                }
+                for index in 0..<8 {
+                    group.addTask {
+                        try await book.append(.stopped(try GroupAnchor(slug: "busy-\(index)"), reason: "Stopped by task \(index)"),
+                                              actor: node.descriptor, now: t0.addingTimeInterval(2))
+                    }
+                }
+                var found: GroupLedgerAppended?
+                for try await appended in group where appended.record.kind == .active { found = appended }
+                return found
+            }
+        }
+        let founding = try XCTUnwrap(found)
+        // One more, so that the founding is certainly not the head.
+        try await book.append(.stopped(try GroupAnchor(slug: "busy-last"), reason: stopReason), actor: node.descriptor, now: t0.addingTimeInterval(3))
+        guard case .verified(let live) = await book.reading else { return XCTFail("the book's ledger does not verify") }
+        XCTAssertEqual(live.records.count, 11)
+        XCTAssertNotEqual(live.records.last?.kind, .active)
+        XCTAssertNil(live.receipt(for: seal), "the view alone can no longer issue it")
+
+        XCTAssertEqual(founding.record.kind, .active)
+        XCTAssertEqual(founding.head.sequence, founding.record.sequence)
+        XCTAssertEqual(founding.head.headHash, try founding.record.recordHash())
+        let receipt = try XCTUnwrap(founding.receipt(for: seal))
+        XCTAssertTrue(receipt.isIssued(by: node.descriptor))
+        XCTAssertEqual(live.verdict(on: receipt), .valid)
+        XCTAssertEqual(try view(cells).verdict(on: receipt), .truncated)
+        // Only the active record of the sealed group gives one.
+        let otherSeal = try await ledgerDefinition().unsignedSeal()
+        XCTAssertNil(founding.receipt(for: otherSeal))
+        let stop = try await book.append(.stopped(definition.anchor, reason: stopReason), actor: node.descriptor, now: t0.addingTimeInterval(4))
+        XCTAssertNil(stop.receipt(for: seal))
     }
 
     private actor SignerSwitch {

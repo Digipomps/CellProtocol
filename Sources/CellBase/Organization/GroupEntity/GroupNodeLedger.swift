@@ -167,10 +167,10 @@ public struct GroupLedgerRecord: Codable, Equatable, Sendable {
         return decoded
     }
 
-    /// Checks what can be checked on one record alone. Returns the decoded
-    /// definition for the kinds that carry one.
-    @discardableResult
-    func checkShape() throws -> GroupDefinition? {
+    /// Checks what can be checked on one record alone, on any build: which
+    /// fields it has and what they look like. The definition a `declared` or
+    /// `reserved` record carries is not read here; see `checkedDefinition`.
+    func checkShape() throws {
         guard let created = GroupDefinition.date(createdAt),
               GroupLedgerKeys.isUsable(actor),
               previousRecordHash.count == Self.hashLength else {
@@ -216,9 +216,9 @@ public struct GroupLedgerRecord: Codable, Equatable, Sendable {
         if hasReason {
             guard let reason, Self.isReason(reason) else { throw GroupLedgerRefusal.malformedRecord }
         }
-        guard hasDefinition, let definition else { return nil }
-        return try Self.checkedDefinition(
-            definition, anchor: anchor, definitionHash: definitionHash, sealHash: sealHash)
+        if hasDefinition {
+            guard let definition, definition.isEmpty == false else { throw GroupLedgerRefusal.malformedRecord }
+        }
     }
 
     var isWellFormed: Bool {
@@ -318,8 +318,10 @@ public enum GroupLedgerVerdict: String, Codable, Sendable, CaseIterable {
     /// The head is signed by another key than the node's.
     case unknownNodeKey = "unknown_node_key"
     /// The chain and the signature hold, and a record is one this build does
-    /// not take: a field its kind does not have, or a step that is not
-    /// allowed after the records before it.
+    /// not take: a field its kind does not have, a step that is not allowed
+    /// after the records before it, or a time earlier than the record before
+    /// it. A recorded definition this build does not accept is not this: it
+    /// refuses its own group only (`GroupLedgerGroup.isUnreadable`).
     case malformedRecord = "malformed_record"
 }
 
@@ -344,21 +346,33 @@ public enum GroupLedgerRefusal: String, Error, Equatable, Sendable, CaseIterable
     case nothingToAbandon = "nothing_to_abandon"
     case alreadyStopped = "already_stopped"
     case notStopped = "not_stopped"
+    /// The record's time is earlier than a record already in the ledger.
+    case timeWentBack = "time_went_back"
+    /// The ledger holds a definition for this anchor that this build does
+    /// not accept, so nothing is founded on it; or, for a new definition,
+    /// some anchor holds one, so what names and keys are taken is not known.
+    case definitionUnreadable = "definition_unreadable"
 }
 
 public enum GroupLedgerError: Error, Equatable, Sendable {
     /// The ledger to extend does not verify. Nothing is appended to it.
     case notValid(GroupLedgerVerdict)
     case refused(GroupLedgerRefusal)
-    /// The ledger moved between preparing a record and committing it.
+    /// The ledger moved between preparing a record and committing it, or
+    /// storage is not at the head the record was built on: someone else
+    /// wrote the ledger. The record was not stored.
     case headMoved
     /// The signature offered for the new head is not the node key's.
     case signatureRefused
     /// A write of the ledger failed earlier. What storage holds is not known,
     /// so nothing more is appended until the ledger is read again.
     case unavailable
-    /// The new ledger was not stored. The record did not take effect.
-    case notStored
+    /// Storing the new ledger failed, and whether storage now holds the
+    /// record is not known: a write can land and its read-back fail. Nobody
+    /// is told the act did not happen before the ledger has been read again
+    /// (`GroupLedgerBook.reopen`); at the next start the stored ledger
+    /// decides.
+    case outcomeUnknown
 }
 
 // MARK: - What the records say
@@ -367,7 +381,11 @@ public enum GroupLedgerError: Error, Equatable, Sendable {
 public struct GroupLedgerGroup: Equatable, Sendable {
     public struct Declaration: Equatable, Sendable {
         public let kind: GroupLedgerRecord.Kind
-        public let definition: GroupDefinition
+        /// nil when the recorded bytes are not a definition this build
+        /// accepts with the record's anchor and hashes (a time zone, a
+        /// template or a rule this runtime does not have). The group is then
+        /// refused, and only it; the hashes are the ones recorded.
+        public let definition: GroupDefinition?
         public let definitionHash: Data
         public let sealHash: Data
         /// The creator of a reservation, or the node owner.
@@ -417,9 +435,41 @@ public struct GroupLedgerGroup: Equatable, Sendable {
         self.anchor = anchor
     }
 
-    /// True for a reservation or a declaration that holds its anchor and
-    /// names: it counts against a creator's limit.
+    /// True while the ledger holds a definition for the anchor, so that its
+    /// anchor, names and keys are taken: a reservation, a declared group, and
+    /// an abandoned creation too. It says nothing about a creator's limit;
+    /// see `countsAgainstCreatorLimit(now:)`.
     public var holdsNames: Bool { declaration != nil }
+
+    /// True when the ledger holds a definition for the anchor that this
+    /// build does not accept. The group refuses; it can still be stopped,
+    /// resumed, released or abandoned.
+    public var isUnreadable: Bool { declaration != nil && declaration?.definition == nil }
+
+    /// Who created the group from the surface: the actor of its `reserved`
+    /// record. nil for a declared group and for one from a start-time file.
+    public var creator: IdentityPublicKeyDescriptor? {
+        declaration?.kind == .reserved ? declaration?.actor : nil
+    }
+
+    /// A reservation without cells whose time has not run out. A creator
+    /// holds at most one.
+    public func isOpenReservation(now: Date) -> Bool {
+        guard isAbandoned == false, cells == nil, let declaration, declaration.kind == .reserved,
+              let expiresAt = declaration.expiresAt, let until = GroupDefinition.date(expiresAt) else {
+            return false
+        }
+        return now < until
+    }
+
+    /// True for what counts against `creator`'s number of groups: an open
+    /// reservation, and a created group that has its cells. An abandoned
+    /// creation and a reservation that ran out do not count, although their
+    /// names stay taken until released.
+    public func countsAgainstCreatorLimit(now: Date) -> Bool {
+        guard isAbandoned == false, declaration?.kind == .reserved else { return false }
+        return cells != nil || isOpenReservation(now: now)
+    }
 }
 
 /// Replays records in order and says which next record is allowed.
@@ -435,6 +485,11 @@ struct GroupLedgerReplay: Equatable, Sendable {
     private var groupKeys: [Data: GroupAnchor] = [:]
     private var founderUUIDs: [String: Int] = [:]
     private var founderKeys: [Data: Int] = [:]
+    /// Anchors whose recorded definition this build does not accept and that
+    /// have not been released. What names and keys they hold is not known.
+    private(set) var unreadableHolders = 0
+    /// The latest time on any record so far.
+    private(set) var latest: Date?
 
     private func conflict(of definition: GroupDefinition) -> GroupLedgerRefusal? {
         if definition.names.foldedNames.contains(where: { cellNames[$0] != nil }) {
@@ -485,17 +540,36 @@ struct GroupLedgerReplay: Equatable, Sendable {
 
     /// Takes one record, or throws why it may not follow the ones before it.
     /// The record's place in the chain is not checked here.
-    mutating func apply(_ record: GroupLedgerRecord) throws {
-        let definition = try record.checkShape()
+    ///
+    /// `appending` is true for a record about to be written and false for
+    /// one read back from a ledger. A record read back was allowed when it
+    /// was written, and its bytes are bound by the chain; a definition in it
+    /// that this build no longer accepts leaves its own group unreadable and
+    /// the rest of the ledger as it is. A new record is held to everything.
+    mutating func apply(_ record: GroupLedgerRecord, appending: Bool) throws {
+        try record.checkShape()
         guard let created = GroupDefinition.date(record.createdAt) else {
             throw GroupLedgerRefusal.malformedRecord
         }
+        // Time never moves back along the chain, so a window or a
+        // reservation that has run out stays run out whatever clock the
+        // next appender has.
+        if let latest, created < latest { throw GroupLedgerRefusal.timeWentBack }
         var group = groups[record.anchor] ?? GroupLedgerGroup(anchor: record.anchor)
         guard group.isAbandoned == false else { throw GroupLedgerRefusal.anchorAbandoned }
+        if appending, group.isUnreadable {
+            switch record.kind {
+            case .declared, .reserved, .cells, .active, .genesisOpened:
+                throw GroupLedgerRefusal.definitionUnreadable
+            case .released, .abandoned, .stopped, .resumed:
+                break
+            }
+        }
 
         switch record.kind {
         case .declared, .reserved:
-            guard let definition, let definitionHash = record.definitionHash, let sealHash = record.sealHash else {
+            guard let bytes = record.definition, let definitionHash = record.definitionHash,
+                  let sealHash = record.sealHash else {
                 throw GroupLedgerRefusal.malformedRecord
             }
             // An anchor that already has a definition or cells in the ledger
@@ -504,8 +578,18 @@ struct GroupLedgerReplay: Equatable, Sendable {
             guard group.declaration == nil, group.cells == nil else {
                 throw GroupLedgerRefusal.alreadyDeclared
             }
-            if let conflict = conflict(of: definition) { throw conflict }
-            hold(definition)
+            let definition = try? GroupLedgerRecord.checkedDefinition(
+                bytes, anchor: record.anchor, definitionHash: definitionHash, sealHash: sealHash)
+            if let definition {
+                // While an unreadable definition holds names nobody can
+                // read, no new one is taken.
+                if appending, unreadableHolders > 0 { throw GroupLedgerRefusal.definitionUnreadable }
+                if let conflict = conflict(of: definition) { throw conflict }
+                hold(definition)
+            } else {
+                if appending { throw GroupLedgerRefusal.malformedRecord }
+                unreadableHolders += 1
+            }
             group.declaration = GroupLedgerGroup.Declaration(
                 kind: record.kind, definition: definition, definitionHash: definitionHash, sealHash: sealHash,
                 actor: record.actor, expiresAt: record.expiresAt, sequence: record.sequence)
@@ -520,7 +604,11 @@ struct GroupLedgerReplay: Equatable, Sendable {
             guard let declaration = group.declaration, declaration.kind == .reserved, group.cells == nil else {
                 throw GroupLedgerRefusal.notReserved
             }
-            letGo(declaration.definition)
+            if let definition = declaration.definition {
+                letGo(definition)
+            } else {
+                unreadableHolders -= 1
+            }
             group.declaration = nil
             group.genesisWindow = nil
 
@@ -548,10 +636,12 @@ struct GroupLedgerReplay: Equatable, Sendable {
                         throw GroupLedgerRefusal.genesisClosed
                     }
                 }
-            } else if let window = group.genesisWindow {
+            } else if let window = group.genesisWindow, window.isOpen(now: created) {
                 // A group from a start-time file: its own file may hold the
-                // window, which the ledger cannot see. A window in the ledger
-                // must at least be for the same definition.
+                // window, which the ledger cannot see. A window that is open
+                // in the ledger must at least be for the same definition;
+                // one that has run out says nothing. `GroupStartPlan` gives
+                // `genesis` by the same rule.
                 guard window.definitionHash == definitionHash else {
                     throw GroupLedgerRefusal.definitionHashDiffers
                 }
@@ -609,6 +699,7 @@ struct GroupLedgerReplay: Equatable, Sendable {
 
         if groups[record.anchor] == nil { order.append(record.anchor) }
         groups[record.anchor] = group
+        latest = created
     }
 }
 
@@ -657,7 +748,7 @@ public struct GroupLedgerView: Equatable, Sendable {
         var replay = GroupLedgerReplay()
         for record in records {
             do {
-                try replay.apply(record)
+                try replay.apply(record, appending: false)
             } catch {
                 return (.malformedRecord, nil)
             }
@@ -782,15 +873,16 @@ public struct GroupLedger: Codable, Equatable, Sendable {
         guard let view = checked.view, checked.verdict == .valid else {
             throw GroupLedgerError.notValid(checked.verdict == .valid ? .brokenChain : checked.verdict)
         }
-        return try Self.prepare(entry, after: view, actor: actor, now: now)
+        return try Self.prepare(entry, after: view, actor: actor, now: now).append
     }
 
+    /// The prepared record, and what the ledger says once it is on.
     static func prepare(
         _ entry: GroupLedgerEntry,
         after view: GroupLedgerView,
         actor: IdentityPublicKeyDescriptor,
         now: Date
-    ) throws -> GroupLedgerAppend {
+    ) throws -> (append: GroupLedgerAppend, replay: GroupLedgerReplay) {
         let createdAt = IdentityLinkProtocolService.iso8601(now)
         func until(_ window: TimeInterval) -> String {
             // From the written time, which has whole seconds, so that the
@@ -812,7 +904,20 @@ public struct GroupLedger: Codable, Equatable, Sendable {
                 actor: actor, reason: reason, expiresAt: expiresAt, createdAt: createdAt)
         }
 
+        // A definition of the ledger tier is founded only on the record that
+        // put it in the ledger. Without one (never declared, or released)
+        // the anchor would look like a group from a start-time file, whose
+        // window the ledger cannot see, and its cells would be recorded for
+        // a definition no record holds.
+        func requireDeclared(_ definition: GroupDefinition) throws {
+            guard definition.trust == .nodeLedger else { return }
+            guard view.group(definition.anchor)?.declaration != nil else {
+                throw GroupLedgerRefusal.notReserved
+            }
+        }
+
         let next: GroupLedgerRecord
+        var replay = view.replay
         do {
             switch entry {
             case .declared(let definition), .reserved(let definition):
@@ -829,13 +934,16 @@ public struct GroupLedger: Codable, Equatable, Sendable {
             case .released(let anchor):
                 next = try record(anchor, .released)
             case .cells(let definition, let groupCellUUID, let vaultCellUUID):
+                try requireDeclared(definition)
                 next = try record(definition.anchor, .cells, hashesOf: definition,
                                   groupCellUUID: groupCellUUID, vaultCellUUID: vaultCellUUID)
             case .active(let definition):
+                try requireDeclared(definition)
                 next = try record(definition.anchor, .active, hashesOf: definition)
             case .abandoned(let anchor):
                 next = try record(anchor, .abandoned)
             case .genesisOpened(let definition):
+                try requireDeclared(definition)
                 next = try record(definition.anchor, .genesisOpened, hashesOf: definition,
                                   expiresAt: until(GroupLedgerRecord.maximumGenesisWindow))
             case .stopped(let anchor, let reason):
@@ -843,8 +951,7 @@ public struct GroupLedger: Codable, Equatable, Sendable {
             case .resumed(let anchor):
                 next = try record(anchor, .resumed)
             }
-            var replay = view.replay
-            try replay.apply(next)
+            try replay.apply(next, appending: true)
         } catch let refusal as GroupLedgerRefusal {
             throw GroupLedgerError.refused(refusal)
         } catch {
@@ -856,7 +963,8 @@ public struct GroupLedger: Codable, Equatable, Sendable {
                 sequence: next.sequence, headHash: headHash, nodeKey: view.head.nodeKey) else {
             throw GroupLedgerError.refused(.malformedRecord)
         }
-        return GroupLedgerAppend(record: next, headHash: headHash, nodeKey: view.head.nodeKey, signingData: signingData)
+        return (GroupLedgerAppend(record: next, headHash: headHash, nodeKey: view.head.nodeKey, signingData: signingData),
+                replay)
     }
 
     /// The ledger with the prepared record on it, under the new head. The
@@ -964,7 +1072,15 @@ public struct GroupStartPlan: Equatable, Sendable {
     /// - A `cells` record always means restore, also while a genesis window
     ///   is open.
     /// - A definition that differs from the one the ledger's records were
-    ///   made for refuses `definition_conflict`.
+    ///   made for refuses `definition_conflict`, and so does one whose
+    ///   record in the ledger this build cannot read.
+    /// - `genesis` is given exactly where the ledger takes the `cells`
+    ///   record at the same time: a declared group needs a window open in
+    ///   the ledger for this definition, whatever a file says; a reservation
+    ///   is founded by its creator's confirmation and never by a start; a
+    ///   group the ledger holds no definition for is founded in its file's
+    ///   window, unless a window is open in the ledger for another
+    ///   definition under the anchor.
     public init(definition: GroupDefinition, ledger: GroupLedgerReading, now: Date) {
         guard case .verified(let view) = ledger else {
             self.init(step: .refuse(ledger.refusal ?? .ledgerUnavailable))
@@ -982,7 +1098,8 @@ public struct GroupStartPlan: Equatable, Sendable {
             return
         }
         if let declaration = group?.declaration {
-            guard declaration.definitionHash == hash, declaration.sealHash == sealHash else {
+            guard declaration.definition != nil,
+                  declaration.definitionHash == hash, declaration.sealHash == sealHash else {
                 self.init(step: .refuse(.definitionConflict), stop: stop)
                 return
             }
@@ -1000,12 +1117,19 @@ public struct GroupStartPlan: Equatable, Sendable {
             return
         }
 
-        var open = false
-        if let window = group?.genesisWindow, window.definitionHash == hash, window.isOpen(now: now) {
-            open = true
-        }
-        if definition.genesisIsOpen(now: now) {
-            open = true
+        let window = group?.genesisWindow.flatMap { $0.isOpen(now: now) ? $0 : nil }
+        let open: Bool
+        switch group?.declaration?.kind {
+        case .reserved?:
+            open = false
+        case .some:
+            open = window?.definitionHash == hash
+        case nil:
+            if let window {
+                open = window.definitionHash == hash
+            } else {
+                open = definition.genesisIsOpen(now: now)
+            }
         }
         self.init(step: open ? .genesis : .notFounded, stop: stop)
     }
@@ -1082,7 +1206,10 @@ extension GroupLedgerView {
     }
 
     /// The receipt for a group whose last record is its `active` record at
-    /// the head, or nil. A host asks for it right after appending `active`.
+    /// the head, or nil. On a node where other appends may follow at once,
+    /// take the receipt from what the append returned instead
+    /// (`GroupLedgerAppended.receipt(for:)`): that head is the one signed
+    /// over the record, whatever came after.
     public func receipt(for seal: OrganizationGenesisSeal) -> GroupFoundingReceipt? {
         guard let last = records.last else { return nil }
         let receipt = GroupFoundingReceipt(seal: seal, record: last, head: head)
@@ -1092,18 +1219,42 @@ extension GroupLedgerView {
 
 // MARK: - One writer
 
+/// What an append gave: the record, and the head the node owner signed over
+/// it. No later append changes either.
+public struct GroupLedgerAppended: Equatable, Sendable {
+    public let record: GroupLedgerRecord
+    public let head: GroupLedgerHead
+
+    /// The founder's receipt, when the record is the `active` record of the
+    /// sealed group. nil otherwise.
+    public func receipt(for seal: OrganizationGenesisSeal) -> GroupFoundingReceipt? {
+        let receipt = GroupFoundingReceipt(seal: seal, record: record, head: head)
+        return receipt.isIssued(by: head.nodeKey) ? receipt : nil
+    }
+}
+
 /// Holds a node's ledger and appends to it one record at a time, so that two
 /// appends never share a sequence. A record takes effect only after the new
 /// ledger has been stored.
+///
+/// One book serialises its own appends. A second book on the same stored
+/// ledger (a second host, a second process) is kept out by the store: it is
+/// told which head the new ledger replaces and must refuse when storage is
+/// not at that head.
 public actor GroupLedgerBook {
     /// Signs with the node owner's key.
     public typealias Signer = @Sendable (Data) async throws -> Data
-    /// Stores the ledger and throws unless what was stored was read back.
-    public typealias Store = @Sendable (GroupLedger) async throws -> Void
+    /// Stores `ledger` in place of the ledger whose head is `replacing`,
+    /// and only in place of that one: compare and swap. Throws
+    /// `GroupLedgerError.headMoved` when storage is at another head and
+    /// nothing was written. Throws anything else unless what was stored was
+    /// read back; the book then takes the outcome as unknown.
+    public typealias Store = @Sendable (_ ledger: GroupLedger, _ replacing: GroupLedgerHead) async throws -> Void
 
     private var ledger: GroupLedger
     private var view: GroupLedgerView
     private var writeFailed = false
+    private let nodeKey: IdentityPublicKeyDescriptor
     private let sign: Signer
     private let store: Store
     private let gate = GroupMutationGate()
@@ -1121,6 +1272,7 @@ public actor GroupLedgerBook {
         }
         self.ledger = ledger
         self.view = view
+        self.nodeKey = nodeKey
         self.sign = sign
         self.store = store
     }
@@ -1136,44 +1288,70 @@ public actor GroupLedgerBook {
 
     /// Appends one record: checks it, has the node owner sign the new head,
     /// stores the ledger, and only then lets the record count.
+    ///
+    /// `outcomeUnknown` and `headMoved` leave the book unavailable until
+    /// `reopen(on:knownHeads:)` has read what storage holds.
     @discardableResult
     public func append(
         _ entry: GroupLedgerEntry, actor: IdentityPublicKeyDescriptor, now: Date
-    ) async throws -> GroupLedgerRecord {
+    ) async throws -> GroupLedgerAppended {
         await gate.acquire()
         do {
-            let record = try await appendHoldingGate(entry, actor: actor, now: now)
+            let appended = try await appendHoldingGate(entry, actor: actor, now: now)
             await gate.release()
-            return record
+            return appended
         } catch {
             await gate.release()
             throw error
         }
     }
 
+    /// Takes the ledger storage holds, after a write whose outcome is not
+    /// known or after someone else wrote it. The ledger must verify and hold
+    /// the last head this book knows was stored, so a ledger cut back or
+    /// replaced is not taken. Whether the record of the failed append is in
+    /// it is then read from `reading`.
+    public func reopen(on stored: GroupLedger, knownHeads: [GroupLedgerHead] = []) async throws {
+        await gate.acquire()
+        let known = knownHeads + [ledger.head]
+        guard case .verified(let storedView) = stored.read(nodeKey: nodeKey, knownHeads: known) else {
+            let verdict = stored.verdict(nodeKey: nodeKey, knownHeads: known)
+            await gate.release()
+            throw GroupLedgerError.notValid(verdict == .valid ? .brokenChain : verdict)
+        }
+        ledger = stored
+        view = storedView
+        writeFailed = false
+        await gate.release()
+    }
+
     private func appendHoldingGate(
         _ entry: GroupLedgerEntry, actor: IdentityPublicKeyDescriptor, now: Date
-    ) async throws -> GroupLedgerRecord {
+    ) async throws -> GroupLedgerAppended {
         guard writeFailed == false else { throw GroupLedgerError.unavailable }
+        // The record is checked against what the ledger says now, which the
+        // book already holds: the ledger is not read through again for every
+        // record.
         let prepared = try GroupLedger.prepare(entry, after: view, actor: actor, now: now)
         let signature: Data
         do {
-            signature = try await sign(prepared.signingData)
+            signature = try await sign(prepared.append.signingData)
         } catch {
             throw GroupLedgerError.signatureRefused
         }
-        let next = try ledger.committing(prepared, signature: signature)
-        guard case .verified(let nextView) = next.read(nodeKey: ledger.head.nodeKey, knownHeads: [ledger.head]) else {
-            throw GroupLedgerError.refused(.malformedRecord)
-        }
+        let previous = ledger.head
+        let next = try ledger.committing(prepared.append, signature: signature)
         do {
-            try await store(next)
+            try await store(next, previous)
+        } catch GroupLedgerError.headMoved {
+            writeFailed = true
+            throw GroupLedgerError.headMoved
         } catch {
             writeFailed = true
-            throw GroupLedgerError.notStored
+            throw GroupLedgerError.outcomeUnknown
         }
         ledger = next
-        view = nextView
-        return prepared.record
+        view = GroupLedgerView(records: next.records, head: next.head, replay: prepared.replay)
+        return GroupLedgerAppended(record: prepared.append.record, head: next.head)
     }
 }
