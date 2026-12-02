@@ -34,7 +34,7 @@ enum GroupDirectoryCellError: Error, Equatable, Sendable {
 
 public final class GroupDirectoryCell: GeneralCell, VerifiablePersistedState {
     /// The cell's name in its resolver.
-    public static let cellName = "Groups"
+    public static let cellName = GroupNames.directoryCellName
 
     private enum CodingKeys: String, CodingKey {
         case ledger
