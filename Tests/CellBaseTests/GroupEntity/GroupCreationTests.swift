@@ -14,6 +14,7 @@ import CellBaseTestSupport
 //   one open reservation, a limit per creator   testACreatorHoldsOneReservationAndNoMoreThanTheLimit
 //   an expired reservation gives all back       testAnExpiredReservationIsReleasedAndItsKeysWithdrawn
 //   names are taken once, folded                testNamesAreTakenOnce
+//   a mistyped creation makes no key            testAMistypedCreationMakesNoKeyAndLeavesTheSlugFree
 //   incomplete creation: founded or abandoned   testAnIncompleteCreationIsFoundedInItsWindowOrAbandoned
 final class GroupCreationTests: GroupDirectoryTestCase {
 
@@ -324,6 +325,29 @@ final class GroupCreationTests: GroupDirectoryTestCase {
         _ = try await prepare("go-club", "Go club", as: bo)
         let awaited27 = await prepareRefusal("go-club-2", "GO CLUB", as: ada)
         XCTAssertEqual(awaited27, "display_name_taken")
+    }
+
+    func testAMistypedCreationMakesNoKeyAndLeavesTheSlugFree() async throws {
+        try await openCreation()
+        let ada = try await creator("ada")
+        let before = vault.createdContexts
+        let long = await prepareRefusal(
+            "typo-club", String(repeating: "t", count: GroupDefinition.maximumDisplayNameLength + 1), as: ada)
+        XCTAssertEqual(long, "invalid_definition")
+        let quorum = await directoryRefusal {
+            try await self.directorySet(GroupDirectoryContract.createPrepare, [
+                DirectoryField.slug: .string("typo-club"), DirectoryField.displayName: .string("Typo club"),
+                DirectoryField.ownershipTemplateID: .string(OwnershipAgreement.twoOfThree.templateID),
+            ], as: ada)
+        }
+        XCTAssertEqual(quorum, "invalid_definition", "one creator cannot meet two of three")
+        XCTAssertEqual(vault.createdContexts, before, "a refused prepare made an identity")
+        XCTAssertNil(try ledgerView().group(try GroupAnchor(slug: "g-typo-club")))
+
+        // Corrected, the slug is free.
+        let prepared = try await prepare("typo-club", "Typo club", as: ada)
+        XCTAssertEqual(prepared[DirectoryField.anchorID], .string("entity:g-typo-club"))
+        XCTAssertEqual(vault.createdContexts.count, before.count + 2)
     }
 
     func testAnIncompleteCreationIsFoundedInItsWindowOrAbandoned() async throws {

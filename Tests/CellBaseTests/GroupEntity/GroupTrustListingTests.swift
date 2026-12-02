@@ -13,6 +13,10 @@ import CellBaseTestSupport
 //   two contexts, neither overwrites the other  testTwoConsumerContextsDoNotOverwriteEachOther
 //   a context for another claim is refused      testAContextHoldingAnotherClaimIsRefused
 //   TrustedIssuers must be the node owner's     testTrustListingNeedsTheNodeOwnersTrustedIssuers
+//   listings at once lose nothing               testListingsAtOnceKeepEveryContextAndRefuseAllButOnePolicy
+//   one context, one group                      testAContextNamesOneGroupEvenWithTheSameCredentialType
+//   a stored policy kept only when equal        testAStoredPolicyIsKeptOnlyWhenEveryFieldAgrees
+//   a suspended issuer is not listed            testASuspendedIssuerIsRefused
 final class GroupTrustListingTests: GroupDirectoryTestCase {
 
     /// Long enough that the tests hold whenever they run: the evaluation
@@ -225,5 +229,175 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
         noAge[DirectoryField.maximumCredentialAgeSeconds] = .float(0)
         let awaited14 = await list(noAge)
         XCTAssertNotNil(awaited14)
+    }
+
+    // MARK: Listings at once, and what a context already holds
+
+    private func listRefusal(_ payload: Object) async -> String? {
+        await directoryRefusal {
+            try await self.directorySet(GroupDirectoryContract.trustList, payload, as: self.nodeOwner)
+        }
+    }
+
+    /// Runs every listing at once; the outcomes in the order given, nil for
+    /// one that went through.
+    private func listAtOnce(_ payloads: [Object]) async -> [String?] {
+        await withTaskGroup(of: (Int, String?).self) { tasks in
+            for (index, payload) in payloads.enumerated() {
+                tasks.addTask { (index, await self.listRefusal(payload)) }
+            }
+            var outcomes = [String?](repeating: "not run", count: payloads.count)
+            for await (index, outcome) in tasks {
+                outcomes[index] = outcome
+            }
+            return outcomes
+        }
+    }
+
+    func testListingsAtOnceKeepEveryContextAndRefuseAllButOnePolicy() async throws {
+        let stage = try await startStage()
+        try await resolver.registerNamedEmitCell(
+            name: "TrustedIssuers", emitCell: await WidenedTrustedIssuerCell(owner: nodeOwner),
+            scope: .scaffoldUnique, identity: nodeOwner)
+        let anchor = stage.definition.anchor
+        let issuer = try await issuerDID(of: stage)
+
+        // An issuer TrustedIssuers has never listed, four contexts at once.
+        let contexts = ["membership", "seminar", "library", "quota"]
+        let listed = await listAtOnce(contexts.map { listPayload(anchor, context: $0) })
+        XCTAssertEqual(listed, [nil, nil, nil, nil])
+        let held = try await self.contexts(of: issuer)
+        XCTAssertEqual(held, contexts.sorted().map(ValueType.string), "a listing that answered success lost its context")
+
+        // One new context, four claims at once: one is written, the others
+        // refused, and the stored claim is the one that went through.
+        let values = ["student", "teacher", "guest", "staff"]
+        let claimed = await listAtOnce(values.map { listPayload(anchor, context: "shared", expected: $0) })
+        XCTAssertEqual(claimed.filter { $0 == nil }.count, 1, "\(claimed)")
+        XCTAssertEqual(claimed.filter { $0 == "trust_context_conflict" }.count, 3, "\(claimed)")
+        let winner = try XCTUnwrap(claimed.firstIndex(where: { $0 == nil }))
+        let policy = try await TrustedIssuerReading(resolver: resolver, owner: nodeOwner).policies()
+            .first { $0["contextId"] == .string("shared") }
+        guard case .object(let claim)? = policy?["claimSchema"] else {
+            return XCTFail("the shared context holds no claim")
+        }
+        XCTAssertEqual(claim["expectedValue"], .string(values[winner]), "another listing's claim overwrote the answered one")
+    }
+
+    func testAContextNamesOneGroupEvenWithTheSameCredentialType() async throws {
+        try await startNode([])
+        try await registerTrustedIssuers()
+        let ada = try await identity("founder:ada")
+        let bo = try await identity("founder:bo")
+        let first = try await declareThroughTheDirectory(slug: "chess-club", displayName: "Chess club", founders: [ada])
+        let second = try await declareThroughTheDirectory(slug: "go-club", displayName: "Go club", founders: [bo])
+        XCTAssertEqual(first.definition.credentialType, second.definition.credentialType,
+                       "the premise: both groups issue the default type")
+        let firstIssuer = try IdentityLinkProtocolService.did(for: first.definition.custodianKey)
+        let secondIssuer = try IdentityLinkProtocolService.did(for: second.definition.custodianKey)
+
+        let listed = await listRefusal(listPayload(first.definition.anchor, context: "membership"))
+        XCTAssertNil(listed)
+        let reading = TrustedIssuerReading(resolver: resolver, owner: nodeOwner)
+        let policies = try await reading.policies()
+        let shared = await listRefusal(listPayload(second.definition.anchor, context: "membership"))
+        XCTAssertEqual(shared, "trust_context_conflict", "a second group's credentials would count in the first's context")
+        let awaited1 = try await reading.policies()
+        XCTAssertEqual(awaited1, policies)
+        let awaited2 = try await contexts(of: secondIssuer)
+        XCTAssertNil(awaited2, "the refused group's issuer was listed")
+        let own = await listRefusal(listPayload(second.definition.anchor, context: "go-membership"))
+        XCTAssertNil(own)
+        let awaited3 = try await contexts(of: firstIssuer)
+        XCTAssertEqual(awaited3, [.string("membership")])
+        let awaited4 = try await contexts(of: secondIssuer)
+        XCTAssertEqual(awaited4, [.string("go-membership")])
+    }
+
+    func testAStoredPolicyIsKeptOnlyWhenEveryFieldAgrees() async throws {
+        let stage = try await startStage()
+        let trusted = try await registerTrustedIssuers()
+        let anchor = stage.definition.anchor
+        let issuer = try await issuerDID(of: stage)
+        let reading = TrustedIssuerReading(resolver: resolver, owner: nodeOwner)
+        let asked = GroupTrustContext(
+            contextID: "membership", claimPath: "credentialSubject.role", expectedValue: "student",
+            maximumCredentialAgeSeconds: Self.longAge)
+        let stated = GroupEntityHost.trustPolicy(asked, credentialType: stage.definition.credentialType)
+
+        // Looser or other in one field each, written by hand beforehand.
+        let changes: [(String, ValueType)] = [
+            ("requireSubjectBinding", .bool(false)),
+            ("acceptedDidMethods", .list([])),
+            ("maximumCredentialAgeSeconds", .float(Self.longAge * 2)),
+            ("threshold", .float(0.1)),
+            ("requireIndependentSources", .integer(1)),
+            ("maxGraphDepth", .integer(5)),
+            ("acceptedIssuerKinds", .list([.string("person")])),
+            ("timeDecayHalfLifeDays", .float(30)),
+        ]
+        for (index, (field, value)) in changes.enumerated() {
+            let context = "loose-\(index)"
+            var policy = stated
+            policy["contextId"] = .string(context)
+            policy[field] = value
+            _ = try await trusted.set(keypath: "trustedIssuers.policy.upsert", value: .object(policy), requester: nodeOwner)
+            let before = try await reading.policies()
+            let refusal = await listRefusal(listPayload(anchor, context: context))
+            XCTAssertEqual(refusal, "trust_context_conflict", "a context whose \(field) differs took the listing")
+            let after = try await reading.policies()
+            XCTAssertEqual(after, before, field)
+        }
+        let awaited1 = try await contexts(of: issuer)
+        XCTAssertNil(awaited1, "the issuer was listed for a context it was refused in")
+
+        // Listed once, a listing that asks a tighter age is refused, not
+        // answered with the age the context had.
+        let listed = await listRefusal(listPayload(anchor, context: "membership"))
+        XCTAssertNil(listed)
+        var tighter = listPayload(anchor, context: "membership")
+        tighter[DirectoryField.maximumCredentialAgeSeconds] = .float(3_600)
+        let tightened = await listRefusal(tighter)
+        XCTAssertEqual(tightened, "trust_context_conflict")
+
+        // The display name is the only field that may differ.
+        var named = stated
+        named["contextId"] = .string("named")
+        named["displayName"] = .string("Membership, by hand")
+        _ = try await trusted.set(keypath: "trustedIssuers.policy.upsert", value: .object(named), requester: nodeOwner)
+        let kept = try await directorySet(GroupDirectoryContract.trustList, listPayload(anchor, context: "named"), as: nodeOwner)
+        XCTAssertEqual(kept[DirectoryField.policyWritten], .bool(false))
+        let awaited2 = try await contexts(of: issuer)
+        XCTAssertEqual(awaited2, [.string("membership"), .string("named")])
+    }
+
+    func testASuspendedIssuerIsRefused() async throws {
+        let stage = try await startStage()
+        let trusted = try await registerTrustedIssuers()
+        let anchor = stage.definition.anchor
+        let issuer = try await issuerDID(of: stage)
+        let reading = TrustedIssuerReading(resolver: resolver, owner: nodeOwner)
+        for status in ["suspended", "revoked"] {
+            _ = try await trusted.set(keypath: "trustedIssuers.issuer.upsert", value: .object([
+                "issuerId": .string(issuer), "displayName": .string("Held back"),
+                "contexts": .list([.string("elsewhere")]), "status": .string(status),
+            ]), requester: nodeOwner)
+            let issuers = try await reading.issuers()
+            let refusal = await listRefusal(listPayload(anchor, context: "membership"))
+            XCTAssertEqual(refusal, "trusted_issuer_not_active", status)
+            let policies = try await reading.policies()
+            XCTAssertEqual(policies, [], "a refused listing wrote a policy (\(status))")
+            let after = try await reading.issuers()
+            XCTAssertEqual(after, issuers, status)
+        }
+    }
+}
+
+/// TrustedIssuers that waits before every write, so listings that are not
+/// kept apart overlap between their reads and their writes.
+final class WidenedTrustedIssuerCell: TrustedIssuerCell {
+    override func set(keypath: String, value: ValueType, requester: Identity) async throws -> ValueType? {
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        return try await super.set(keypath: keypath, value: value, requester: requester)
     }
 }

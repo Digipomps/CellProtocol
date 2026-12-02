@@ -54,8 +54,11 @@ public struct GroupDirectoryError: Error, Equatable, Sendable {
     public static let freshAuthFailed = GroupDirectoryError("fresh_auth_failed")
     public static let trustedIssuersUnavailable = GroupDirectoryError("trusted_issuers_unavailable")
     public static let trustedIssuersRefused = GroupDirectoryError("trusted_issuers_refused")
-    /// The consumer context already holds a policy for another claim.
+    /// The consumer context holds another policy than the one asked for, or
+    /// lists another issuer.
     public static let trustContextConflict = GroupDirectoryError("trust_context_conflict")
+    /// TrustedIssuers holds the group's issuer as suspended or revoked.
+    public static let trustedIssuerNotActive = GroupDirectoryError("trusted_issuer_not_active")
 }
 
 /// What a node owner states to declare a group at runtime. The host fills in
@@ -332,6 +335,18 @@ extension GroupEntityHost {
         }
     }
 
+    /// Two keys that are nobody's, to check a definition with before custody
+    /// makes the real ones. They are never stored or used to sign.
+    static func standInKeys() -> GroupProvisionedKeys {
+        func key() -> IdentityPublicKeyDescriptor {
+            var bytes = Data(count: 32)
+            for index in bytes.indices { bytes[index] = UInt8.random(in: 0...255) }
+            return IdentityPublicKeyDescriptor(
+                uuid: UUID().uuidString, publicKey: bytes, algorithm: .EdDSA, curveType: .Curve25519)
+        }
+        return GroupProvisionedKeys(cellOwnerKey: key(), custodianKey: key())
+    }
+
     private func runtimeDefinition(
         anchor: GroupAnchor,
         displayName: String,
@@ -384,19 +399,22 @@ extension GroupEntityHost {
             if let fault = freshNameFault(anchor: anchor, displayName: request.displayName, view: view) {
                 throw fault
             }
-            // What can be checked without keys is checked before any key is
-            // made: a definition that will not validate makes none.
-            guard OwnershipAgreement.templates.contains(where: { $0.templateID == request.ownershipTemplateID }),
-                  request.founders.isEmpty == false else {
-                throw GroupDirectoryError.invalidDefinition
-            }
-            let keys = try await provisionKeys(for: anchor)
-            do {
-                return try runtimeDefinition(
+            func definition(_ keys: GroupProvisionedKeys) throws -> GroupDefinition {
+                try runtimeDefinition(
                     anchor: anchor, displayName: request.displayName, credentialType: request.credentialType,
                     ownershipTemplateID: request.ownershipTemplateID, timeZoneID: request.timeZoneID,
                     initialRoles: request.initialRoles, messages: request.messages,
                     founders: request.founders, keys: keys)
+            }
+            // The whole definition is checked before any key is made, with
+            // stand-in keys: one that will not validate makes none, so a
+            // mistyped field never takes the slug.
+            guard request.founders.isEmpty == false, (try? definition(Self.standInKeys())) != nil else {
+                throw GroupDirectoryError.invalidDefinition
+            }
+            let keys = try await provisionKeys(for: anchor)
+            do {
+                return try definition(keys)
             } catch {
                 try? await adapters.custody.discard(for: anchor)
                 throw GroupDirectoryError.invalidDefinition
@@ -513,12 +531,52 @@ extension GroupEntityHost {
     /// node's TrustedIssuers: the context's policy (`policy.upsert`) and the
     /// issuer allowed in it (`issuer.addContext`, or `issuer.upsert` for an
     /// issuer the node has never listed). Other contexts the issuer is
-    /// listed for stay as they are. A context that holds a policy for
-    /// another claim is refused, never overwritten.
+    /// listed for stay as they are.
     ///
-    /// The node's TrustedIssuers cell must be the node owner's.
+    /// Refused, with nothing written (`trust_context_conflict`): a context
+    /// that holds any other policy than the one this listing states, in any
+    /// field but its display name, and a context that lists another issuer.
+    /// One context names one group: the group's issuer is its own custodian
+    /// key, so the issuer a context admits binds the anchor too. An issuer
+    /// TrustedIssuers holds as suspended or revoked is refused
+    /// (`trusted_issuer_not_active`): listing it would grant nothing.
+    ///
+    /// Listings run one at a time, beside no other directory act, so two
+    /// listings never lose each other's context or policy. The node's
+    /// TrustedIssuers cell must be the node owner's.
     @discardableResult
     public func listTrust(for anchor: GroupAnchor, context trust: GroupTrustContext) async throws -> GroupTrustListing {
+        try await withStartGate {
+            try await listTrustAlone(for: anchor, context: trust)
+        }
+    }
+
+    /// The policy `trust.list` writes for `trust`, every field stated, so a
+    /// stored policy is this one exactly when they agree.
+    static func trustPolicy(_ trust: GroupTrustContext, credentialType: String) -> Object {
+        [
+            "contextId": .string(trust.contextID),
+            "displayName": .string(trust.contextID),
+            "claimSchema": .object([
+                "credentialType": .string(credentialType),
+                "subjectPath": .string(trust.claimPath),
+                "operator": .string("=="),
+                "expectedValue": .string(trust.expectedValue),
+            ]),
+            "threshold": .float(0.6),
+            "requireRevocationCheck": .bool(trust.requireRevocationCheck),
+            "requireSubjectBinding": .bool(true),
+            "requireIndependentSources": .integer(0),
+            "maxGraphDepth": .integer(2),
+            "acceptedIssuerKinds": .list([]),
+            "acceptedDidMethods": .list([.string("did:key")]),
+            "timeDecayHalfLifeDays": .float(180),
+            "maximumCredentialAgeSeconds": .float(trust.maximumCredentialAgeSeconds),
+            "status": .string("active"),
+        ]
+    }
+
+    private func listTrustAlone(for anchor: GroupAnchor, context trust: GroupTrustContext) async throws -> GroupTrustListing {
         let view = try? await directoryLedger().view
         guard let definition = knownDefinition(anchor, view: view) else {
             throw GroupDirectoryError(.notRegistered)
@@ -533,42 +591,40 @@ extension GroupEntityHost {
         let issuers = try await trustedIssuers()
         let owner = nodeOwner
 
-        let claim: Object = [
-            "credentialType": .string(definition.credentialType),
-            "subjectPath": .string(trust.claimPath),
-            "operator": .string("=="),
-            "expectedValue": .string(trust.expectedValue),
-        ]
-        // The context's policy: written when the context has none, kept when
-        // it is this one, refused when it is another claim's.
-        var policyWritten = false
-        let policies = try? await issuers.get(keypath: "trustedIssuers.policies", requester: owner)
-        guard case .list(let held)? = policies else {
-            throw GroupDirectoryError.trustedIssuersRefused
+        // Everything is read and checked before anything is written.
+        func objects(_ keypath: String) async throws -> [Object] {
+            guard case .list(let held)? = try? await issuers.get(keypath: keypath, requester: owner) else {
+                throw GroupDirectoryError.trustedIssuersRefused
+            }
+            return held.compactMap { if case .object(let object) = $0 { return object } else { return nil } }
         }
-        let existing = held.compactMap { value -> Object? in
-            guard case .object(let object) = value, object["contextId"] == .string(trust.contextID) else { return nil }
-            return object
-        }.first
+        let listedIssuers = try await objects("trustedIssuers.issuers")
+        let ownProfile = listedIssuers.first { $0["issuerId"] == .string(issuerDID) }
+        if let ownProfile, ownProfile["status"] != .string("active") {
+            throw GroupDirectoryError.trustedIssuerNotActive
+        }
+        let others = listedIssuers.filter { profile in
+            guard profile["issuerId"] != .string(issuerDID), case .list(let contexts)? = profile["contexts"] else {
+                return false
+            }
+            return contexts.contains(.string(trust.contextID))
+        }
+        guard others.isEmpty else {
+            throw GroupDirectoryError.trustContextConflict
+        }
+        let policy = Self.trustPolicy(trust, credentialType: definition.credentialType)
+        let existing = try await objects("trustedIssuers.policies").first { $0["contextId"] == .string(trust.contextID) }
+        var policyWritten = false
         if let existing {
-            guard existing["claimSchema"] == .object(claim),
-                  existing["requireRevocationCheck"] == .bool(trust.requireRevocationCheck),
-                  existing["status"] == .string("active") else {
+            // Kept only when it is this very policy, in every field it states.
+            var held = existing
+            var stated = policy
+            held["displayName"] = nil
+            stated["displayName"] = nil
+            guard held == stated else {
                 throw GroupDirectoryError.trustContextConflict
             }
         } else {
-            let policy: Object = [
-                "contextId": .string(trust.contextID),
-                "displayName": .string(trust.contextID),
-                "claimSchema": .object(claim),
-                "threshold": .float(0.6),
-                "requireRevocationCheck": .bool(trust.requireRevocationCheck),
-                "requireSubjectBinding": .bool(true),
-                "requireIndependentSources": .integer(0),
-                "acceptedDidMethods": .list([.string("did:key")]),
-                "maximumCredentialAgeSeconds": .float(trust.maximumCredentialAgeSeconds),
-                "status": .string("active"),
-            ]
             let written = try? await issuers.set(
                 keypath: "trustedIssuers.policy.upsert", value: .object(policy), requester: owner)
             guard case .object(let stored)? = written, stored["contextId"] == .string(trust.contextID) else {
@@ -580,9 +636,11 @@ extension GroupEntityHost {
         // The issuer in the context. `addContext` merges; only an issuer the
         // node has never listed is made, with this one context.
         let addition: Object = ["issuerId": .string(issuerDID), "contextId": .string(trust.contextID)]
-        var added = try? await issuers.set(
-            keypath: "trustedIssuers.issuer.addContext", value: .object(addition), requester: owner)
-        if case .string? = added {
+        let added: ValueType?
+        if ownProfile != nil {
+            added = try? await issuers.set(
+                keypath: "trustedIssuers.issuer.addContext", value: .object(addition), requester: owner)
+        } else {
             let profile: Object = [
                 "issuerId": .string(issuerDID),
                 "displayName": .string(definition.displayName),
@@ -591,16 +649,11 @@ extension GroupEntityHost {
                 "contexts": .list([.string(trust.contextID)]),
                 "status": .string("active"),
             ]
-            guard case .object? = try? await issuers.set(
-                keypath: "trustedIssuers.issuer.upsert", value: .object(profile), requester: owner) else {
-                throw GroupDirectoryError.trustedIssuersRefused
-            }
-            // Merged again: a context another caller added meanwhile stays.
             added = try? await issuers.set(
-                keypath: "trustedIssuers.issuer.addContext", value: .object(addition), requester: owner)
+                keypath: "trustedIssuers.issuer.upsert", value: .object(profile), requester: owner)
         }
         guard case .object(let profile)? = added, case .list(let contexts)? = profile["contexts"],
-              contexts.contains(.string(trust.contextID)) else {
+              contexts.contains(.string(trust.contextID)), profile["status"] == .string("active") else {
             throw GroupDirectoryError.trustedIssuersRefused
         }
         return GroupTrustListing(
@@ -671,7 +724,10 @@ extension GroupEntityHost {
     /// The founder's receipt of a founded group: its seal, its `active`
     /// record and a head the node owner signs over that record now. Any later
     /// head of the same ledger holds the record at the same place, so the
-    /// receipt is the same whenever it is asked for.
+    /// seal, the record and the signed sequence and head hash are the same
+    /// whenever it is asked for. The signature bytes need not be: a P-256
+    /// key, and Curve25519 on Apple platforms, sign with fresh randomness,
+    /// so two receipts of one founding are compared by what they sign.
     func foundingReceipt(for anchor: GroupAnchor) async -> GroupFoundingReceipt? {
         guard let view = try? await directoryLedger().view,
               let record = view.records.first(where: { $0.anchor == anchor && $0.kind == .active }),
@@ -739,17 +795,21 @@ extension GroupEntityHost {
             if let fault = freshNameFault(anchor: anchor, displayName: displayName, view: view) {
                 throw fault
             }
-            guard OwnershipAgreement.templates.contains(where: { $0.templateID == ownershipTemplateID }) else {
+            func made(_ keys: GroupProvisionedKeys) throws -> GroupDefinition {
+                try runtimeDefinition(
+                    anchor: anchor, displayName: displayName,
+                    credentialType: GroupDeclarationRequest.defaultCredentialType,
+                    ownershipTemplateID: ownershipTemplateID, timeZoneID: "UTC", initialRoles: .open,
+                    messages: .neutralEnglish, founders: [creator], keys: keys)
+            }
+            // Checked whole, with stand-in keys, before any key is made.
+            guard (try? made(Self.standInKeys())) != nil else {
                 throw GroupDirectoryError.invalidDefinition
             }
             let keys = try await provisionKeys(for: anchor)
             let definition: GroupDefinition
             do {
-                definition = try runtimeDefinition(
-                    anchor: anchor, displayName: displayName,
-                    credentialType: GroupDeclarationRequest.defaultCredentialType,
-                    ownershipTemplateID: ownershipTemplateID, timeZoneID: "UTC", initialRoles: .open,
-                    messages: .neutralEnglish, founders: [creator], keys: keys)
+                definition = try made(keys)
             } catch {
                 try? await adapters.custody.discard(for: anchor)
                 throw GroupDirectoryError.invalidDefinition
