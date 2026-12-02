@@ -9,6 +9,7 @@ import CellBaseTestSupport
 // Creation from the directory, `create.*` (design §7 "Created group", §8
 // "GroupDirectoryCell", G10, G16). Shipped `.closed`; these suites open it.
 //   closed unless the host opens it             testCreationIsClosedUntilTheHostOpensIt
+//   no creation on an ephemeral key store       testCreationNeedsADurableKeyStore
 //   reserve, confirm, found, restart            testACreatorCreatesAGroupWithoutARestart
 //   a fresh authentication over its challenge   testConfirmNeedsAFreshAuthenticationOverItsOwnChallenge
 //   one open reservation, a limit per creator   testACreatorHoldsOneReservationAndNoMoreThanTheLimit
@@ -131,6 +132,40 @@ final class GroupCreationTests: GroupDirectoryTestCase {
         XCTAssertEqual(awaited4, "fresh_auth_unavailable")
         XCTAssertEqual(vault.createdContexts, made, "a refused prepare made an identity")
         XCTAssertEqual(try ledgerView().records, [])
+    }
+
+    /// Design §7 "Limits on creation": without `durability == .durable`
+    /// the directory refuses `create.prepare` with `key_store_not_durable`,
+    /// before any identity, key or ledger record is made. `declare.prepare`
+    /// has no such rule: it is the node owner's own act, and its file can be
+    /// pinned.
+    func testCreationNeedsADurableKeyStore() async throws {
+        custodyDurable = false
+        try await openCreation()
+        XCTAssertEqual(custody.durability, .ephemeral)
+        let person = try await creator("ephemeral")
+        let policy = try await directoryGet(GroupDirectoryContract.policy, as: person)
+        XCTAssertEqual(policy[DirectoryField.keyDurability], .string("ephemeral"))
+        let made = vault.createdContexts
+        let refused = await prepareRefusal("fleeting-group", "Fleeting group", as: person)
+        XCTAssertEqual(refused, "key_store_not_durable")
+        do {
+            _ = try await host.prepareCreation(
+                displayName: "Fleeting group", slug: "fleeting-group",
+                ownershipTemplateID: OwnershipAgreement.oneAlone.templateID, creator: try descriptor(person))
+            XCTFail("the host prepared a creation on an ephemeral key store")
+        } catch let error as GroupDirectoryError {
+            XCTAssertEqual(error.reasonCode, "key_store_not_durable")
+        }
+        XCTAssertEqual(vault.createdContexts, made, "a refused prepare made an identity")
+        XCTAssertEqual(try ledgerView().records, [], "a refused prepare reserved")
+
+        // The same node with a durable key store prepares it.
+        custodyDurable = true
+        try await startNode([])
+        let durable = try await creator("durable")
+        let prepared = try await prepare("fleeting-group", "Fleeting group", as: durable)
+        XCTAssertEqual(prepared[DirectoryField.anchorID], .string("entity:g-fleeting-group"))
     }
 
     func testACreatorCreatesAGroupWithoutARestart() async throws {

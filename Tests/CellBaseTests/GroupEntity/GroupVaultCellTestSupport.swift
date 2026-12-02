@@ -188,8 +188,10 @@ final class GroupTestCustody: OrganizationKeyCustodyProviding, @unchecked Sendab
     private var failure: (afterCalls: Int, error: GroupKeyCustodyError)?
     private var sealedCalls = 0
 
-    init(vault: IdentityVaultProtocol) {
-        base = SoftwareTestKeyCustody(vault: vault, durable: true, acknowledging: .exportableTestKey)
+    /// With `durable` false the custody says its keys may not outlive a
+    /// restart, as a host states for a key store held in memory.
+    init(vault: IdentityVaultProtocol, durable: Bool = true) {
+        base = SoftwareTestKeyCustody(vault: vault, durable: durable, acknowledging: .exportableTestKey)
     }
 
     var durability: GroupKeyDurability { base.durability }
@@ -507,6 +509,9 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
     /// Applied to the custody of the next process: see
     /// `GroupTestCustody.claimNonExportable(forCalls:)`.
     var custodySealedCalls = 0
+    /// Applied to the custody of the next process: false makes its key
+    /// store ephemeral.
+    var custodyDurable = true
     /// Owners whose mark or links in the process-wide link registry the test
     /// leaves behind.
     var linkedOwnerUUIDs: [String] = []
@@ -541,6 +546,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         heartbeat = GroupEntityHost.heartbeatInterval
         custodyFailure = nil
         custodySealedCalls = 0
+        custodyDurable = true
         vaultUUID = nil
         genesisRecorded = false
     }
@@ -656,7 +662,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
     /// attached to it, with the node ledger open unless `withLedger` is false.
     @discardableResult
     func boot(withLedger: Bool = true) async throws -> GroupEntityHost {
-        let custody = GroupTestCustody(vault: vault)
+        let custody = GroupTestCustody(vault: vault, durable: custodyDurable)
         if let custodyFailure {
             custody.fail(with: custodyFailure.error, afterCalls: custodyFailure.afterCalls)
         }
