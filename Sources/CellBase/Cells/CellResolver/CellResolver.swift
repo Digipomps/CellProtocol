@@ -147,6 +147,9 @@ public class CellResolver: CellResolverProtocol {
         return "urn:cellprotocol:remote-bridge:endpoint:sha256:\(base64URL)"
     }
 
+    /// The groups this resolver hosts. One table per resolver: a group cell
+    /// reaches its group through `owningResolver`, never through a static.
+    let groupTable = GroupResolverTable()
     var namedCellResolves = [String : CellResolve]()
     var loadCellFacilitators = [String : CellClusterFacilitator]()
     var resolverEmitter: FlowElementPusherCell? = nil
@@ -3233,6 +3236,7 @@ public class CellResolver: CellResolverProtocol {
         for emit in retained { await (emit as? BridgeBase)?.finishRetirement() }
         withStateLock { retiringBridges = retiringBridges.filter { ($0.value.emit as? BridgeBase)?.isFullyRetired != true } }
         remoteBridgeConnectionPool.reset()
+        groupTable.resetForTesting()
         await auditor.resetRuntimeStateForTesting()
         await lifecycleTracker.resetRuntimeStateForTesting()
     }
