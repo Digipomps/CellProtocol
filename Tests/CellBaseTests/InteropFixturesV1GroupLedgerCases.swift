@@ -200,6 +200,16 @@ extension InteropFixturesV1Tests {
         cases.append(try verdictCase("known-head-not-the-nodes", "A known head signed by Mallory in her own name is not skipped.", ledger, knownHeads: [try GroupLedgerForge.empty(attacker).head]))
         cases.append(try verdictCase("malformed-cells", "Chain and signature hold, and the cells record has no vault cell.", try GroupLedgerForge.chained(withoutVaultCell, signer: node)))
         cases.append(try verdictCase("step-not-allowed", "Chain and signature hold, and the group is made active without cells.", try GroupLedgerForge.chained([founded.records[2]], signer: node)))
+        var backwards = stopped.records
+        backwards[4] = try GroupLedgerForge.altered(backwards[4]) { $0["createdAt"] = IdentityLinkProtocolService.iso8601(at(170)) }
+        cases.append(try verdictCase("time-went-back", "Chain and signature hold, and the fifth record carries a time earlier than the fourth. Time never moves back along the chain, so a window or reservation that ran out stays run out.", try GroupLedgerForge.chained(backwards, signer: node)))
+        var otherBuild = ledger.records
+        otherBuild[3] = try GroupLedgerForge.altered(otherBuild[3]) {
+            var recorded = try! JSONSerialization.jsonObject(with: Data(base64Encoded: $0["definition"] as! String)!) as! [String: Any]
+            recorded["timeZoneID"] = "Mars/Olympus_Mons"
+            $0["definition"] = try! JSONSerialization.data(withJSONObject: recorded, options: [.sortedKeys]).base64EncodedString()
+        }
+        cases.append(try verdictCase("definition-not-accepted", "Chain and signature hold, and the declared record's definition names a time zone no runtime has. The chain binds the bytes: the ledger verifies, and only that group is refused. A definition a build does not accept (or whose anchor, canonical bytes or hashes are not the record's) never makes the ledger malformed.", try GroupLedgerForge.chained(otherBuild, signer: node)))
         cases.append(try verdictCase("cells-twice", "Chain and signature hold, and one group's cells are recorded twice.", try GroupLedgerForge.chained([founded.records[1], founded.records[1]], signer: node)))
 
         // A founder's receipt held against a ledger.
