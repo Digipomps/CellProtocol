@@ -116,7 +116,7 @@ extension GroupDirectoryCell {
     static let creationSummary =
         "Nobody trusts this group until a node owner lists it for a context."
 
-    private static let nodeOwnerMutationAccess = "-w-s"
+    static let nodeOwnerMutationAccess = "-w-s"
 
     // MARK: Template
 
@@ -128,8 +128,21 @@ extension GroupDirectoryCell {
     /// creator credential is listed by this delivery, so automatic
     /// admission on one is not offered.
     func applyTemplate(creation: GroupCreationPolicy) {
-        agreementAdmissionPolicy = creation.isClosed ? .automaticWhenConditionsMet : .ownerApprovalRequired
+        agreementAdmissionPolicy = Self.admissionPolicy(creation: creation)
         agreementTemplate.conditions = [Self.admissionCondition]
+        agreementTemplate.grants = Self.templateGrants(creation: creation)
+    }
+
+    /// How a request for the directory's contract is admitted under
+    /// `creation`.
+    static func admissionPolicy(creation: GroupCreationPolicy) -> AgreementAdmissionPolicy {
+        creation.isClosed ? .automaticWhenConditionsMet : .ownerApprovalRequired
+    }
+
+    /// The grants of the directory's template under `creation`: the read
+    /// keys, `groups.verify`, and the creation keys only while creation is
+    /// open. The node owner's keys are never granted.
+    static func templateGrants(creation: GroupCreationPolicy) -> [Grant] {
         var grants: [Grant] = []
         for key in GroupDirectoryContract.readKeys {
             grants.append(Grant("Read \(key) of the node directory", keypath: key, permission: "r---"))
@@ -141,7 +154,7 @@ extension GroupDirectoryCell {
         for key in writes {
             grants.append(Grant("Act through \(key) of the node directory", keypath: key, permission: "-w--"))
         }
-        agreementTemplate.grants = grants
+        return grants
     }
 
     /// Registers every key. Until a host attaches, the template grants

@@ -914,6 +914,54 @@
       "type" : "GroupReceiptVerdictInput"
     },
     {
+      "file" : "group.role-condition.valid.json",
+      "flow" : "group",
+      "id" : "group.role-condition.valid",
+      "type" : "GroupRoleAgreementTemplate"
+    },
+    {
+      "file" : "group.role-condition.invalid-anchor.json",
+      "flow" : "group",
+      "id" : "group.role-condition.invalid-anchor",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.issuer-not-did-key.json",
+      "flow" : "group",
+      "id" : "group.role-condition.issuer-not-did-key",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.role-missing.json",
+      "flow" : "group",
+      "id" : "group.role-condition.role-missing",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.keypath-not-requesters.json",
+      "flow" : "group",
+      "id" : "group.role-condition.keypath-not-requesters",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.trust-context-missing.json",
+      "flow" : "group",
+      "id" : "group.role-condition.trust-context-missing",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.trust-context-absent.json",
+      "flow" : "group",
+      "id" : "group.role-condition.trust-context-absent",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.unknown-type.json",
+      "flow" : "group",
+      "id" : "group.role-condition.unknown-type",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
       "file" : "group.contract.json",
       "flow" : "group",
       "id" : "group.contract",
