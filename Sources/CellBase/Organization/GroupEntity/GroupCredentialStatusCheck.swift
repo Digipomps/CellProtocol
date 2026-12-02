@@ -11,6 +11,9 @@ import Foundation
 // the credential for that. The answer is valid only when all of this holds:
 //   - the credential is an organization role credential of that anchor,
 //     issued under that DID and signed by its key;
+//   - it is in force now: issued no later than now (with a small allowance
+//     for clocks that differ between nodes), and its signed `validUntil`
+//     has not passed;
 //   - the node mirrors a status list for that DID, signed by it, for that
 //     same anchor (a list another group signed for its own DID is never the
 //     list of this one);
@@ -31,8 +34,14 @@ public enum GroupCredentialStatusDecision: String, Equatable, Sendable, CaseIter
     case issuerMismatch
     /// The credential, or the mirrored list, is for another group.
     case anchorMismatch
-    /// The credential is not an organization role credential, or has no id.
+    /// The credential is not an organization role credential, has no id,
+    /// or has no `validUntil` this check can read.
     case notARoleCredential
+    /// The credential's signed `validUntil` has passed. Expiry ends a role
+    /// without a revocation.
+    case expired
+    /// The credential says it was issued later than now.
+    case notYetValid
 }
 
 public struct GroupCredentialStatus: Equatable, Sendable {
@@ -46,6 +55,10 @@ public struct GroupCredentialStatus: Equatable, Sendable {
 }
 
 public enum GroupCredentialStatusCheck {
+    /// How far a credential's issuance date may lie ahead of the checking
+    /// node's clock, for clocks that differ between nodes.
+    public static let issuanceClockAllowance: TimeInterval = 300
+
     /// Checks `credential` against the mirrored status list of the group
     /// `anchor` whose credentials `issuerDID` signs.
     ///
@@ -76,6 +89,18 @@ public enum GroupCredentialStatusCheck {
               (try? await credential.verify(issuer: material.publicKey, curveType: material.curveType)) == true else {
             return answer(.issuerMismatch)
         }
+        // In force now. Read after the signature, so the dates are the
+        // issuer's.
+        guard case .string(let until)? = credential.credentialSubject[OrganizationRoleCredential.Field.validUntil],
+              let end = validUntil(until) else {
+            return answer(.notARoleCredential)
+        }
+        guard now <= end else {
+            return answer(.expired)
+        }
+        guard credential.issuanceDate <= now.addingTimeInterval(issuanceClockAllowance) else {
+            return answer(.notYetValid)
+        }
         let detail = await registry.statusDetail(
             issuerDID: issuerDID, credentialID: credential.id, now: now, maximumAge: maximumAge)
         guard let listAnchor = detail.organizationAnchorID else {
@@ -89,6 +114,19 @@ public enum GroupCredentialStatusCheck {
         case .revoked: return answer(.revoked, detail)
         case .unknown: return answer(.unknown, detail)
         }
+    }
+
+    /// The last instant `text` allows. ISO 8601 with a time is taken as it
+    /// is. A bare date (`2027-06-30`) names no time zone, and is taken as
+    /// the first instant of that day in UTC: a bare date never lets a role
+    /// run past the day it names. Anything else is not read.
+    static func validUntil(_ text: String) -> Date? {
+        if let instant = ISO8601DateFormatter().date(from: text) {
+            return instant
+        }
+        let day = ISO8601DateFormatter()
+        day.formatOptions = [.withFullDate]
+        return day.date(from: text)
     }
 
     private static func issuer(of credential: VCClaim) -> String? {
