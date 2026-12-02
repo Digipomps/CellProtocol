@@ -106,7 +106,8 @@ jobs:
             FlowPlacementRunnerTests IdentityLinkClientTests \
             GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests \
             PersistedCellTypeRegistrationTests TrustedIssuerCellTests TrustedIssuerPersistenceTests \
-            CredentialStatusHighWaterMarkTests InMemoryCellStorageTests InteropFixturesV1GroupCases; do
+            CredentialStatusHighWaterMarkTests InMemoryCellStorageTests InteropFixturesV1GroupCases \
+            InteropFixturesV1GroupLedgerCases; do
             cp "Tests/CellBaseTests/${suite}.swift" "${gate_root}/Tests/DeviceIngressLinuxTests/"
           done
           # The group entity suites keep their subfolder, with their test
@@ -114,7 +115,8 @@ jobs:
           # fails the job.
           cp -R Tests/CellBaseTests/GroupEntity "${gate_root}/Tests/DeviceIngressLinuxTests/GroupEntity"
           for suite in GroupDefinitionTests GroupNamingTests GroupMessageTableTests \
-            GroupEntityContractTests GroupProposalLogTests GroupApprovalChallengeTests; do
+            GroupEntityContractTests GroupProposalLogTests GroupApprovalChallengeTests \
+            GroupLedgerTests; do
             test -f "${gate_root}/Tests/DeviceIngressLinuxTests/GroupEntity/${suite}.swift"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \
