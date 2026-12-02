@@ -3,8 +3,32 @@
 
 import Foundation
 
+/// Lets one snapshot write of a cell finish before the next one starts.
+private actor SnapshotWriteGate {
+    private var isHeld = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func enter() async {
+        guard isHeld else {
+            isHeld = true
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func leave() {
+        if waiters.isEmpty {
+            isHeld = false
+        } else {
+            // Hand the gate straight to the next writer.
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
 public class TrustedIssuerCell: GeneralCell {
     private static let supportedDidMethods: Set<String> = ["did:key"]
+    private static let issuerAddContextKey = "trustedIssuers.issuer.addContext"
     private static let maximumEvaluationRecords = 512
     private static let maximumEvaluationIdentifierUTF8Bytes = 512
     private static let maximumEncodedEvaluationRecordBytes = 65_536
@@ -198,6 +222,11 @@ public class TrustedIssuerCell: GeneralCell {
     private var evaluationCurrentByKey: [String: EvaluationRecord]
     private var evaluationHistory: [EvaluationRecord]
     private let stateLock = NSLock()
+    /// Orders this cell's snapshot writes; see `persistAcceptedMutation()`.
+    private let snapshotWriteGate = SnapshotWriteGate()
+    /// Coding keys that were present in the stored snapshot but could not be
+    /// decoded. Non-empty means memory holds less than storage does.
+    private var unreadableStoredStateKeys: [String] = []
 
     required init(owner: Identity) async {
         policiesByContext = [:]
@@ -227,13 +256,22 @@ public class TrustedIssuerCell: GeneralCell {
 
     required init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        policiesByContext = (try? container.decode([String: TrustPolicy].self, forKey: .policiesByContext)) ?? [:]
-        issuersById = (try? container.decode([String: IssuerProfile].self, forKey: .issuersById)) ?? [:]
-        attestationsById = (try? container.decode([String: TrustAttestation].self, forKey: .attestationsById)) ?? [:]
-        evaluationCurrentByKey = (try? container.decode([String: EvaluationRecord].self, forKey: .evaluationCurrentByKey)) ?? [:]
-        evaluationHistory = (try? container.decode([EvaluationRecord].self, forKey: .evaluationHistory)) ?? []
+        var unreadableKeys: [String] = []
+        policiesByContext = Self.decodeStoredState(container, .policiesByContext, default: [:], unreadable: &unreadableKeys)
+        issuersById = Self.decodeStoredState(container, .issuersById, default: [:], unreadable: &unreadableKeys)
+        attestationsById = Self.decodeStoredState(container, .attestationsById, default: [:], unreadable: &unreadableKeys)
+        evaluationCurrentByKey = Self.decodeStoredState(container, .evaluationCurrentByKey, default: [:], unreadable: &unreadableKeys)
+        evaluationHistory = Self.decodeStoredState(container, .evaluationHistory, default: [], unreadable: &unreadableKeys)
+        unreadableStoredStateKeys = unreadableKeys
 
         try super.init(from: decoder)
+
+        if !unreadableKeys.isEmpty {
+            CellBase.diagnosticLog(
+                "TrustedIssuerCell \(uuid) loaded without unreadable stored state: \(unreadableKeys.joined(separator: ", "))",
+                domain: .lifecycle
+            )
+        }
 
         evaluationHistory = Self.boundedEvaluationHistory(evaluationHistory)
         evaluationCurrentByKey = Self.boundedCurrentEvaluations(
@@ -241,6 +279,26 @@ public class TrustedIssuerCell: GeneralCell {
             policiesByContext: policiesByContext,
             issuersById: issuersById
         )
+    }
+
+    /// Decoding stays lenient (a missing or unreadable part starts empty), but
+    /// a part that was stored and could not be read is remembered so the
+    /// write-through persist does not replace it with the empty value.
+    private static func decodeStoredState<Value: Decodable>(
+        _ container: KeyedDecodingContainer<CodingKeys>,
+        _ key: CodingKeys,
+        default defaultValue: Value,
+        unreadable: inout [String]
+    ) -> Value {
+        guard container.contains(key) else {
+            return defaultValue
+        }
+        do {
+            return try container.decode(Value.self, forKey: key)
+        } catch {
+            unreadable.append(key.stringValue)
+            return defaultValue
+        }
     }
 
     public override func encode(to encoder: Encoder) throws {
@@ -384,6 +442,14 @@ public class TrustedIssuerCell: GeneralCell {
                 return .string("denied")
             }
             return try await self.handleIssuerUpsert(payload: value, requester: requester)
+        }
+        await addInterceptForSet(requester: owner, key: Self.issuerAddContextKey) { [weak self] _, value, requester in
+            guard let self else { return .string("failure") }
+            guard await self.validateAccess("-w--", at: Self.issuerAddContextKey, for: requester),
+                  self.requesterIsCellOwner(requester) else {
+                return .string("denied")
+            }
+            return try await self.handleIssuerAddContext(payload: value, requester: requester)
         }
         await addInterceptForSet(requester: owner, key: "trustedIssuers.issuer.delete") { [weak self] _, value, requester in
             guard let self else { return .string("failure") }
@@ -568,6 +634,7 @@ public class TrustedIssuerCell: GeneralCell {
                 $0.value.contextId != contextId
             }
         }
+        await persistAcceptedMutation()
         return .object(policy.asObject())
     }
 
@@ -588,6 +655,9 @@ public class TrustedIssuerCell: GeneralCell {
             }
             return removed
         }
+        // Persist also when nothing was removed: a repeated delete is how a
+        // caller repairs a snapshot write that failed the first time.
+        await persistAcceptedMutation()
         return .object(["contextId": .string(contextId), "removed": .bool(removed)])
     }
 
@@ -636,6 +706,44 @@ public class TrustedIssuerCell: GeneralCell {
             // Clear the cache rather than leaving downstream trust snapshots stale.
             evaluationCurrentByKey.removeAll(keepingCapacity: true)
         }
+        await persistAcceptedMutation()
+        return .object(profile.asObject())
+    }
+
+    /// Adds one allowed context to an existing issuer profile and leaves every
+    /// other field as it was. `issuer.upsert` replaces the whole profile, so two
+    /// consumers that each list the same issuer would otherwise overwrite each
+    /// other's context. Unknown issuers are refused: a profile is created only
+    /// by `issuer.upsert`, where weight, kind and status are stated explicitly.
+    private func handleIssuerAddContext(payload: ValueType, requester: Identity) async throws -> ValueType {
+        guard case .object(let object) = payload else {
+            return .string("error: invalid payload for \(Self.issuerAddContextKey)")
+        }
+        guard let issuerId = stringValue(object["issuerId"]), !issuerId.isEmpty else {
+            return .string("error: missing issuerId")
+        }
+        guard let contextId = stringValue(object["contextId"]), !contextId.isEmpty else {
+            return .string("error: missing contextId")
+        }
+        guard Self.evaluationIdentifierIsBounded(issuerId),
+              Self.evaluationIdentifierIsBounded(contextId) else {
+            return .string(Self.identifierLimitError)
+        }
+        guard let profile = withStateLock({ () -> IssuerProfile? in
+            guard var profile = issuersById[issuerId] else {
+                return nil
+            }
+            // Read, merge and write under one lock so concurrent additions
+            // cannot lose each other's context.
+            profile.contexts = Array(Set(profile.contexts).union([contextId])).sorted()
+            profile.updatedAt = Date().timeIntervalSince1970
+            issuersById[issuerId] = profile
+            evaluationCurrentByKey.removeAll(keepingCapacity: true)
+            return profile
+        }) else {
+            return .string("error: issuer not found")
+        }
+        await persistAcceptedMutation()
         return .object(profile.asObject())
     }
 
@@ -654,6 +762,9 @@ public class TrustedIssuerCell: GeneralCell {
             evaluationCurrentByKey.removeAll(keepingCapacity: true)
             return removed
         }
+        // Persist also when nothing was removed: a repeated delete is how a
+        // caller repairs a snapshot write that failed the first time.
+        await persistAcceptedMutation()
         return .object(["issuerId": .string(issuerId), "removed": .bool(removed)])
     }
 
@@ -695,6 +806,7 @@ public class TrustedIssuerCell: GeneralCell {
                 $0.value.contextId != contextId
             }
         }
+        await persistAcceptedMutation()
         return .object(attestation.asObject())
     }
 
@@ -721,6 +833,7 @@ public class TrustedIssuerCell: GeneralCell {
         }) else {
             return .string("error: attestation not found")
         }
+        await persistAcceptedMutation()
         return .object(attestation.asObject())
     }
 
@@ -1306,6 +1419,68 @@ public class TrustedIssuerCell: GeneralCell {
         }
     }
 
+    /// The single durability boundary for accepted registry mutations (policy,
+    /// issuer and attestation writes). It uses the resolver's plain snapshot
+    /// path; when a read-back-verified persist exists, switch the one call
+    /// below and decide there how a failed write is reported.
+    ///
+    /// Writes of this cell are taken one at a time. The snapshot is encoded
+    /// when the write runs, so each write holds at least the mutation that
+    /// asked for it, and a slower earlier write can not land after a newer one.
+    ///
+    /// A cell that is not declared persistent keeps its previous in-memory
+    /// behaviour.
+    private func persistAcceptedMutation() async {
+        guard persistancy == .persistant else {
+            return
+        }
+        guard unreadableStoredStateKeys.isEmpty else {
+            // Memory holds less than the stored snapshot. Leave the stored
+            // snapshot as it is instead of replacing it on the first write.
+            CellBase.diagnosticLog(
+                "TrustedIssuerCell \(uuid) did not persist an accepted mutation: stored state was unreadable (\(unreadableStoredStateKeys.joined(separator: ", ")))",
+                domain: .lifecycle
+            )
+            return
+        }
+        guard let resolver = snapshotPersistingResolver() else {
+            CellBase.diagnosticLog(
+                "TrustedIssuerCell \(uuid) is persistent but has no resolver to persist an accepted mutation",
+                domain: .lifecycle
+            )
+            return
+        }
+        await snapshotWriteGate.enter()
+        let persisted = await resolver.persistCellSnapshot(self)
+        await snapshotWriteGate.leave()
+        if persisted == false {
+            CellBase.diagnosticLog(
+                "TrustedIssuerCell \(uuid) could not persist an accepted mutation",
+                domain: .lifecycle
+            )
+        }
+    }
+
+    /// The one place that chooses which resolver stores this cell. Today that
+    /// is the process default, as for the other write-through cells; when a
+    /// cell knows the resolver that holds it, return that one here.
+    private func snapshotPersistingResolver() -> CellResolver? {
+        CellBase.defaultCellResolver as? CellResolver
+    }
+
+    /// `issuer.addContext` is reserved for the cell owner. The caller has
+    /// already passed `validateAccess`; this excludes Contract holders whose
+    /// grant covers the `trustedIssuers` subtree.
+    private func requesterIsCellOwner(_ requester: Identity) -> Bool {
+        guard requester.uuid == owner.uuid else {
+            return false
+        }
+        guard owner.signingPublicKeyFingerprint != nil else {
+            return true
+        }
+        return requester.referencesSameSigningIdentity(as: owner)
+    }
+
     private func withStateLock<T>(_ body: () throws -> T) rethrows -> T {
         stateLock.lock()
         defer { stateLock.unlock() }
@@ -1783,6 +1958,20 @@ public class TrustedIssuerCell: GeneralCell {
 
         await registerExploreContract(
             requester: requester,
+            key: Self.issuerAddContextKey,
+            method: .set,
+            input: Self.issuerAddContextSchema(),
+            returns: ExploreContract.oneOfSchema(
+                options: [Self.issuerSchema(), ExploreContract.schema(type: "string")],
+                description: "Returns the merged issuer profile or an error string."
+            ),
+            permissions: ["-w--"],
+            required: true,
+            description: .string("Adds one allowed context to an existing issuer profile without replacing it. Owner only.")
+        )
+
+        await registerExploreContract(
+            requester: requester,
             key: "trustedIssuers.issuer.delete",
             method: .set,
             input: Self.issuerDeleteSchema(),
@@ -2059,6 +2248,17 @@ public class TrustedIssuerCell: GeneralCell {
             ],
             requiredKeys: ["contextId"],
             description: "Deletes a trust policy by context identifier."
+        )
+    }
+
+    private static func issuerAddContextSchema() -> ValueType {
+        ExploreContract.objectSchema(
+            properties: [
+                "issuerId": ExploreContract.schema(type: "string"),
+                "contextId": ExploreContract.schema(type: "string")
+            ],
+            requiredKeys: ["issuerId", "contextId"],
+            description: "Adds one allowed context to an existing issuer profile."
         )
     }
 

@@ -87,6 +87,7 @@ All command-style operations use `SET <keypath>` with payload object, same style
 - `SET trustedIssuers.policy.upsert`
 - `SET trustedIssuers.policy.delete`
 - `SET trustedIssuers.issuer.upsert`
+- `SET trustedIssuers.issuer.addContext`
 - `SET trustedIssuers.issuer.delete`
 - `SET trustedIssuers.attestation.publish`
 - `SET trustedIssuers.attestation.revoke`
@@ -139,6 +140,26 @@ The current evaluator implements `did:key`; `did:web` remains a future interoper
   "status": "active"
 }
 ```
+
+`issuer.upsert` replaces the whole profile, including its `contexts`.
+
+### `SET trustedIssuers.issuer.addContext`
+
+```json
+{
+  "issuerId": "did:key:z6MkExampleIssuer",
+  "contextId": "income_proof"
+}
+```
+
+Adds one context to an existing issuer profile and leaves the other fields as they were, so two consumers that list the same issuer do not overwrite each other. Owner only. An unknown `issuerId` is refused with `error: issuer not found`; a context that is already listed is accepted and changes nothing.
+
+Accepted policy, issuer and attestation writes are written to storage at once when the cell is declared persistent. The write is not yet read back and verified.
+
+- The writes of one cell are taken one at a time, so an older snapshot can not land after a newer one.
+- A delete is written also when the entry was already gone, so repeating a delete repairs a write that failed.
+- If a stored part of the registry could not be read at load, the cell does not write through; the stored snapshot is left as it was and a lifecycle log line says so.
+- The snapshot is written through `CellBase.defaultCellResolver`. A persistent cell without one logs a lifecycle line and stays in memory only.
 
 ### `SET trustedIssuers.attestation.publish`
 
