@@ -47,8 +47,32 @@ public final class GroupDirectoryCell: GeneralCell, VerifiablePersistedState {
     private var pending: GroupLedger?
     private let gate = GroupMutationGate()
 
+    /// A node owner's directory cell has one UUID, taken from the owner's
+    /// signing key. A node anchor that is lost therefore cannot hide the
+    /// node's ledger: before a host starts a new ledger it looks in storage
+    /// under this UUID, and a cell there is a ledger that was taken away.
     public required init(owner: Identity) async {
         await super.init(owner: owner)
+        if let fingerprint = owner.signingPublicKeyFingerprint {
+            let fixed = Self.uuid(forNodeOwnerFingerprint: fingerprint)
+            uuid = fixed
+            name = fixed
+        }
+    }
+
+    /// The UUID of the directory cell of the node owner whose signing key
+    /// has `fingerprint`.
+    static func uuid(forNodeOwnerFingerprint fingerprint: String) -> String {
+        var message = Data("haven.group.directory-cell-uuid.v1\n".utf8)
+        message.append(Data(fingerprint.utf8))
+        var bytes = Array(SHA256.hash(data: message).prefix(16))
+        // Version 5 layout (name based, SHA), RFC 4122 variant.
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        let uuid = UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+        return uuid.uuidString
     }
 
     /// A ledger field that is there and does not decode makes the whole cell

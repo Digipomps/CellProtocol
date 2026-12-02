@@ -256,6 +256,49 @@ final class GroupResolverTable: @unchecked Sendable {
     func register(
         _ definition: GroupDefinition, adapters: GroupHostAdapters, by host: GroupHostAttachment
     ) throws -> GroupTableRegistration {
+        return try locked {
+            try require(host)
+            switch try admission(of: definition) {
+            case .kept(let held):
+                return .kept(held)
+            case .new(let fingerprint):
+                let entry = GroupTableEntry(
+                    definition: definition, adapters: adapters, ownerKeyFingerprint: fingerprint,
+                    state: GroupTableEntry.State())
+                entries[fingerprint] = entry
+                fingerprintByAnchor[definition.anchor] = fingerprint
+                order.append(definition.anchor)
+                for name in definition.names.foldedNames {
+                    protectedNames[name] = definition.anchor
+                }
+                return .registered(entry)
+            }
+        }
+    }
+
+    /// What `register` would refuse `definition` with now, or nil when it
+    /// would register or keep it. Changes nothing.
+    func registrationRefusal(for definition: GroupDefinition) -> GroupTableRefusal? {
+        locked {
+            do {
+                _ = try admission(of: definition)
+                return nil
+            } catch let refusal as GroupTableRefusal {
+                return refusal
+            } catch {
+                return .definitionConflict
+            }
+        }
+    }
+
+    private enum Admission {
+        case kept(GroupTableEntry)
+        case new(fingerprint: String)
+    }
+
+    // Caller holds the lock. The one place `register` and
+    // `registrationRefusal` decide, so the two never disagree.
+    private func admission(of definition: GroupDefinition) throws -> Admission {
         guard let fingerprint = GroupKeyMaterial.fingerprint(of: definition.cellOwnerKey),
               GroupKeyMaterial.fingerprint(of: definition.custodianKey) != nil else {
             throw GroupTableRefusal.ownerKeyUnusable
@@ -266,42 +309,30 @@ final class GroupResolverTable: @unchecked Sendable {
         } catch {
             throw GroupTableRefusal.definitionConflict
         }
-        return try locked {
-            try require(host)
-            guard retired.contains(definition.anchor) == false else {
-                throw GroupTableRefusal.anchorRetired
-            }
-            if let heldFingerprint = fingerprintByAnchor[definition.anchor], let held = entries[heldFingerprint] {
-                guard heldFingerprint == fingerprint,
-                      (try? held.definition.definitionHash()) == definitionHash else {
-                    throw GroupTableRefusal.definitionConflict
-                }
-                return .kept(held)
-            }
-            guard entries[fingerprint] == nil else {
-                throw GroupTableRefusal.duplicateGroupKey
-            }
-            for held in entries.values {
-                if let conflict = held.definition.conflict(with: definition) {
-                    throw GroupTableRefusal(conflict)
-                }
-            }
-            for name in definition.names.foldedNames {
-                if let holder = protectedNames[name], holder != definition.anchor {
-                    throw GroupTableRefusal.duplicateCellName
-                }
-            }
-            let entry = GroupTableEntry(
-                definition: definition, adapters: adapters, ownerKeyFingerprint: fingerprint,
-                state: GroupTableEntry.State())
-            entries[fingerprint] = entry
-            fingerprintByAnchor[definition.anchor] = fingerprint
-            order.append(definition.anchor)
-            for name in definition.names.foldedNames {
-                protectedNames[name] = definition.anchor
-            }
-            return .registered(entry)
+        guard retired.contains(definition.anchor) == false else {
+            throw GroupTableRefusal.anchorRetired
         }
+        if let heldFingerprint = fingerprintByAnchor[definition.anchor], let held = entries[heldFingerprint] {
+            guard heldFingerprint == fingerprint,
+                  (try? held.definition.definitionHash()) == definitionHash else {
+                throw GroupTableRefusal.definitionConflict
+            }
+            return .kept(held)
+        }
+        guard entries[fingerprint] == nil else {
+            throw GroupTableRefusal.duplicateGroupKey
+        }
+        for held in entries.values {
+            if let conflict = held.definition.conflict(with: definition) {
+                throw GroupTableRefusal(conflict)
+            }
+        }
+        for name in definition.names.foldedNames {
+            if let holder = protectedNames[name], holder != definition.anchor {
+                throw GroupTableRefusal.duplicateCellName
+            }
+        }
+        return .new(fingerprint: fingerprint)
     }
 
     /// Holds cell names for an anchor that is not, or not yet, registered:

@@ -13,6 +13,7 @@ import CellBaseTestSupport
 // scaffold's document root, its persisted-cell key) stays in CellScaffold.
 //   the group survives                       testIssuedRoleStatusSequenceAndNonceSurviveARestart
 //   lost node ledger, window closed          testALostNodeLedgerAfterTheWindowFoundsNothingAndTouchesNoFile
+//   lost node anchor, window open (G3)       testALostNodeAnchorInsideTheWindowIsNeverANewNode
 //   recorded cell, file gone (G3)            testARecordedCellWithoutAFileIsStorageMissingAlsoInsideTheWindow
 //   unreadable cell files                    testCellFilesThatCannotBeReadRefuseTheGroupAndAreNotReplaced
 //   ledger unavailable is not empty          testANodeAnchorThatCannotBeReadRefusesEveryGroupAndMakesNothing
@@ -102,25 +103,76 @@ final class GroupHostRestartTests: GroupHostStartTestCase {
         let stage = try await startStage()
         let stored = storage.snapshot()
 
-        // The node anchor is gone and the window has closed. The node
-        // starts a new, empty ledger; the group is not founded on it.
+        // The node anchor is gone and the window has closed. The directory
+        // cell is still in storage under the node owner's directory UUID, so
+        // the ledger was taken away: nothing is founded, no new ledger is
+        // started, and every group is refused.
         let anchorFile = anchorDirectory.appendingPathComponent(FileGroupNodeAnchorStore.fileName)
         let anchorBytes = try Data(contentsOf: anchorFile)
         try FileManager.default.removeItem(at: anchorFile)
         let report = try await startNode([stage.definition], now: FixtureGroup.afterGenesis)
-        XCTAssertEqual(report.status(of: stage.definition.anchor), .refused(.snapshotMissing))
+        XCTAssertEqual(report.ledgerRefusal, .ledgerInvalid)
+        XCTAssertEqual(report.status(of: stage.definition.anchor), .refused(.ledgerInvalid))
         XCTAssertNil(report.group(stage.definition.anchor)?.vaultCellUUID)
         let live = await liveVault(stage.definition)
         XCTAssertNil(live, "no vault cell was made")
-        for (uuid, bytes) in stored {
-            XCTAssertEqual(storage.storedBytes(uuid: uuid), bytes, "a stored file was changed or removed")
-        }
+        XCTAssertEqual(storage.snapshot(), stored, "a stored file was changed, removed or added")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: anchorFile.path), "a new node anchor was written")
 
         // With the anchor back, the same storage is the group again.
         try anchorBytes.write(to: anchorFile)
         let back = try await restartStage(stage, now: FixtureGroup.afterGenesis)
         XCTAssertEqual(back.report.status(of: stage.definition.anchor), .ready)
         XCTAssertEqual(back.stage.vault.uuid, stage.vault.uuid)
+    }
+
+    func testALostNodeAnchorInsideTheWindowIsNeverANewNode() async throws {
+        // A founded group that has issued and revoked a role: its status
+        // list is past its first sequence.
+        let stage = try await startStage()
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(stage, to: ada)
+        let revoke = try await createProposal(revokeRequest([credentialID]), in: stage.group, as: stage.founder)
+        _ = try await decide(revoke, in: stage.group, as: stage.founder)
+        let directory = try XCTUnwrap(directoryCellUUID)
+        XCTAssertEqual(
+            directory,
+            GroupDirectoryCell.uuid(forNodeOwnerFingerprint: try XCTUnwrap(nodeOwner.signingPublicKeyFingerprint)),
+            "the directory cell is filed under the node owner's directory UUID")
+        let stored = storage.snapshot()
+        XCTAssertNotNil(stored[directory])
+
+        // The node anchor file is lost (a container without its volume, or
+        // the file deleted) while cell storage is intact, and the genesis
+        // window is still open. This start and the next refuse: no new
+        // ledger, no new cells under the group's names, no awaiting genesis.
+        let anchorFile = anchorDirectory.appendingPathComponent(FileGroupNodeAnchorStore.fileName)
+        let anchorBytes = try Data(contentsOf: anchorFile)
+        try FileManager.default.removeItem(at: anchorFile)
+        XCTAssertTrue(stage.definition.genesisIsOpen(now: FixtureGroup.duringGenesis))
+        for what in ["the start after the anchor was lost", "the start after that"] {
+            let report = try await startNode([stage.definition], now: FixtureGroup.duringGenesis)
+            XCTAssertEqual(report.ledgerRefusal, .ledgerInvalid, what)
+            XCTAssertEqual(report.status(of: stage.definition.anchor), .refused(.ledgerInvalid), what)
+            XCTAssertNil(report.group(stage.definition.anchor)?.vaultCellUUID, what)
+            let liveVaultCell = await liveVault(stage.definition)
+            let liveGroupCell = await liveGroup(stage.definition)
+            XCTAssertNil(liveVaultCell, "\(what): a vault cell answers at the group's name")
+            XCTAssertNil(liveGroupCell, "\(what): a group cell answers at the group's name")
+            XCTAssertNil(host.openedLedger, "\(what): a ledger was opened")
+            XCTAssertEqual(storage.snapshot(), stored, "\(what): storage changed")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: anchorFile.path), "\(what): a new anchor was written")
+        }
+
+        // The anchor back: the same group, revocation and all.
+        try anchorBytes.write(to: anchorFile)
+        let back = try await restartStage(stage)
+        XCTAssertEqual(back.report.status(of: stage.definition.anchor), .ready)
+        XCTAssertEqual(back.stage.vault.uuid, stage.vault.uuid)
+        XCTAssertEqual(back.stage.group.uuid, stage.group.uuid)
+        let status = await CredentialStatusRegistry.shared.status(
+            issuerDID: try await issuerDID(of: back.stage), credentialID: credentialID)
+        XCTAssertEqual(status, .revoked)
     }
 
     func testARecordedCellWithoutAFileIsStorageMissingAlsoInsideTheWindow() async throws {
@@ -249,6 +301,9 @@ final class GroupHostRestartTests: GroupHostStartTestCase {
         XCTAssertEqual(control.report.status(of: stage.definition.anchor), .ready)
         let stored = storage.snapshot()
         let ledger = try currentLedger()
+        let directory = try XCTUnwrap(directoryCellUUID)
+        let anchorFile = anchorDirectory.appendingPathComponent(FileGroupNodeAnchorStore.fileName)
+        let anchorBytes = try Data(contentsOf: anchorFile)
         let names = [stage.definition.names.group, stage.definition.names.vault]
 
         func assertStartFails(_ expected: GroupEntityRefusal, _ what: String, line: UInt = #line) async throws {
@@ -257,8 +312,13 @@ final class GroupHostRestartTests: GroupHostStartTestCase {
             let resolved = await resolvedNames(names)
             XCTAssertEqual(resolved, [], what, line: line)
             XCTAssertNil(host.entry(for: stage.definition.anchor), what, line: line)
-            XCTAssertEqual(storage.snapshot().filter { stored[$0.key] != nil }, stored, "\(what): stored cells changed", line: line)
-            XCTAssertEqual(host.openedLedger?.cell.ledger ?? ledger, ledger, what, line: line)
+            // Nothing stored was changed and nothing was added; the ledger
+            // in the stored directory cell and the node anchor are as they
+            // were.
+            XCTAssertEqual(storage.snapshot(), stored, "\(what): storage changed", line: line)
+            XCTAssertEqual(try Data(contentsOf: anchorFile), anchorBytes, "\(what): the node anchor changed", line: line)
+            let reloaded = try await storedLedger(directoryUUID: directory)
+            XCTAssertEqual(reloaded, ledger, what, line: line)
         }
 
         // Another key under the custodian context than the definition names.

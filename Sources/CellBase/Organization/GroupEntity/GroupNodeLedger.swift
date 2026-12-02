@@ -1257,15 +1257,28 @@ public actor GroupLedgerBook {
     private let nodeKey: IdentityPublicKeyDescriptor
     private let sign: Signer
     private let store: Store
+    private let reload: Reload?
     private let gate = GroupMutationGate()
 
+    /// Reads the ledger the store holds now, as the store itself last
+    /// confirmed it, or nil when it cannot say.
+    public typealias Reload = @Sendable () async -> GroupLedger?
+
     /// Opens a ledger that verifies. Throws `notValid` for one that does not.
+    ///
+    /// - Parameter reload: When given, a failed write is followed at once by
+    ///   reading what the store holds, as `reopen(on:knownHeads:)` would: a
+    ///   ledger that verifies and holds the last head this book stored is
+    ///   taken, and the book takes appends again. The failed append still
+    ///   throws. Without it, or when what is read does not verify, the book
+    ///   stays unavailable until `reopen`.
     public init(
         opening ledger: GroupLedger,
         nodeKey: IdentityPublicKeyDescriptor,
         knownHeads: [GroupLedgerHead] = [],
         sign: @escaping Signer,
-        store: @escaping Store
+        store: @escaping Store,
+        reload: Reload? = nil
     ) throws {
         guard case .verified(let view) = ledger.read(nodeKey: nodeKey, knownHeads: knownHeads) else {
             throw GroupLedgerError.notValid(ledger.verdict(nodeKey: nodeKey, knownHeads: knownHeads))
@@ -1275,6 +1288,7 @@ public actor GroupLedgerBook {
         self.nodeKey = nodeKey
         self.sign = sign
         self.store = store
+        self.reload = reload
     }
 
     /// The ledger as last stored, or `unavailable` after a failed write.
@@ -1290,7 +1304,8 @@ public actor GroupLedgerBook {
     /// stores the ledger, and only then lets the record count.
     ///
     /// `outcomeUnknown` and `headMoved` leave the book unavailable until
-    /// `reopen(on:knownHeads:)` has read what storage holds.
+    /// `reopen(on:knownHeads:)` has read what storage holds, or until the
+    /// book's `reload` has, right after the failed write.
     @discardableResult
     public func append(
         _ entry: GroupLedgerEntry, actor: IdentityPublicKeyDescriptor, now: Date
@@ -1325,6 +1340,19 @@ public actor GroupLedgerBook {
         await gate.release()
     }
 
+    /// After a failed write: takes what the store holds when it verifies
+    /// and holds the last head this book stored. One failed write is then
+    /// one refused act, not a ledger closed for every group until restart.
+    private func recoverHoldingGate() async {
+        guard let reload, let stored = await reload() else { return }
+        guard case .verified(let storedView) = stored.read(nodeKey: nodeKey, knownHeads: [ledger.head]) else {
+            return
+        }
+        ledger = stored
+        view = storedView
+        writeFailed = false
+    }
+
     private func appendHoldingGate(
         _ entry: GroupLedgerEntry, actor: IdentityPublicKeyDescriptor, now: Date
     ) async throws -> GroupLedgerAppended {
@@ -1345,9 +1373,11 @@ public actor GroupLedgerBook {
             try await store(next, previous)
         } catch GroupLedgerError.headMoved {
             writeFailed = true
+            await recoverHoldingGate()
             throw GroupLedgerError.headMoved
         } catch {
             writeFailed = true
+            await recoverHoldingGate()
             throw GroupLedgerError.outcomeUnknown
         }
         ledger = next

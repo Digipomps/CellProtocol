@@ -766,10 +766,10 @@ final class GroupHostOperatorRecorder: GroupOperatorRecording, @unchecked Sendab
         }
         do {
             try await book.append(.stopped(anchor, reason: reason), actor: nodeOwnerKey, now: clock())
-        } catch GroupLedgerError.refused(.alreadyStopped) {
-            // The ledger holds the stop already. That is what was asked for.
         } catch {
-            throw GroupOperatorRecordError.ledgerUnavailable
+            // `alreadyStopped`: the ledger holds the stop already, which is
+            // what was asked for. A failed write: the ledger the book read
+            // back after it decides below.
         }
         guard case .verified(let view) = await book.reading, let held = view.group(anchor)?.stop else {
             throw GroupOperatorRecordError.ledgerUnavailable
@@ -797,9 +797,13 @@ final class GroupHostOperatorRecorder: GroupOperatorRecording, @unchecked Sendab
                 guard group.cells != nil else { throw GroupOperatorRecordError.ledgerUnavailable }
                 do {
                     try await book.append(.active(definition), actor: nodeOwnerKey, now: clock())
-                } catch GroupLedgerError.refused(.alreadyActive) {
                 } catch {
-                    throw GroupOperatorRecordError.ledgerUnavailable
+                    // Held already, or a failed write the book read back
+                    // after: the ledger decides.
+                    guard case .verified(let after) = await book.reading,
+                          after.group(anchor)?.isActive == true else {
+                        throw GroupOperatorRecordError.ledgerUnavailable
+                    }
                 }
             }
         } else {
@@ -814,12 +818,18 @@ final class GroupHostOperatorRecorder: GroupOperatorRecording, @unchecked Sendab
         guard let book else {
             throw GroupOperatorRecordError.ledgerUnavailable
         }
+        guard case .verified(let before) = await book.reading else {
+            throw GroupOperatorRecordError.ledgerUnavailable
+        }
+        let wasStopped = before.group(anchor)?.stop != nil
         do {
             try await book.append(.resumed(anchor), actor: nodeOwnerKey, now: clock())
         } catch GroupLedgerError.refused(.notStopped) {
             throw GroupOperatorRecordError.notStopped
         } catch {
-            throw GroupOperatorRecordError.ledgerUnavailable
+            // A failed write: the ledger the book read back after it
+            // decides whether the resume is in it.
+            guard wasStopped else { throw GroupOperatorRecordError.ledgerUnavailable }
         }
         guard case .verified(let view) = await book.reading, view.group(anchor)?.stop == nil else {
             throw GroupOperatorRecordError.ledgerUnavailable

@@ -18,6 +18,8 @@ import CellBaseTestSupport
 //   optional groups                          testAnOptionalGroupWithAFaultIsRefusedAndTheOthersStart
 //   test host (G6)                           testTheTestHostMarksEveryStateAndRefusesNonExportableCustody
 //   the accepting verifier                   testTheAcceptingVerifierTakesOnlyTheChallengeTheCellIssued
+//   a fault after the configuration passed   testAFaultAfterTheConfigurationPassedIsReportedNotThrown
+//   a stop when the ledger cannot be read    testAStopForAnAnchorTheUnreadableLedgerMayHoldIsReported
 final class GroupHostStartTests: GroupHostStartTestCase {
 
     func testAMissingIdentityFailsStartAndNothingIsRegisteredOrMade() async throws {
@@ -246,8 +248,14 @@ final class GroupHostStartTests: GroupHostStartTestCase {
         XCTAssertEqual(groupShown[GroupState.testHost], .bool(true))
         let vaultShown = try await vaultState(stage.vault, as: stage.cellOwner)
         XCTAssertEqual(vaultShown[Field.testHost], .bool(true))
-        let operated = try await GroupOperatorControl(host: host).state(of: stage.definition.anchor, as: nodeOwner)
+        let control = GroupOperatorControl(host: host)
+        let operated = try await control.state(of: stage.definition.anchor, as: nodeOwner)
         XCTAssertFalse(operated.stopped)
+        XCTAssertTrue(operated.testHost, "the operator's answer is marked too")
+        let stopped = try await control.stop(stage.definition.anchor, reason: "test host mark", as: nodeOwner)
+        XCTAssertTrue(stopped.testHost)
+        let resumed = try await control.resume(stage.definition.anchor, as: nodeOwner)
+        XCTAssertTrue(resumed.testHost)
 
         // A group that requires a key nobody can export does not run on a
         // test host: a software key would stand in for it unseen.
@@ -269,27 +277,108 @@ final class GroupHostStartTests: GroupHostStartTestCase {
         let ada = try await identity("student:ada")
         let created = try await createProposal(try roleRequest(subject: ada), in: stage.group, as: stage.founder)
 
-        // Evidence for a challenge the cell did not issue is refused.
-        let made = AcceptingFreshAuthVerifier.evidence(for: Data(repeating: 7, count: 32), at: clock.now)
-        let forged = try await approvalJSON(created.proposal, by: stage.founder, evidence: made)
-        do {
-            _ = try await stage.group.set(
+        func approve(_ evidence: IdentityLinkFreshAuthEvidence) async throws -> ValueType? {
+            let approval = try await approvalJSON(created.proposal, by: stage.founder, evidence: evidence)
+            return try await stage.group.set(
                 keypath: GroupEntityContract.proposalApprove,
-                value: decidePayload(created.proposalID, forged), requester: stage.founder)
-            XCTFail("an approval over a challenge the cell never issued was taken")
+                value: decidePayload(created.proposalID, approval), requester: stage.founder)
+        }
+
+        // Evidence for a challenge the cell did not issue is refused, while
+        // a nonce for this very answer is outstanding.
+        let first = try await challenge(created.proposalID, .approve, as: stage.founder, in: stage.group)
+        let forged = Data(repeating: 7, count: 32)
+        XCTAssertNotEqual(forged, first.challenge)
+        await assertGroupError(
+            .refused(GroupApprovalNonceRefusal.challengeMismatch.rawValue), "evidence for a challenge never issued") {
+            try await approve(AcceptingFreshAuthVerifier.evidence(for: forged, at: clock.now))
+        }
+
+        // The verifier takes its own method only: evidence of another method
+        // over the issued challenge is refused by the verifier, and the
+        // nonce it was made for is spent.
+        let passkey = IdentityLinkFreshAuthEvidence(
+            method: "passkey", challenge: first.challenge,
+            performedAt: ISO8601DateFormatter().string(from: clock.now))
+        await assertGroupError(.refused("fresh_auth_invalid"), "evidence of another method") {
+            try await approve(passkey)
+        }
+
+        // Taken once: the same challenge again finds no outstanding nonce.
+        await assertGroupError(
+            .refused(GroupApprovalNonceRefusal.missing.rawValue), "evidence for a nonce already spent") {
+            try await approve(AcceptingFreshAuthVerifier.evidence(for: first.challenge, at: clock.now))
+        }
+
+        // Evidence for a newly issued challenge is taken, once.
+        let issued = try await challenge(created.proposalID, .approve, as: stage.founder, in: stage.group)
+        let evidence = AcceptingFreshAuthVerifier.evidence(for: issued.challenge, at: clock.now)
+        let answer = try await approve(evidence)
+        guard case .object(let decided)? = answer else { return XCTFail("no answer") }
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        do {
+            _ = try await approve(evidence)
+            XCTFail("the same evidence was taken twice")
         } catch is GroupEntityCellError {
         }
 
-        // Evidence for the issued challenge is taken once.
-        let issued = try await challenge(created.proposalID, .approve, as: stage.founder, in: stage.group)
-        let evidence = AcceptingFreshAuthVerifier.evidence(for: issued.challenge, at: clock.now)
-        let approval = try await approvalJSON(created.proposal, by: stage.founder, evidence: evidence)
-        let answer = try await stage.group.set(
-            keypath: GroupEntityContract.proposalApprove,
-            value: decidePayload(created.proposalID, approval), requester: stage.founder)
-        guard case .object(let decided)? = answer else { return XCTFail("no answer") }
-        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        // On its own, the verifier compares method and challenge.
+        let verifier = AcceptingFreshAuthVerifier()
+        let approver = try descriptor(stage.founder)
+        let own = await verifier.verify(
+            evidence: evidence, expectedChallenge: issued.challenge, approver: approver, now: clock.now)
+        XCTAssertTrue(own)
+        let other = await verifier.verify(
+            evidence: evidence, expectedChallenge: first.challenge, approver: approver, now: clock.now)
+        XCTAssertFalse(other, "evidence for one challenge is not evidence for another")
+        let otherMethod = await verifier.verify(
+            evidence: passkey, expectedChallenge: first.challenge, approver: approver, now: clock.now)
+        XCTAssertFalse(otherMethod)
         XCTAssertEqual(AcceptingFreshAuthVerifier.method, "test")
         XCTAssertEqual(evidence.method, "test", "the evidence says it is a test's")
+    }
+
+    func testAFaultAfterTheConfigurationPassedIsReportedNotThrown() async throws {
+        let parties = try await makeParties()
+        let fixture = try groupDefinition(parties)
+        let second = try await secondGroup()
+        // Custody answers for the configuration check of each group, and
+        // then stops answering: the fault comes after the start has passed
+        // its configuration, while groups are being registered.
+        custodyFailure = (.unavailable, 2)
+        let report = try await startNode([fixture, second.definition])
+        for definition in [fixture, second.definition] {
+            XCTAssertEqual(report.status(of: definition.anchor), .refused(.custodianUnavailable), definition.anchor.id)
+            XCTAssertNil(report.group(definition.anchor)?.vaultCellUUID)
+            let resolved = await resolvedNames([definition.names.group, definition.names.vault])
+            XCTAssertEqual(resolved, [], definition.anchor.id)
+        }
+        XCTAssertNil(report.ledgerRefusal)
+
+        // Custody back: the next start runs both.
+        custodyFailure = nil
+        let next = try await startNode([fixture, second.definition])
+        XCTAssertEqual(next.status(of: fixture.anchor), .awaitingGenesis)
+        XCTAssertEqual(next.status(of: second.definition.anchor), .awaitingGenesis)
+    }
+
+    func testAStopForAnAnchorTheUnreadableLedgerMayHoldIsReported() async throws {
+        let parties = try await makeParties()
+        let definition = try groupDefinition(parties)
+        // The node anchor cannot be read: the node ledger, and which groups
+        // it declares, are not known.
+        let anchorFile = anchorDirectory.appendingPathComponent(FileGroupNodeAnchorStore.fileName)
+        try Data("not json".utf8).write(to: anchorFile)
+        let unknown = try GroupAnchor(slug: "declared-in-the-ledger")
+        let report = try await startNode(
+            [definition], options: GroupStartOptions(configStops: [unknown: "Stopped by the operator."]))
+        XCTAssertEqual(report.ledgerRefusal, .ledgerUnavailable)
+        XCTAssertEqual(report.status(of: definition.anchor), .refused(.ledgerUnavailable))
+        let line = try XCTUnwrap(report.group(unknown), "the stop is not reported")
+        XCTAssertEqual(line.status, .refused(.ledgerUnavailable))
+        XCTAssertTrue(line.configuredStop)
+        XCTAssertNil(line.vaultCellUUID)
+        XCTAssertEqual(try Data(contentsOf: anchorFile), Data("not json".utf8))
+        XCTAssertEqual(storage.storedUUIDs, [], "something was stored")
     }
 }
