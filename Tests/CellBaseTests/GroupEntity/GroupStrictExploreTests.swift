@@ -10,9 +10,11 @@ import CellBaseTestSupport
 // whose key has no explicit Explore contract is never installed, so a cell
 // that forgot to declare a key loses it. Both cells of a group are run that
 // way from founding through a restart: every key they answer on is
-// declared, every declared key answers, and the group works.
+// declared, every declared key answers, and the group works. The node's
+// directory cell is run the same way, through every kind of caller.
 //   every key declared, founding to restart  testEveryKeyOfBothCellsIsDeclaredAndTheGroupWorksUnderStrictExplore
-final class GroupStrictExploreTests: GroupHostStartTestCase {
+//   the directory, declare to restart        testEveryKeyOfTheDirectoryIsDeclaredAndItWorksUnderStrictExplore
+final class GroupStrictExploreTests: GroupDirectoryTestCase {
     private var previousExploreMode: CellBase.ExploreContractEnforcementMode = .permissive
 
     override func setUp() async throws {
@@ -44,6 +46,17 @@ final class GroupStrictExploreTests: GroupHostStartTestCase {
                     "set:\(OrganizationVaultCellContract.operateResume)",
                 ]
         )
+    }
+
+    /// Every key of the directory, the creation keys too: they are
+    /// registered whatever the creation policy, and only the template's
+    /// grants follow it.
+    private var directoryOperations: Set<String> {
+        let gets: [String] = GroupDirectoryContract.openKeys + GroupDirectoryContract.readKeys
+            + GroupDirectoryContract.nodeOwnerReads
+        let sets: [String] = GroupDirectoryContract.writeKeys + GroupDirectoryContract.creationKeys
+            + GroupDirectoryContract.nodeOwnerWrites
+        return Set(gets.map { "get:\($0)" }).union(sets.map { "set:\($0)" })
     }
 
     /// The handlers `cell` has installed are exactly the operations its
@@ -131,5 +144,89 @@ final class GroupStrictExploreTests: GroupHostStartTestCase {
         XCTAssertTrue(stopped.stopped)
         let resumed = try await GroupOperatorControl(host: host).resume(stage.definition.anchor, as: restarted.nodeOwner)
         XCTAssertFalse(resumed.stopped)
+    }
+
+    func testEveryKeyOfTheDirectoryIsDeclaredAndItWorksUnderStrictExplore() async throws {
+        freshAuthVerifier = StubFreshAuthVerifier()
+        try await startNode([])
+        let groups = try await directory(as: nodeOwner)
+        try await assertEveryKeyDeclared(groups, directoryOperations, requester: nodeOwner, "new directory cell")
+
+        // The open keys, before any contract.
+        let founder = try await identity("founder:strict", displayName: "strict founder")
+        let admitted = try await groups.get(keypath: GroupDirectoryContract.admission, requester: founder)
+        XCTAssertEqual(admitted, .bool(true))
+        let described = try await groups.get(keypath: GroupDirectoryContract.describeIdentity, requester: founder)
+        XCTAssertEqual(described, GroupEntityCell.descriptorValue(try descriptor(founder)))
+
+        // The node owner's keys: declare.prepare, declare.confirm, then the
+        // group founded through its own cell.
+        let declared = try await declareThroughTheDirectory(
+            slug: "strict-club", displayName: "Strict club", founders: [founder])
+        let anchor = declared.definition.anchor
+        let stage = try await declaredStage(declared.definition, founders: [founder])
+        try await createGroupThroughTheGroupCell(stage)
+
+        // An admitted person's keys: groups.mine, groups.policy,
+        // groups.head and groups.verify.
+        let signed = try await admitToDirectory(founder)
+        XCTAssertEqual(signed, .signed)
+        let mine = try await myGroups(as: founder)
+        XCTAssertEqual(mine.map { $0[DirectoryField.anchorID] }, [.string(anchor.id)])
+        let receipt = try receipt(in: try XCTUnwrap(mine.first))
+        let verdict1 = try await verdict(receipt, as: founder)
+        XCTAssertEqual(verdict1, "valid")
+        let policy = try await directoryGet(GroupDirectoryContract.policy, as: founder)
+        XCTAssertEqual(policy[DirectoryField.creation], .string("closed"))
+        let head = try await directoryGet(GroupDirectoryContract.head, as: founder)
+        guard case .integer(let sequence)? = head[DirectoryField.sequence] else {
+            return XCTFail("groups.head answered \(head)")
+        }
+        XCTAssertGreaterThan(sequence, 0)
+
+        // operate.*, genesis.open and trust.list.
+        let stopped = try await directorySet(GroupDirectoryContract.operateStop, [
+            DirectoryField.anchorID: .string(anchor.id),
+            DirectoryField.reason: .string("Strict Explore stop check"),
+        ], as: nodeOwner)
+        XCTAssertEqual(stopped[DirectoryField.stopped], .bool(true))
+        let resumed = try await directorySet(
+            GroupDirectoryContract.operateResume, [DirectoryField.anchorID: .string(anchor.id)], as: nodeOwner)
+        XCTAssertEqual(resumed[DirectoryField.stopped], .bool(false))
+        let operated = try await directoryGet(GroupDirectoryContract.operateState, as: nodeOwner)
+        XCTAssertEqual(rows(operated[DirectoryField.groups]).count, 1)
+        let late = await directoryRefusal {
+            try await self.directorySet(GroupDirectoryContract.genesisOpen,
+                                        [DirectoryField.anchorID: .string(anchor.id)], as: self.nodeOwner)
+        }
+        XCTAssertEqual(late, "already_active", "genesis.open did not answer with the directory's own code")
+        try await registerTrustedIssuers()
+        let listed = try await directorySet(GroupDirectoryContract.trustList, [
+            DirectoryField.anchorID: .string(anchor.id),
+            DirectoryField.contextID: .string("strict-membership"),
+            DirectoryField.claimPath: .string("credentialSubject.role"),
+            DirectoryField.expectedValue: .string("student"),
+        ], as: nodeOwner)
+        XCTAssertEqual(listed[DirectoryField.issuerDID], .string(try declared.definition.issuerDID()))
+        // create.* answer, with creation closed, with the directory's code.
+        let closed = await directoryRefusal {
+            try await self.directorySet(GroupDirectoryContract.createCancel,
+                                        [DirectoryField.anchorID: .string("entity:g-nothing")], as: founder)
+        }
+        XCTAssertNotNil(closed)
+
+        // A new process decodes the directory under strict Explore, and it
+        // answers on every key again.
+        let report = try await startNode([])
+        XCTAssertEqual(report.status(of: anchor), .ready)
+        let restarted = try await directory(as: nodeOwner)
+        XCTAssertFalse(restarted === groups)
+        try await assertEveryKeyDeclared(restarted, directoryOperations, requester: nodeOwner, "restored directory cell")
+        let again = try await admitToDirectory(founder)
+        XCTAssertEqual(again, .signed)
+        let verdict2 = try await verdict(receipt, as: founder)
+        XCTAssertEqual(verdict2, "valid")
+        let state = try await directoryGet(GroupDirectoryContract.operateState, as: nodeOwner)
+        XCTAssertEqual(rows(state[DirectoryField.groups]).first?[DirectoryField.status], .string("ready"))
     }
 }
