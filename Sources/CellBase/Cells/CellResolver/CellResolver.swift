@@ -2687,19 +2687,37 @@ public class CellResolver: CellResolverProtocol {
             identityDomain: identityDomain,
             resolver: self
         )
-        try await auditor.storeNamedResolve(resolve: resolve)
-        
-        if persistency == .persistant {
-            if let codableType = type as? Codable.Type {
-                guard let tcUtility = tcUtility else {
-                    throw CellSetupError.missingPersistanceUtility
-                }
-                
-                try tcUtility.register(
-                    name: String(describing: type.self),
-                    type: codableType)
-            }
+        guard persistency == .persistant else {
+            try await auditor.storeNamedResolve(resolve: resolve)
+            return
         }
+        // The auditor checks the name, registers the decoder and stores the
+        // resolve as one step. A taken name is refused before the decoder
+        // table is touched, and a decoder failure leaves no stored resolve
+        // behind that could never load its persisted cells.
+        try await auditor.storeNamedResolve(resolve: resolve) {
+            try self.registerPersistedCellType(type)
+        }
+    }
+
+    /// Registers the decoder for a persisted cell type under its coding name,
+    /// `String(describing: type)`.
+    ///
+    /// Idempotent: one type may back several persistent resolves, and each
+    /// `addCellResolve` registers it again. Two different types that share a
+    /// coding name still throw, because only one of them could be decoded.
+    /// A type that is not `Codable` has no persisted form and is left alone.
+    /// Safe to call from any thread; the utility guards its decoder table.
+    public func registerPersistedCellType(_ type: Any.Type) throws {
+        guard let codableType = type as? Codable.Type else {
+            return
+        }
+        guard let tcUtility = tcUtility else {
+            throw CellSetupError.missingPersistanceUtility
+        }
+        try tcUtility.registerIfNeeded(
+            name: String(describing: type),
+            type: codableType)
     }
 
     public func refreshNamedResolveOwnersFromCurrentVault() async {
