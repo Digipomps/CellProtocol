@@ -44,6 +44,11 @@ public enum GroupEntityContract {
     /// The credentials the group issued to the requester's own key. Open,
     /// with proof of key control; nothing about any other holder.
     public static let credentialsMine = "credentials.mine"
+    /// The group's signed status list: issuer DID, anchor, sequence and
+    /// revoked credential ids, no names. Open, with proof of key control,
+    /// so a node that relies on the group can mirror it
+    /// (`GroupStatusMirror`).
+    public static let statusList = "status.list"
 
     public static let state = "state"
     public static let log = "log"
@@ -72,7 +77,7 @@ public enum GroupEntityContract {
     public static let cataloguePropose = "catalogue.propose"
 
     /// Answered before an Agreement exists.
-    public static let openKeys: [String] = [admission, describeIdentity, credentialsMine]
+    public static let openKeys: [String] = [admission, describeIdentity, credentialsMine, statusList]
     /// Granted `r---` by the template.
     public static let readKeys: [String] = [state, log, genesisSeal]
     /// Granted `-w--` by the template.
