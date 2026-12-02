@@ -1,0 +1,507 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
+
+import Foundation
+import XCTest
+import CellBaseTestSupport
+@_spi(Testing) @_spi(CellRuntimeRecovery) @testable import CellBase
+
+// The group's signed status list on `status.list`, and a node that relies on
+// the group keeping its mirror of that list fresh (design §8 "Status on
+// another node", G7, G14). The relying node has a registry and an anchor
+// store of its own; it reads the group cell as any requester who proves a
+// key.
+//   status.list: who reads what, in which phase   testStatusListServesTheGroupsSignedListToAnyoneWhoProvesAKey
+//   a mirror follows revocations                   testAMirrorOnAnotherNodeFollowsTheGroupsRevocations
+//   only the trusted group's list is installed     testOnlyTheTrustedGroupsListIsInstalled
+//   rollback refused across a restart              testAnOlderListIsRefusedAfterTheRelyingNodeRestarts
+//   marks first                                    testNothingIsInstalledOnMarksTheNodeCannotKeep
+//   unknown when it cannot refresh                 testAMirrorThatCannotRefreshTurnsUnknown
+//   refresh well inside the window                 testTheRefreshIntervalIsWellInsideTheWindow
+//   the loop                                       testTheMirrorKeepsRefreshingOnItsOwn
+//   the host's one-line mirror                     testTheHostMakesAMirrorForItsNode
+final class GroupStatusMirrorTests: GroupHostStartTestCase {
+    private var relyingDirectory: URL!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        relyingDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("relying-node-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: relyingDirectory, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        if let relyingDirectory {
+            try? FileManager.default.removeItem(at: relyingDirectory)
+        }
+        relyingDirectory = nil
+        try await super.tearDown()
+    }
+
+    private var relyingStore: FileGroupNodeAnchorStore {
+        FileGroupNodeAnchorStore(directory: relyingDirectory)
+    }
+
+    private func endpoint(_ stage: GroupStage) -> String {
+        "cell:///\(stage.definition.names.group)"
+    }
+
+    private func trusted(_ stage: GroupStage) async throws -> GroupTrustedIssuer {
+        GroupTrustedIssuer(anchor: stage.definition.anchor, issuerDID: try await issuerDID(of: stage))
+    }
+
+    private func statusList(_ stage: GroupStage, as requester: Identity) async throws -> Object {
+        let value = try await stage.group.get(keypath: GroupEntityContract.statusList, requester: requester)
+        guard case .object(let object) = value else {
+            throw GroupEntityTestFailure(what: "status.list answered \(value)")
+        }
+        return object
+    }
+
+    private func listBytes(_ stage: GroupStage) async throws -> Data {
+        let stranger = try await identity("stranger:relying-node")
+        guard case .data(let bytes)? = try await statusList(stage, as: stranger)[GroupEntityCell.StatusListField.statusListJSON] else {
+            throw GroupEntityTestFailure(what: "status.list carries no list")
+        }
+        return bytes
+    }
+
+    private func revoke(_ credentialID: String, in stage: GroupStage) async throws {
+        let revoke = try await createProposal(revokeRequest([credentialID]), in: stage.group, as: stage.founder)
+        let decided = try await decide(revoke, in: stage.group, as: stage.founder)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+    }
+
+    private func signed(
+        _ list: OrganizationRoleStatusList, by signer: Identity
+    ) async throws -> Data {
+        var list = list
+        list.signature = try await signer.sign(data: try list.canonicalPayloadData())
+        return try JSONEncoder().encode(list)
+    }
+
+    private func roleCheck(
+        _ credential: VCClaim, of stage: GroupStage, on registry: CredentialStatusRegistry
+    ) async throws -> GroupCredentialStatus {
+        await GroupCredentialStatusCheck.check(
+            credential, anchor: stage.definition.anchor, issuerDID: try await issuerDID(of: stage), registry: registry)
+    }
+
+    // MARK: status.list
+
+    func testStatusListServesTheGroupsSignedListToAnyoneWhoProvesAKey() async throws {
+        let stage = try await startStage(create: false)
+        let stranger = try await identity("stranger:eve")
+        await assertGroupError(.notReady(nil), "status.list before the group exists") {
+            try await self.statusList(stage, as: stranger)
+        }
+        try await createGroupThroughTheGroupCell(stage)
+
+        let answer = try await statusList(stage, as: stranger)
+        typealias ListField = GroupEntityCell.StatusListField
+        XCTAssertEqual(Set(answer.keys), [
+            ListField.statusListJSON, ListField.issuerDID, ListField.organizationAnchorID, ListField.sequence,
+            ListField.heartbeatSeconds,
+        ])
+        guard case .data(let bytes)? = answer[ListField.statusListJSON] else {
+            return XCTFail("no signed list")
+        }
+        let list = try JSONDecoder().decode(OrganizationRoleStatusList.self, from: bytes)
+        XCTAssertTrue(list.signatureIsValid())
+        let issuer = try await issuerDID(of: stage)
+        XCTAssertEqual(list.issuerDID, issuer)
+        XCTAssertEqual(list.issuerDID, try IdentityLinkProtocolService.did(for: stage.definition.custodianKey))
+        XCTAssertEqual(list.organizationAnchorID, stage.definition.anchor.id)
+        XCTAssertEqual(answer[ListField.issuerDID], .string(issuer))
+        XCTAssertEqual(answer[ListField.organizationAnchorID], .string(stage.definition.anchor.id))
+        XCTAssertEqual(answer[ListField.sequence], .integer(list.sequence))
+        XCTAssertEqual(answer[ListField.heartbeatSeconds], .integer(Int(GroupEntityHost.heartbeatInterval)))
+        let vault = try await vaultState(stage.vault, as: stage.cellOwner)
+        XCTAssertEqual(vault[OrganizationVaultCell.StateField.statusSequence], .integer(list.sequence))
+        // It names nobody.
+        let text = String(decoding: bytes, as: UTF8.self)
+        for name in [stage.definition.displayName, "kjetil", stranger.uuid] {
+            XCTAssertFalse(text.contains(name), "the list names \(name)")
+        }
+
+        // Without a key to prove, nothing.
+        let unproven = try await stage.group.get(keypath: GroupEntityContract.statusList, requester: Identity())
+        XCTAssertEqual(unproven, .string("denied"))
+
+        // A revocation is on the next list.
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(stage, to: ada)
+        try await revoke(credentialID, in: stage)
+        let after = try JSONDecoder().decode(OrganizationRoleStatusList.self, from: try await listBytes(stage))
+        XCTAssertGreaterThan(after.sequence, list.sequence)
+        XCTAssertEqual(after.revokedCredentialIDs, [credentialID])
+
+        // A stop halts the group's actions, not its list.
+        try await requestStop(on: stage.vault, as: stage.nodeOwner, reason: "Stoppet for en prøve av statuslista.")
+        let whileStopped = try JSONDecoder().decode(OrganizationRoleStatusList.self, from: try await listBytes(stage))
+        XCTAssertEqual(whileStopped, after)
+    }
+
+    func testARefusedGroupServesNoListAndTellsOnlyItsFounderWhy() async throws {
+        let stage = try await startStage()
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: Data("ikke en katalog".utf8).base64EncodedString())
+        let restarted = try await restartStage(stage).stage
+        let stranger = try await identity("stranger:eve")
+        await assertGroupError(.notReady(nil), "status.list of a refused group to a stranger") {
+            try await self.statusList(restarted, as: stranger)
+        }
+        await assertGroupError(.notReady(.catalogueInvalid), "status.list of a refused group to its founder") {
+            try await self.statusList(restarted, as: restarted.founder)
+        }
+    }
+
+    // MARK: The mirror
+
+    func testAMirrorOnAnotherNodeFollowsTheGroupsRevocations() async throws {
+        let stage = try await startStage()
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(
+            stage, to: ada, validUntil: GroupCredentialStatusCheckTests.farValidUntil)
+        let credential = try await credential(credentialID, of: stage, heldBy: ada)
+        let relying = CredentialStatusRegistry()
+        let reader = try await identity("relying-node:owner")
+        let mirror = try GroupStatusMirror(
+            trusting: try await trusted(stage), registry: relying, markStore: relyingStore,
+            fetch: GroupStatusMirror.cellFetch(resolver: resolver, endpoint: endpoint(stage), requester: reader))
+
+        let unmirrored = try await roleCheck(credential, of: stage, on: relying)
+        XCTAssertEqual(unmirrored.decision, .unknown, "the relying node has no list yet")
+        let health = await mirror.health()
+        XCTAssertEqual(health, .unknown(nil))
+
+        let first = try await mirror.refresh()
+        guard case .fresh(let sequence, _) = await mirror.health() else {
+            return XCTFail("the mirror is not fresh after a refresh")
+        }
+        XCTAssertEqual(sequence, first)
+        let valid = try await roleCheck(credential, of: stage, on: relying)
+        XCTAssertEqual(valid.decision, .valid)
+        XCTAssertEqual(valid.sequence, first)
+
+        try await revoke(credentialID, in: stage)
+        let beforeRefresh = try await roleCheck(credential, of: stage, on: relying)
+        XCTAssertEqual(beforeRefresh.decision, .valid, "the relying node knows only what it fetched")
+        let second = try await mirror.refresh()
+        XCTAssertGreaterThan(second, first)
+        let revoked = try await roleCheck(credential, of: stage, on: relying)
+        XCTAssertEqual(revoked.decision, .revoked)
+        XCTAssertEqual(revoked.sequence, second)
+
+        // The same list again is the heartbeat: accepted, the sequence held.
+        let again = try await mirror.refresh()
+        XCTAssertEqual(again, second)
+
+        // The mark was stored before the list was served.
+        guard case .found(let anchor) = await relyingStore.load() else {
+            return XCTFail("the relying node stored no marks")
+        }
+        let issuer = try await issuerDID(of: stage)
+        XCTAssertEqual(anchor.statusHighWaterMarks[issuer]?.sequence, second)
+    }
+
+    func testOnlyTheTrustedGroupsListIsInstalled() async throws {
+        let stage = try await startStage()
+        let issuerA = try await issuerDID(of: stage)
+        let anchorA = stage.definition.anchor
+        let custodianA = stage.parties.custodian
+        let other = try await secondGroup()
+        let issuerB = try IdentityLinkProtocolService.did(for: other.definition.custodianKey)
+        let custodianB = other.parties.custodian
+        let currentA = try JSONDecoder().decode(OrganizationRoleStatusList.self, from: try await listBytes(stage))
+        let relying = CredentialStatusRegistry()
+        let now = ISO8601DateFormatter().string(from: Date())
+
+        func refreshed(
+            trusting trusted: GroupTrustedIssuer, _ bytes: Data
+        ) async throws -> GroupStatusMirrorFailure? {
+            let mirror = try GroupStatusMirror(
+                trusting: trusted, registry: relying, markStore: relyingStore, fetch: { bytes })
+            do {
+                _ = try await mirror.refresh()
+                return nil
+            } catch let failure as GroupStatusMirrorFailure {
+                let health = await mirror.health()
+                XCTAssertEqual(health, .unknown(failure))
+                return failure
+            }
+        }
+        let trustA = GroupTrustedIssuer(anchor: anchorA, issuerDID: issuerA)
+
+        // B's own list, offered for A.
+        let listOfB = try await signed(OrganizationRoleStatusList(
+            organizationAnchorID: other.definition.anchor.id, issuerDID: issuerB, sequence: 1,
+            issuedAt: now, revokedCredentialIDs: []), by: custodianB)
+        let bForA = try await refreshed(trusting: trustA, listOfB)
+        XCTAssertEqual(bForA, .wrongIssuer)
+        // A list for A's anchor under B's DID, signed by B.
+        let aUnderB = try await signed(OrganizationRoleStatusList(
+            organizationAnchorID: anchorA.id, issuerDID: issuerB, sequence: currentA.sequence + 1,
+            issuedAt: now, revokedCredentialIDs: []), by: custodianB)
+        let aUnderBForA = try await refreshed(trusting: trustA, aUnderB)
+        XCTAssertEqual(aUnderBForA, .wrongIssuer)
+        // A's real list, for a node that trusts A's anchor under B's DID.
+        let realA = try await listBytes(stage)
+        let realAUnderB = try await refreshed(trusting: GroupTrustedIssuer(anchor: anchorA, issuerDID: issuerB), realA)
+        XCTAssertEqual(realAUnderB, .wrongIssuer)
+        // A's DID signing a list for B's anchor.
+        let bUnderA = try await signed(OrganizationRoleStatusList(
+            organizationAnchorID: other.definition.anchor.id, issuerDID: issuerA, sequence: currentA.sequence + 1,
+            issuedAt: now, revokedCredentialIDs: []), by: custodianA)
+        let bUnderAForA = try await refreshed(trusting: trustA, bUnderA)
+        XCTAssertEqual(bUnderAForA, .wrongAnchor)
+        // Names A's DID and anchor, signed by B.
+        let forged = try await signed(OrganizationRoleStatusList(
+            organizationAnchorID: anchorA.id, issuerDID: issuerA, sequence: currentA.sequence + 1,
+            issuedAt: now, revokedCredentialIDs: []), by: custodianB)
+        let forgedForA = try await refreshed(trusting: trustA, forged)
+        XCTAssertEqual(forgedForA, .signatureInvalid)
+        // Not a list, and no answer at all.
+        let garbage = try await refreshed(trusting: trustA, Data("{\"sequence\":\"many\"}".utf8))
+        XCTAssertEqual(garbage, .malformed)
+        let failing = try GroupStatusMirror(
+            trusting: trustA, registry: relying, markStore: relyingStore,
+            fetch: { throw GroupEntityTestFailure(what: "unreachable") })
+        do {
+            try await failing.refresh()
+            XCTFail("a fetch that failed installed something")
+        } catch let failure as GroupStatusMirrorFailure {
+            XCTAssertEqual(failure, .fetchFailed)
+        }
+
+        let holdsA = await relying.hasMirror(issuerDID: issuerA)
+        let holdsB = await relying.hasMirror(issuerDID: issuerB)
+        XCTAssertFalse(holdsA, "a list that is not A's was installed for A")
+        XCTAssertFalse(holdsB, "a list was installed for a group nobody trusts")
+
+        // A's real list, for A, is installed.
+        let accepted = try await refreshed(trusting: trustA, realA)
+        XCTAssertNil(accepted)
+        let installed = await relying.hasMirror(issuerDID: issuerA)
+        XCTAssertTrue(installed)
+    }
+
+    func testAnOlderListIsRefusedAfterTheRelyingNodeRestarts() async throws {
+        let stage = try await startStage()
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(
+            stage, to: ada, validUntil: GroupCredentialStatusCheckTests.farValidUntil)
+        let credential = try await credential(credentialID, of: stage, heldBy: ada)
+        let older = try await listBytes(stage)
+        try await revoke(credentialID, in: stage)
+        let newer = try await listBytes(stage)
+        let trusted = try await trusted(stage)
+        let served = ServedBytes(newer)
+
+        let before = CredentialStatusRegistry()
+        let mirror = try GroupStatusMirror(
+            trusting: trusted, registry: before, markStore: relyingStore, fetch: { served.bytes })
+        try await mirror.refresh()
+        served.bytes = older
+        do {
+            try await mirror.refresh()
+            XCTFail("an older list was taken back")
+        } catch let failure as GroupStatusMirrorFailure {
+            XCTAssertEqual(failure, .rollback)
+        }
+
+        // The relying node restarts: a new registry, the same anchor store.
+        let after = CredentialStatusRegistry()
+        let restarted = try GroupStatusMirror(
+            trusting: trusted, registry: after, markStore: relyingStore, fetch: { served.bytes })
+        do {
+            try await restarted.refresh()
+            XCTFail("an older list was accepted after a restart")
+        } catch let failure as GroupStatusMirrorFailure {
+            XCTAssertEqual(failure, .rollback)
+        }
+        let health = await restarted.health()
+        XCTAssertEqual(health, .unknown(.rollback))
+        let unknown = try await roleCheck(credential, of: stage, on: after)
+        XCTAssertEqual(unknown.decision, .unknown, "the rolled back list let a revoked role through")
+
+        served.bytes = newer
+        try await restarted.refresh()
+        let revoked = try await roleCheck(credential, of: stage, on: after)
+        XCTAssertEqual(revoked.decision, .revoked)
+    }
+
+    func testNothingIsInstalledOnMarksTheNodeCannotKeep() async throws {
+        let stage = try await startStage()
+        let bytes = try await listBytes(stage)
+        let issuer = try await issuerDID(of: stage)
+        let missing = relyingDirectory.appendingPathComponent("not-mounted", isDirectory: true)
+        let relying = CredentialStatusRegistry()
+        let mirror = try GroupStatusMirror(
+            trusting: try await trusted(stage), registry: relying,
+            markStore: FileGroupNodeAnchorStore(directory: missing), fetch: { bytes })
+        do {
+            try await mirror.refresh()
+            XCTFail("a list was installed on marks that were never read")
+        } catch let failure as GroupStatusMirrorFailure {
+            XCTAssertEqual(failure, .marksUnavailable)
+        }
+        let held = await relying.hasMirror(issuerDID: issuer)
+        XCTAssertFalse(held)
+
+        // Once the store is there, the next refresh reads the marks and
+        // installs the list.
+        try FileManager.default.createDirectory(at: missing, withIntermediateDirectories: true)
+        try await mirror.refresh()
+        let installed = await relying.hasMirror(issuerDID: issuer)
+        XCTAssertTrue(installed)
+    }
+
+    func testAMirrorThatCannotRefreshTurnsUnknown() async throws {
+        let stage = try await startStage()
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(
+            stage, to: ada, validUntil: GroupCredentialStatusCheckTests.farValidUntil)
+        let credential = try await credential(credentialID, of: stage, heldBy: ada)
+        let served = ServedBytes(try await listBytes(stage))
+        let reachable = ReachableFlag()
+        let relying = CredentialStatusRegistry()
+        let mirror = try GroupStatusMirror(
+            trusting: try await trusted(stage), registry: relying, markStore: relyingStore,
+            fetch: {
+                guard reachable.isReachable else { throw GroupEntityTestFailure(what: "the group is unreachable") }
+                return served.bytes
+            })
+        // Fetched eleven minutes ago, and nothing since.
+        try await mirror.refresh(now: Date().addingTimeInterval(-(CredentialStatusRegistry.defaultMaximumAge + 60)))
+        let stale = await mirror.health()
+        XCTAssertEqual(stale, .unknown(nil))
+        let staleCheck = try await roleCheck(credential, of: stage, on: relying)
+        XCTAssertEqual(staleCheck.decision, .unknown)
+
+        reachable.isReachable = false
+        do {
+            try await mirror.refresh()
+            XCTFail("an unreachable group refreshed the mirror")
+        } catch let failure as GroupStatusMirrorFailure {
+            XCTAssertEqual(failure, .fetchFailed)
+        }
+        let failed = await mirror.health()
+        XCTAssertEqual(failed, .unknown(.fetchFailed))
+        let failedCheck = try await roleCheck(credential, of: stage, on: relying)
+        XCTAssertEqual(failedCheck.decision, .unknown)
+
+        reachable.isReachable = true
+        try await mirror.refresh()
+        guard case .fresh = await mirror.health() else {
+            return XCTFail("the mirror did not come back")
+        }
+        let freshCheck = try await roleCheck(credential, of: stage, on: relying)
+        XCTAssertEqual(freshCheck.decision, .valid)
+    }
+
+    func testTheRefreshIntervalIsWellInsideTheWindow() async throws {
+        let anchor = try GroupAnchor(slug: "window-check")
+        let custodian = try await identity("custodian:window-check")
+        let issuer = try IdentityLinkProtocolService.did(for: try descriptor(custodian))
+        let trusted = GroupTrustedIssuer(anchor: anchor, issuerDID: issuer)
+        func make(_ interval: TimeInterval, maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge) throws {
+            _ = try GroupStatusMirror(
+                trusting: trusted, registry: CredentialStatusRegistry(), markStore: relyingStore,
+                refreshInterval: interval, maximumAge: maximumAge, fetch: { Data() })
+        }
+        XCTAssertEqual(GroupStatusMirror.defaultRefreshInterval * 5, CredentialStatusRegistry.defaultMaximumAge)
+        XCTAssertNoThrow(try make(GroupStatusMirror.defaultRefreshInterval))
+        XCTAssertNoThrow(try make(300))
+        for interval in [301, 600, 0, -1, .infinity, .nan] as [TimeInterval] {
+            XCTAssertThrowsError(try make(interval), "\(interval)") {
+                XCTAssertEqual($0 as? GroupStatusMirrorConfigurationError, .refreshIntervalTooLong)
+            }
+        }
+        XCTAssertThrowsError(try make(120, maximumAge: 200))
+        for did in ["did:web:example.org", "did:key:not-a-key", ""] {
+            XCTAssertThrowsError(try GroupStatusMirror(
+                trusting: GroupTrustedIssuer(anchor: anchor, issuerDID: did), markStore: relyingStore,
+                fetch: { Data() }), did) {
+                XCTAssertEqual($0 as? GroupStatusMirrorConfigurationError, .issuerNotADIDKey)
+            }
+        }
+    }
+
+    func testTheMirrorKeepsRefreshingOnItsOwn() async throws {
+        let stage = try await startStage()
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(
+            stage, to: ada, validUntil: GroupCredentialStatusCheckTests.farValidUntil)
+        let credential = try await credential(credentialID, of: stage, heldBy: ada)
+        let reader = try await identity("relying-node:owner")
+        let relying = CredentialStatusRegistry()
+        let mirror = try GroupStatusMirror(
+            trusting: try await trusted(stage), registry: relying, markStore: relyingStore,
+            refreshInterval: 0.05, maximumAge: 1,
+            fetch: GroupStatusMirror.cellFetch(resolver: resolver, endpoint: endpoint(stage), requester: reader))
+        await mirror.start()
+        await mirror.start()
+        let issuer = try await issuerDID(of: stage)
+        let anchor = stage.definition.anchor
+        try await withTimeout(seconds: 20, "the mirror never fetched") {
+            while await GroupCredentialStatusCheck.check(
+                credential, anchor: anchor, issuerDID: issuer, registry: relying).decision != .valid {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        try await revoke(credentialID, in: stage)
+        try await withTimeout(seconds: 20, "the mirror never saw the revocation") {
+            while await GroupCredentialStatusCheck.check(
+                credential, anchor: anchor, issuerDID: issuer, registry: relying).decision != .revoked {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        await mirror.stop()
+    }
+
+    func testTheHostMakesAMirrorForItsNode() async throws {
+        let stage = try await startStage()
+        let mirror = try host.statusMirror(of: try await trusted(stage), from: endpoint(stage))
+        XCTAssertEqual(mirror.refreshInterval, GroupStatusMirror.defaultRefreshInterval)
+        let sequence = try await mirror.refresh()
+        let current = try JSONDecoder().decode(OrganizationRoleStatusList.self, from: try await listBytes(stage))
+        XCTAssertEqual(sequence, current.sequence)
+        guard case .fresh(let held, _) = await mirror.health() else {
+            return XCTFail("the host's mirror is not fresh")
+        }
+        XCTAssertEqual(held, current.sequence)
+        // A group that is not at that endpoint is not mirrored.
+        let other = try await secondGroup()
+        let wrong = try host.statusMirror(
+            of: GroupTrustedIssuer(
+                anchor: other.definition.anchor,
+                issuerDID: try IdentityLinkProtocolService.did(for: other.definition.custodianKey)),
+            from: endpoint(stage))
+        do {
+            try await wrong.refresh()
+            XCTFail("another group's list was mirrored for it")
+        } catch let failure as GroupStatusMirrorFailure {
+            XCTAssertEqual(failure, .wrongIssuer)
+        }
+    }
+}
+
+private final class ServedBytes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: Data
+    init(_ bytes: Data) { held = bytes }
+    var bytes: Data {
+        get { lock.lock(); defer { lock.unlock() }; return held }
+        set { lock.lock(); held = newValue; lock.unlock() }
+    }
+}
+
+private final class ReachableFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+    var isReachable: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return value }
+        set { lock.lock(); value = newValue; lock.unlock() }
+    }
+}
