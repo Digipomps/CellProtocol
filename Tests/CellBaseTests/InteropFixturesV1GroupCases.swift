@@ -22,6 +22,7 @@
 //    GroupProposalEvent           tag + canonical event; the SHA-256 is the event hash
 //    GroupDisplayName             the folded name as UTF-8
 //    GroupContract                the contract as sorted-key JSON
+//  The ledger types are in InteropFixturesV1GroupLedgerCases.swift.
 //
 
 import Foundation
@@ -167,6 +168,7 @@ extension InteropFixturesV1Tests {
                 ] as [String: Any],
             ] as [String: Any],
             "proposalEventKinds": GroupProposalEventKind.all.sorted(),
+            "ledger": groupLedgerContractObject(),
         ]
     }
 
@@ -393,6 +395,9 @@ extension InteropFixturesV1Tests {
                 encoded: data, canonical: Data(GroupNameFolding.fold(input).utf8), verdict: "valid"))
         }
 
+        // The node ledger.
+        cases.append(contentsOf: try groupLedgerCases(definition: definition))
+
         // The contract.
         let contract = try groupJSON(groupContractObject())
         cases.append(groupCase("group.contract", type: "GroupContract",
@@ -412,6 +417,9 @@ extension InteropFixturesV1Tests {
     /// Recomputes a group case's canonical bytes from its wire bytes with the
     /// Swift types, on this platform.
     static func groupCanonical(type: String, encoded: Data) throws -> Data {
+        if let ledger = try groupLedgerCanonical(type: type, encoded: encoded) {
+            return ledger
+        }
         switch type {
         case "GroupDefinition":
             return try GroupDefinition.decode(encoded).canonicalFileData()

@@ -107,8 +107,8 @@ TrustedIssuer reason every implementation must reach. Swift checks it in
 
 The `group.*` cases come from `Tests/CellBaseTests/InteropFixturesV1GroupCases.swift`.
 They cover the pure types of the group entity in `Sources/CellBase/Organization/GroupEntity/`.
-None is signed: `signer` and `signatureBase64` are absent and
-`expect.signatureValid` is `false`. The manifest has a fifth party,
+Apart from the ledger heads (below) none is signed: `signer` and
+`signatureBase64` are absent and `expect.signatureValid` is `false`. The manifest has a fifth party,
 `group-cell-owner`: the identity that owns a group's two cells.
 
 What `canonicalBase64` holds, and what its SHA-256 is, depends on `type`:
@@ -176,8 +176,79 @@ Rules another implementation must match:
   only. One approver holds at most 16 at a time; asking for one more drops
   that approver's oldest.
 
-The ledger cases (`group.ledger-record`, `group.ledger-verdict`) come with the
-node ledger; the directory cell's part of `group.contract` comes with that cell.
+### The node ledger
+
+The `group.ledger-*` cases come from
+`Tests/CellBaseTests/InteropFixturesV1GroupLedgerCases.swift` and cover
+`GroupNodeLedger.swift`. The manifest has a sixth party, `group-node-owner`:
+the key that signs ledger heads. The head cases are signed
+(`signer`, `signatureBase64`, `expect.signatureValid`); the others are not.
+
+| `type` | `encodedBase64` | `canonicalBase64` | `expect.verdict` |
+|---|---|---|---|
+| `GroupLedgerRecord` | one record | `"haven.group.ledger-record.v1\n"` + the canonical record (a nil field is left out); its SHA-256 is the record hash, also in `related.recordHashBase64` | `valid` |
+| `GroupLedgerHead` | a head with its signature | `"haven.group.ledger-head.v1\n"` + the canonical head without `signature`: the bytes the node owner signs | `valid`, or `bad_signature` |
+| `GroupLedgerVerdictInput` | `{"records":[..],"head":{..},"nodeKey":{..},"knownHeads":[..]}` | the same, sorted keys | one of `ledger.verdicts` in `group.contract.json` |
+| `GroupReceiptVerdictInput` | `{"receipt":{"seal","record","head"},"records":[..],"head":{..},"nodeKey":{..}}` | the same, sorted keys | `valid`, `mismatch`, `truncated` or `invalid` |
+
+Rules another implementation must match. The constants are in
+`group.contract.json` under `ledger`.
+
+- Records count from 1. The first carries the origin hash, SHA-256 of
+  `"haven.group.ledger-origin.v1\n"`, as `previousRecordHash`; each later one
+  carries the hash of the record before it. The head holds the number of
+  records and the hash of the last one (the origin hash when there is none)
+  and is signed by the node owner.
+- The verdict is the first of these that applies:
+  1. `unknown_node_key`: the head's `nodeKey` is not the expected key. Keys
+     are compared by `uuid`, `publicKey`, `algorithm` and `curveType`;
+     `displayName` is a label and is not compared.
+  2. `bad_signature`: the head's signature does not verify.
+  3. `broken_chain`: `head.sequence` is not the number of records, a record's
+     `sequence` is not its position, a `previousRecordHash` is not the hash
+     before it, or the last hash is not `head.headHash`.
+  4. `malformed_record`: a record has a field its kind does not have or lacks
+     one it must have, or it may not follow the records before it (below).
+  5. For each known head in order: `unknown_node_key` or `bad_signature` when
+     it is not the node's (it is never skipped); `sequence_regression` when
+     its `sequence` is above the ledger's; `broken_chain` when the hash the
+     ledger has at that sequence is not its `headHash`.
+  6. `valid`.
+- Fields by kind. `declared`: `definition`, `definitionHash`, `sealHash`.
+  `reserved`: those and `expiresAt`, at most 600 seconds after `createdAt`.
+  `cells`: both hashes, `groupCellUUID`, `vaultCellUUID` (1 to 128 ASCII
+  letters, digits and `-`, different when lower-cased). `active`: both hashes.
+  `genesisOpened`: both hashes and `expiresAt`, at most 86 400 seconds after
+  `createdAt`. `stopped`: `reason`, trimmed, 8 to 512 code points, under the
+  text rule for text a person reads. `released`, `abandoned`, `resumed`:
+  none. Any other field present refuses. Hashes are 32 bytes. `expiresAt` is
+  after `createdAt`. `definition` is the canonical file bytes of a recorded
+  definition (no genesis window) for the record's anchor, and the two hashes
+  are that definition's.
+- Steps, per anchor. Nothing follows `abandoned`. `declared` and `reserved`
+  need an anchor without a definition and without cells, and a definition
+  that shares no cell name, group key or folded display name with a
+  definition the ledger holds, and whose founders are no other group's keys
+  and whose keys are no other group's founders; a released definition is no
+  longer held, an abandoned one is. `released` needs a reservation without
+  cells. `cells` are recorded once, with UUIDs no other `cells` record has
+  (compared lower-cased) and the hashes of the anchor's definition when the
+  ledger holds one: for a declared group inside a window opened for that
+  definition (`createdAt` before the window's `expiresAt`), for a reserved one
+  before the reservation's `expiresAt`. `active` needs `cells` with the same
+  hashes and comes once. `abandoned` needs a definition or cells and no
+  `active`. `genesisOpened` needs no cells, no reservation, and the hashes of
+  a declared definition when there is one. `stopped` needs a group that is
+  not stopped; `resumed` one that is. A `reserved` record closes a window
+  opened before it; a `declared` record closes one opened for other hashes.
+- A receipt is `invalid` unless its head is the node's and verifies, its
+  record is a well-formed `active` record whose hash and sequence are the
+  head's, and the record's anchor and `sealHash` are the seal's. Then
+  `truncated` when the receipt's head is above the ledger's, `mismatch` when
+  the ledger holds another record at that sequence, else `valid`. The ledger a
+  receipt is held against has itself verified.
+
+The directory cell's part of `group.contract` comes with that cell.
 
 ## Regenerating
 
