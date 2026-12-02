@@ -1,12 +1,12 @@
 {
   "version": 2,
-  "status": "Built in CellBase (CellProtocol). The cell's name and owner are group data; this file states them for the fixture group.",
+  "status": "Built in CellBase (CellProtocol). The cell's name and owner are group data, so the `cell` section states them as placeholders: `$vaultCellName` is the vault cell name of the group's definition and `$ownerContext` its owner identity context.",
   "lastVerifiedAgainstCode": "OrganizationVaultCellContractFixtureTests.testContractFileMatchesTheExploreManifest",
   "cell": {
-    "endpoint": "cell:///InformasjonssystemerVault",
+    "endpoint": "cell:///$vaultCellName",
     "module": "CellBase (CellProtocol)",
-    "name": "InformasjonssystemerVault",
-    "ownerIdentityDomain": "entity:ifi-informasjonssystemer",
+    "name": "$vaultCellName",
+    "ownerIdentityDomain": "$ownerContext",
     "persistancy": "persistant",
     "scope": "scaffoldUnique",
     "sourceFile": "Sources/CellBase/Organization/GroupEntity/OrganizationVaultCell.swift",
