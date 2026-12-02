@@ -11,10 +11,11 @@ import CellBaseTestSupport
 // resolver and a new host on the same stored bytes and the same node anchor,
 // and the groups come back from `start` alone. The file-level half (the
 // scaffold's document root, its persisted-cell key) stays in CellScaffold.
-//   the group survives                       testIssuedRoleStatusSequenceAndNonceSurviveARestart
+//   the group survives, asked by endpoint    testIssuedRoleStatusSequenceAndNonceSurviveARestart
 //   lost node ledger, window closed          testALostNodeLedgerAfterTheWindowFoundsNothingAndTouchesNoFile
 //   lost node anchor, window open (G3)       testALostNodeAnchorInsideTheWindowIsNeverANewNode
 //   recorded cell, file gone (G3)            testARecordedCellWithoutAFileIsStorageMissingAlsoInsideTheWindow
+//   other unreadable files, fresh node       testAScaffoldWithNoStoredGroupCellsRegistersBothNamesAlsoWhenOtherFilesCannotBeRead
 //   unreadable cell files                    testCellFilesThatCannotBeReadRefuseTheGroupAndAreNotReplaced
 //   ledger unavailable is not empty          testANodeAnchorThatCannotBeReadRefusesEveryGroupAndMakesNothing
 //   a stop on a refused group                testAConfiguredStopOnAGroupWhoseVaultFileIsGoneDoesNotFailStart
@@ -97,6 +98,39 @@ final class GroupHostRestartTests: GroupHostStartTestCase {
         XCTAssertEqual(again.stage.group.currentLog, group.currentLog)
         let marks = await CredentialStatusRegistry.shared.highWaterMarks()
         XCTAssertEqual(marks[issuerDID], sequenceBefore + 1)
+
+        // A third process, asked as a client asks: by endpoint, before
+        // anything in the test has looked the cells up. The endpoints give
+        // the stored cells, loaded again, and they serve.
+        let third = try await startNode([stage.definition])
+        XCTAssertEqual(third.status(of: stage.definition.anchor), .ready)
+        let groupByEndpoint = try await node.cell(named: stage.definition.names.group, as: stage.founder)
+        let vaultByEndpoint = try await node.cell(named: stage.definition.names.vault, as: stage.cellOwner)
+        let clientGroup = try XCTUnwrap(groupByEndpoint as? GroupEntityCell, "the group endpoint gives another cell")
+        let clientVault = try XCTUnwrap(vaultByEndpoint as? OrganizationVaultCell, "the vault endpoint gives another cell")
+        XCTAssertEqual(clientGroup.uuid, stage.group.uuid, "the group endpoint gives a new cell, not the stored one")
+        XCTAssertEqual(clientVault.uuid, stage.vault.uuid, "the vault endpoint gives a new cell, not the stored one")
+        XCTAssertFalse(clientGroup === again.stage.group)
+        XCTAssertFalse(clientVault === again.stage.vault)
+        let liveGroup = await liveGroup(stage.definition)
+        let liveVault = await liveVault(stage.definition)
+        XCTAssertTrue(liveGroup === clientGroup, "the endpoint and the host hold different group cells")
+        XCTAssertTrue(liveVault === clientVault, "the endpoint and the host hold different vault cells")
+        let clientAdmitted = await admit(stage.founder, to: clientGroup)
+        XCTAssertEqual(clientAdmitted, .signed)
+        shown = try await groupState(clientGroup, as: stage.founder)
+        XCTAssertEqual(shown[GroupState.phase], .string("ready"))
+        XCTAssertEqual(shown[GroupState.rolesCount], .string("1 aktiv, 1 trukket"))
+        state = try await vaultState(clientVault, as: stage.cellOwner)
+        XCTAssertEqual(state[Field.statusSequence], .integer(sequenceBefore + 1))
+        let throughEndpoint = GroupStage(
+            parties: stage.parties, definition: stage.definition, vault: clientVault, group: clientGroup,
+            cellOwner: stage.cellOwner, founders: stage.founders, founder: stage.founder,
+            nodeOwner: stage.nodeOwner, verifier: stage.verifier)
+        let kari = try await identity("student:kari")
+        _ = try await issueRoleThroughTheGroup(throughEndpoint, to: kari)
+        shown = try await groupState(clientGroup, as: stage.founder)
+        XCTAssertEqual(shown[GroupState.rolesCount], .string("2 aktive, 1 trukket"))
     }
 
     func testALostNodeLedgerAfterTheWindowFoundsNothingAndTouchesNoFile() async throws {
@@ -211,6 +245,56 @@ final class GroupHostRestartTests: GroupHostStartTestCase {
         storage.replaceStoredBytes(uuid: stage.group.uuid, with: groupBytes)
         report = try await startNode([stage.definition])
         XCTAssertEqual(report.status(of: stage.definition.anchor), .ready)
+    }
+
+    func testAScaffoldWithNoStoredGroupCellsRegistersBothNamesAlsoWhenOtherFilesCannotBeRead() async throws {
+        // A fresh node twice: once on empty storage, once on storage that
+        // holds files of other cells that cannot be read. The second is
+        // founded as the first: the node knows its groups from its own
+        // ledger, and files it never recorded are not its business.
+        var tornCopy: Data?
+        for unreadable in [false, true] {
+            if unreadable {
+                storage = InMemoryCellStorage()
+                await GroupStatusHighWaterMarks.resetBindingsForTesting(CredentialStatusRegistry.shared)
+                anchorDirectory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("group-host-restart-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: anchorDirectory, withIntermediateDirectories: true)
+            }
+            var planted: [String: Data] = [:]
+            if unreadable {
+                planted[UUID().uuidString] = Data("not a cell".utf8)
+                planted[UUID().uuidString] = Data(repeating: 0xff, count: 96)
+                // Another group's vault file, cut short as a torn write leaves it.
+                planted[UUID().uuidString] = try XCTUnwrap(tornCopy)
+                for (uuid, bytes) in planted {
+                    storage.replaceStoredBytes(uuid: uuid, with: bytes)
+                }
+            }
+            let stage = try await startStage(create: false)
+            let names = [stage.definition.names.vault, stage.definition.names.group]
+            let held = await resolvedNames(names)
+            XCTAssertEqual(held, names, "unreadable: \(unreadable)")
+            let report = try XCTUnwrap(lastReport)
+            XCTAssertNil(report.ledgerRefusal, "unreadable: \(unreadable)")
+            XCTAssertEqual(report.status(of: stage.definition.anchor), .awaitingGenesis, "unreadable: \(unreadable)")
+            let state = try await vaultState(stage.vault, as: stage.cellOwner)
+            XCTAssertEqual(state[Field.phase], .string("awaitingGenesis"), "unreadable: \(unreadable)")
+
+            // The founders found the group, and a restart serves it.
+            try await createGroupThroughTheGroupCell(stage)
+            let restarted = try await restartStage(stage)
+            XCTAssertEqual(restarted.report.status(of: stage.definition.anchor), .ready, "unreadable: \(unreadable)")
+            let ada = try await identity("student:ada")
+            _ = try await issueRoleThroughTheGroup(restarted.stage, to: ada)
+            for (uuid, bytes) in planted {
+                XCTAssertEqual(storage.storedBytes(uuid: uuid), bytes, "a file the node never recorded was changed")
+            }
+            if tornCopy == nil {
+                let vaultFile = try XCTUnwrap(storage.storedBytes(uuid: stage.vault.uuid))
+                tornCopy = Data(vaultFile.prefix(vaultFile.count / 2))
+            }
+        }
     }
 
     func testCellFilesThatCannotBeReadRefuseTheGroupAndAreNotReplaced() async throws {
