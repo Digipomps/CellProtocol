@@ -561,7 +561,7 @@ public enum GroupStatusHighWaterMarks {
     /// Forgets which stores each registry saves to, and takes `registry`'s
     /// saver away. Tests only: a test that binds the process's registry to a
     /// store of its own lets the next test bind it to another.
-    static func resetBindingsForTesting(_ registry: CredentialStatusRegistry) async {
+    package static func resetBindingsForTesting(_ registry: CredentialStatusRegistry) async {
         Bindings.shared.reset()
         await registry.setHighWaterMarkSaver(nil)
     }

@@ -227,9 +227,21 @@ final class GroupCoexistenceTests: GroupHostStartTestCase {
         defer { try? FileManager.default.removeItem(at: elsewhere) }
         try await GroupStatusHighWaterMarks.bind(
             CredentialStatusRegistry.shared, to: FileGroupNodeAnchorStore(directory: elsewhere))
-        let error = try await startNodeFailing([stage.definition])
-        XCTAssertEqual(error, .statusRegistryBoundElsewhere)
-        XCTAssertNil(host.entry(for: stage.definition.anchor))
+        // A host of this process, not a restart: a new process would start
+        // with a registry bound to nothing.
+        let sameProcess = try await GroupEntityHost(
+            testing: IsolatedGroupTestNode.makeIsolatedResolver(on: storage),
+            identityVault: vault,
+            nodeOwner: nodeOwner,
+            adapters: makeAdapters(custody: GroupTestCustody(vault: vault)),
+            clock: node.clock)
+        do {
+            _ = try await sameProcess.start(declared: [stage.definition])
+            XCTFail("the start went through")
+        } catch let error as GroupStartError {
+            XCTAssertEqual(error, .statusRegistryBoundElsewhere)
+        }
+        XCTAssertNil(sameProcess.entry(for: stage.definition.anchor))
     }
 
     func testAStartThatFailsOnTheTableRegistersNoGroupOfThatStart() async throws {
