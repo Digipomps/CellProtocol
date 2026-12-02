@@ -2,6 +2,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
 
 // The node anchor: the little a node must remember outside cell storage so
 // that cell storage cannot be swapped under it. Which cell holds the node
@@ -121,27 +128,40 @@ public struct GroupNodeAnchor: Codable, Equatable, Sendable {
         return next
     }
 
-    /// This anchor with the status marks a registry is about to hold, or a
-    /// refusal. Stricter than `advanced(to:)`: `marks` must be all marks, and
-    /// none may be below, or missing from, what is stored. A registry that
-    /// was not loaded from this anchor is thereby refused before it can
-    /// serve a list the node has already seen replaced.
+    /// This anchor with the marks of the issuers in `raised` set to what a
+    /// registry is about to hold for them, or a refusal. Stricter than
+    /// `advanced(to:)`: a mark below the stored one, or another list at the
+    /// stored sequence, refuses all of `raised`. A registry that was not
+    /// loaded from this anchor is thereby refused before it can serve a list
+    /// the node has already seen replaced.
+    ///
+    /// An issuer that is not in `raised` keeps its mark, so what is wrong
+    /// with one issuer's mark never refuses another issuer's. When the
+    /// anchor holds `maximumIssuers` marks a new issuer is refused
+    /// (`status_marks_full`); issuers already held are still raised. A mark
+    /// is never dropped to make room: dropping one would let that issuer's
+    /// older list back in.
     public func raisingStatusHighWaterMarks(
-        to marks: [String: CredentialStatusHighWaterMark]
+        to raised: [String: CredentialStatusHighWaterMark]
     ) throws -> GroupNodeAnchor {
-        guard Self.marksAreWellFormed(marks) else { throw GroupNodeAnchorStoreError.malformed }
+        guard Self.marksAreWellFormed(raised) else { throw GroupNodeAnchorStoreError.malformed }
         var result = self
-        for (issuerDID, held) in statusHighWaterMarks {
-            guard let offered = marks[issuerDID], offered.sequence >= held.sequence else {
-                throw GroupNodeAnchorStoreError.statusMarkRegression
-            }
-            if offered.sequence == held.sequence, let heldHash = held.payloadHash {
-                guard offered.payloadHash == heldHash else {
-                    throw GroupNodeAnchorStoreError.statusMarkConflict
+        for (issuerDID, offered) in raised {
+            if let held = statusHighWaterMarks[issuerDID] {
+                guard offered.sequence >= held.sequence else {
+                    throw GroupNodeAnchorStoreError.statusMarkRegression
+                }
+                if offered.sequence == held.sequence, let heldHash = held.payloadHash {
+                    guard offered.payloadHash == heldHash else {
+                        throw GroupNodeAnchorStoreError.statusMarkConflict
+                    }
                 }
             }
+            result.statusHighWaterMarks[issuerDID] = offered
         }
-        result.statusHighWaterMarks = marks
+        guard result.statusHighWaterMarks.count <= Self.maximumIssuers else {
+            throw GroupNodeAnchorStoreError.statusMarksFull
+        }
         return result
     }
 }
@@ -170,38 +190,57 @@ public enum GroupNodeAnchorStoreError: String, Error, Equatable, Sendable, CaseI
     case writeFailed = "node_anchor_write_failed"
     /// The write returned, and reading it back did not give what was written.
     case writeNotVerified = "node_anchor_write_not_verified"
+    /// The anchor holds as many issuers' marks as it can; a new issuer's
+    /// mark is not stored. Issuers already held are not affected.
+    case statusMarksFull = "status_marks_full"
+    /// The registry already saves its marks to another anchor store. A
+    /// process keeps one node anchor.
+    case registryBoundToAnotherStore = "status_registry_bound_to_another_store"
 }
 
 /// Keeps the node anchor.
 public protocol GroupNodeAnchorStoring: Sendable {
+    /// Names the place the anchor is kept. Two store objects with the same
+    /// identity keep one and the same anchor; two with different identities
+    /// keep two. Never empty.
+    var anchorIdentity: String { get }
     func load() async -> GroupNodeAnchorLookup
     /// Stores `anchor` over what is held, moving forward only
-    /// (`GroupNodeAnchor.advanced(to:)`). Returns only when what is held was
-    /// read back.
+    /// (`GroupNodeAnchor.advanced(to:)`). Returns only when what was written
+    /// has been handed to the storage to keep, and reads back as written.
     func store(_ anchor: GroupNodeAnchor) async throws
-    /// Stores the status marks a registry is about to hold
-    /// (`GroupNodeAnchor.raisingStatusHighWaterMarks(to:)`), leaving the rest
-    /// of the anchor as it is. Synchronous, because the registry calls it
-    /// inside `accept`, before the list is installed and served; throwing
-    /// refuses the list.
-    func storeStatusHighWaterMarks(_ marks: [String: CredentialStatusHighWaterMark]) throws
+    /// Raises the status marks of the issuers in `raised` to what a registry
+    /// is about to hold for them
+    /// (`GroupNodeAnchor.raisingStatusHighWaterMarks(to:)`), leaving every
+    /// other mark and the rest of the anchor as they are. Synchronous,
+    /// because the registry calls it inside `accept`, before the list is
+    /// installed and served; throwing refuses the list.
+    func storeStatusHighWaterMarks(_ raised: [String: CredentialStatusHighWaterMark]) throws
 }
 
 /// The node anchor as one small file in a directory outside cell storage.
-/// Foundation only.
 ///
 /// The directory must exist: a missing directory is a mount that is not
 /// there, and reads as unavailable. Inside an existing directory a missing
-/// file is "no anchor". Every write replaces the file whole, is synced, and
-/// is read back before it is reported as stored.
+/// file is "no anchor".
 ///
-/// One store object serialises its own reads and writes. Two processes on
-/// one directory are not kept apart here; the ledger's own store is what
-/// refuses a second writer.
+/// Every change reads the file, writes the whole new file beside it, syncs
+/// it, moves it over the old one and syncs the directory, so that the move
+/// itself is on the storage before the change is reported as stored. A
+/// crash leaves the old file or the new one. If a step after the move
+/// fails the change is reported as not stored although the file may hold
+/// it; since the anchor only moves forward, offering the same change again
+/// then succeeds.
+///
+/// A change holds an exclusive lock on the directory from the read to the
+/// last sync. Every store object on the directory takes it, in this process
+/// and in others, so no change is built on a file another writer has since
+/// replaced. A directory that cannot be locked is unavailable.
 public final class FileGroupNodeAnchorStore: GroupNodeAnchorStoring, @unchecked Sendable {
     public static let fileName = "group-node-anchor.json"
     public static let fileVersion = 1
     public static let maximumFileBytes = 1 << 20
+    static let temporaryFileName = ".group-node-anchor.json.tmp"
 
     private struct File: Codable {
         var version: Int
@@ -210,41 +249,93 @@ public final class FileGroupNodeAnchorStore: GroupNodeAnchorStoring, @unchecked 
         var statusHighWaterMarks: [String: CredentialStatusHighWaterMark]
     }
 
-    public let directory: URL
-    private let lock = NSLock()
+    /// The steps of a write that reach the storage. Tests replace them to
+    /// make one fail, and to see their order.
+    struct Operations: Sendable {
+        /// Makes the written file's bytes durable. False when it could not.
+        var syncFile: @Sendable (Int32) -> Bool = { FileGroupNodeAnchorStore.syncDescriptor($0) }
+        /// Moves the written file over the anchor file. False when it could not.
+        var moveIntoPlace: @Sendable (_ from: String, _ to: String) -> Bool = { rename($0, $1) == 0 }
+        /// Makes the move durable. False when it could not.
+        var syncDirectory: @Sendable (Int32) -> Bool = { FileGroupNodeAnchorStore.syncDescriptor($0) }
+        /// Runs after the last sync, before the file is read back.
+        var beforeReadBack: @Sendable () -> Void = {}
 
-    public init(directory: URL) {
+        init() {}
+    }
+
+    /// One lock per directory for all store objects in the process. The
+    /// directory lock alone does not keep two of them apart on a file
+    /// system where it is a per-process lock.
+    private final class PathLocks: @unchecked Sendable {
+        static let shared = PathLocks()
+        private let lock = NSLock()
+        private var locks: [String: NSLock] = [:]
+
+        func lock(for path: String) -> NSLock {
+            lock.lock()
+            defer { lock.unlock() }
+            if let held = locks[path] { return held }
+            let made = NSLock()
+            locks[path] = made
+            return made
+        }
+    }
+
+    public let directory: URL
+    private let operations: Operations
+
+    public convenience init(directory: URL) {
+        self.init(directory: directory, operations: Operations())
+    }
+
+    init(directory: URL, operations: Operations) {
         self.directory = directory
+        self.operations = operations
     }
 
     public var fileURL: URL {
         directory.appendingPathComponent(Self.fileName, isDirectory: false)
     }
 
+    /// The directory with links followed, so that two paths to one directory
+    /// are one anchor.
+    public var anchorIdentity: String {
+        "file:" + directory.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
     public func load() async -> GroupNodeAnchorLookup {
-        locked { read() }
+        loadNow()
     }
 
     public func store(_ anchor: GroupNodeAnchor) async throws {
-        try locked {
-            try replace { try ($0 ?? GroupNodeAnchor()).advanced(to: anchor) }
-        }
+        try storeNow(anchor)
     }
 
-    public func storeStatusHighWaterMarks(_ marks: [String: CredentialStatusHighWaterMark]) throws {
-        try locked {
-            try replace { try ($0 ?? GroupNodeAnchor()).raisingStatusHighWaterMarks(to: marks) }
-        }
+    func loadNow() -> GroupNodeAnchorLookup {
+        // The file is only ever replaced whole, so a read needs no lock.
+        read()
     }
 
-    private func locked<T>(_ body: () throws -> T) rethrows -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body()
+    func storeNow(_ anchor: GroupNodeAnchor) throws {
+        try replace { try ($0 ?? GroupNodeAnchor()).advanced(to: anchor) }
     }
 
-    // Caller holds the lock.
+    public func storeStatusHighWaterMarks(_ raised: [String: CredentialStatusHighWaterMark]) throws {
+        try replace { try ($0 ?? GroupNodeAnchor()).raisingStatusHighWaterMarks(to: raised) }
+    }
+
     private func replace(_ change: (GroupNodeAnchor?) throws -> GroupNodeAnchor) throws {
+        let processLock = PathLocks.shared.lock(for: anchorIdentity)
+        processLock.lock()
+        defer { processLock.unlock() }
+
+        let directoryDescriptor = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard directoryDescriptor >= 0 else { throw GroupNodeAnchorStoreError.unavailable }
+        defer { close(directoryDescriptor) }
+        guard Self.lockExclusively(directoryDescriptor) else { throw GroupNodeAnchorStoreError.unavailable }
+        defer { flock(directoryDescriptor, LOCK_UN) }
+
         let held: GroupNodeAnchor?
         switch read() {
         case .unavailable: throw GroupNodeAnchorStoreError.unavailable
@@ -253,13 +344,33 @@ public final class FileGroupNodeAnchorStore: GroupNodeAnchorStoring, @unchecked 
         }
         let next = try change(held)
         if let held, held == next { return }
-        try write(next)
+        try writeFile(next, directoryDescriptor: directoryDescriptor)
+        // Catches a file that is not what was written. It reads through the
+        // system's cache and says nothing about the storage; the syncs do.
+        operations.beforeReadBack()
         guard read() == .found(next) else {
             throw GroupNodeAnchorStoreError.writeNotVerified
         }
     }
 
-    // Caller holds the lock.
+    private static func lockExclusively(_ descriptor: Int32) -> Bool {
+        while true {
+            if flock(descriptor, LOCK_EX) == 0 { return true }
+            if errno != EINTR { return false }
+        }
+    }
+
+    static func syncDescriptor(_ descriptor: Int32) -> Bool {
+        #if canImport(Darwin)
+        // fsync on Darwin leaves the bytes in the drive's cache.
+        if fcntl(descriptor, F_FULLFSYNC) == 0 { return true }
+        #endif
+        while true {
+            if fsync(descriptor) == 0 { return true }
+            if errno != EINTR { return false }
+        }
+    }
+
     private func read() -> GroupNodeAnchorLookup {
         let manager = FileManager.default
         var isDirectory: ObjCBool = false
@@ -289,8 +400,8 @@ public final class FileGroupNodeAnchorStore: GroupNodeAnchorStoring, @unchecked 
         return anchor.isWellFormed ? .found(anchor) : .unavailable
     }
 
-    // Caller holds the lock.
-    private func write(_ anchor: GroupNodeAnchor) throws {
+    // Caller holds the directory lock.
+    private func writeFile(_ anchor: GroupNodeAnchor, directoryDescriptor: Int32) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(File(
@@ -299,16 +410,42 @@ public final class FileGroupNodeAnchorStore: GroupNodeAnchorStoring, @unchecked 
               data.count <= Self.maximumFileBytes else {
             throw GroupNodeAnchorStoreError.malformed
         }
-        do {
-            // Written beside the file and moved over it, so a crash leaves
-            // the old file or the new one, never part of either.
-            try data.write(to: fileURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-            let handle = try FileHandle(forUpdating: fileURL)
-            defer { try? handle.close() }
-            try handle.synchronize()
-        } catch {
+        let temporaryPath = directory.appendingPathComponent(Self.temporaryFileName, isDirectory: false).path
+        // What an interrupted write left behind. Nobody else writes here:
+        // the directory lock is held.
+        unlink(temporaryPath)
+        let descriptor = open(
+            temporaryPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        guard descriptor >= 0 else { throw GroupNodeAnchorStoreError.writeFailed }
+        let written = Self.writeAll(data, to: descriptor) && operations.syncFile(descriptor)
+        guard close(descriptor) == 0, written else {
+            unlink(temporaryPath)
             throw GroupNodeAnchorStoreError.writeFailed
+        }
+        guard operations.moveIntoPlace(temporaryPath, fileURL.path) else {
+            unlink(temporaryPath)
+            throw GroupNodeAnchorStoreError.writeFailed
+        }
+        // Without this the move itself can be lost with the power, and the
+        // old file would be back after it was reported replaced.
+        guard operations.syncDirectory(directoryDescriptor) else {
+            throw GroupNodeAnchorStoreError.writeFailed
+        }
+    }
+
+    private static func writeAll(_ data: Data, to descriptor: Int32) -> Bool {
+        data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Bool in
+            var offset = 0
+            while offset < buffer.count {
+                let count = write(descriptor, buffer.baseAddress! + offset, buffer.count - offset)
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                if count == 0 { return false }
+                offset += count
+            }
+            return true
         }
     }
 }
@@ -316,28 +453,123 @@ public final class FileGroupNodeAnchorStore: GroupNodeAnchorStoring, @unchecked 
 /// Ties a node's status registry to its anchor store, so that the highest
 /// status list seen from each issuer outlives a restart.
 public enum GroupStatusHighWaterMarks {
+    /// Which store each registry in the process saves to.
+    private final class Bindings: @unchecked Sendable {
+        static let shared = Bindings()
+        private struct Entry {
+            weak var registry: CredentialStatusRegistry?
+            var anchorIdentity: String
+        }
+        private let lock = NSLock()
+        private var entries: [ObjectIdentifier: Entry] = [:]
+
+        /// True when `registry` is now bound to `anchorIdentity`: it was
+        /// not bound, or was bound to that same anchor.
+        func claim(_ registry: CredentialStatusRegistry, for anchorIdentity: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            entries = entries.filter { $0.value.registry != nil }
+            let key = ObjectIdentifier(registry)
+            if let held = entries[key] { return held.anchorIdentity == anchorIdentity }
+            entries[key] = Entry(registry: registry, anchorIdentity: anchorIdentity)
+            return true
+        }
+    }
+
+    /// What a bound registry calls from `accept`. It hands the store only
+    /// the marks that changed since the registry last saved, so a mark the
+    /// store refuses for one issuer never refuses another issuer's list.
+    private final class Saver: @unchecked Sendable {
+        private let store: any GroupNodeAnchorStoring
+        private let lock = NSLock()
+        /// The registry's marks as the store last took them. nil until the
+        /// stored marks are loaded into the registry: nothing is saved, and
+        /// so no list is installed, on top of marks that were not read.
+        private var saved: [String: CredentialStatusHighWaterMark]?
+
+        init(store: any GroupNodeAnchorStoring) {
+            self.store = store
+        }
+
+        func loaded(_ marks: [String: CredentialStatusHighWaterMark]) {
+            lock.lock()
+            defer { lock.unlock() }
+            saved = marks
+        }
+
+        func save(_ marks: [String: CredentialStatusHighWaterMark]) throws {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let saved else { throw GroupNodeAnchorStoreError.unavailable }
+            let raised = marks.filter { saved[$0.key] != $0.value }
+            if raised.isEmpty == false {
+                try store.storeStatusHighWaterMarks(raised)
+            }
+            self.saved = marks
+        }
+    }
+
     /// Makes `store` the place `registry` saves a raised mark before the
     /// list that raised it is installed, then loads the stored marks into
     /// the registry. A host calls it at construction, before any cell can
     /// offer a list.
     ///
-    /// Throws `ledger_unavailable` when the store cannot be read. The saver
-    /// stays set: the registry then installs no list that raises a mark
-    /// until the store answers, and nothing is served on marks that could
-    /// not be loaded.
+    /// A registry saves to one anchor. Binding it again to the same anchor
+    /// (`anchorIdentity`) loads again; binding it to another is refused
+    /// with `status_registry_bound_to_another_store` and changes nothing:
+    /// the first store stays the one the registry saves to. Hosts that share
+    /// a registry, as all hosts in a process share
+    /// `CredentialStatusRegistry.shared`, must therefore share one anchor.
+    ///
+    /// Throws `ledger_unavailable` when the store cannot be read, or cannot
+    /// take a mark the registry already held above the stored one. The
+    /// registry stays bound: it then installs no list that raises a mark
+    /// until a later bind to the same anchor succeeds, and nothing is served
+    /// on marks that could not be loaded.
+    ///
+    /// A list the registry accepted before the bind at the same sequence as
+    /// the stored mark, and with another hash, stays as it is in the
+    /// registry until the process ends; only that issuer is affected.
+    ///
+    /// Code that sets the registry's saver directly, with
+    /// `setHighWaterMarkSaver`, unbinds it without this type knowing.
     public static func bind(
         _ registry: CredentialStatusRegistry, to store: any GroupNodeAnchorStoring
     ) async throws {
-        await registry.setHighWaterMarkSaver { marks in
-            try store.storeStatusHighWaterMarks(marks)
+        let anchorIdentity = store.anchorIdentity
+        guard anchorIdentity.isEmpty == false,
+              Bindings.shared.claim(registry, for: anchorIdentity) else {
+            throw GroupNodeAnchorStoreError.registryBoundToAnotherStore
         }
+        let saver = Saver(store: store)
+        await registry.setHighWaterMarkSaver { marks in
+            try saver.save(marks)
+        }
+        let stored: [String: CredentialStatusHighWaterMark]
         switch await store.load() {
         case .unavailable:
             throw GroupEntityRefused(.ledgerUnavailable)
         case .none:
-            return
+            stored = [:]
         case .found(let anchor):
-            await registry.restoreHighWaterMarkRecords(anchor.statusHighWaterMarks)
+            stored = anchor.statusHighWaterMarks
         }
+        await registry.restoreHighWaterMarkRecords(stored)
+        let held = await registry.highWaterMarkRecords()
+        // What the registry accepted before it was bound and the store does
+        // not hold yet is stored now, before anything more is accepted.
+        let ahead = held.filter { issuerDID, mark in
+            guard let known = stored[issuerDID] else { return true }
+            return mark.sequence > known.sequence
+                || (mark.sequence == known.sequence && known.payloadHash == nil && mark.payloadHash != nil)
+        }
+        if ahead.isEmpty == false {
+            do {
+                try store.storeStatusHighWaterMarks(ahead)
+            } catch {
+                throw GroupEntityRefused(.ledgerUnavailable)
+            }
+        }
+        saver.loaded(held)
     }
 }
