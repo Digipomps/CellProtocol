@@ -41,6 +41,9 @@ public enum GroupEntityContract {
     // Open before admission. Both require proof of key control.
     public static let admission = "admission.admitted"
     public static let describeIdentity = "identity.describe"
+    /// The credentials the group issued to the requester's own key. Open,
+    /// with proof of key control; nothing about any other holder.
+    public static let credentialsMine = "credentials.mine"
 
     public static let state = "state"
     public static let log = "log"
@@ -64,9 +67,12 @@ public enum GroupEntityContract {
     public static let newRoleCohortSet = "newRole.cohort.set"
     public static let newRoleSubmit = "newRole.submit"
     public static let newRoleCancel = "newRole.cancel"
+    /// Proposes a new role catalogue, decided by the owners under the
+    /// governance rule. The vault signs nothing for it.
+    public static let cataloguePropose = "catalogue.propose"
 
     /// Answered before an Agreement exists.
-    public static let openKeys: [String] = [admission, describeIdentity]
+    public static let openKeys: [String] = [admission, describeIdentity, credentialsMine]
     /// Granted `r---` by the template.
     public static let readKeys: [String] = [state, log, genesisSeal]
     /// Granted `-w--` by the template.
@@ -87,6 +93,7 @@ public enum GroupEntityContract {
         newRoleCohortSet,
         newRoleSubmit,
         newRoleCancel,
+        cataloguePropose,
     ]
 
     /// What a purpose a set payload names may end in, after the group's own
@@ -155,6 +162,9 @@ public enum GroupEntityRefusal: String, Codable, Sendable, CaseIterable {
     case displayNameTaken = "display_name_taken"
     case ownerDescriptorLabelDiffers = "owner_descriptor_label_differs"
     case hostAlreadyAttached = "host_already_attached"
+    /// The role catalogue the group cell holds does not verify: its
+    /// approvals, its policy or its payload.
+    case catalogueInvalid = "catalogue_invalid"
 
     /// Maps what restoring a vault can throw to a fixed code. The associated
     /// values of the errors (a schema string, a credential id) are dropped

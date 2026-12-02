@@ -49,8 +49,14 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case proposalTitleRoleRevoke = "proposal.title.role-revoke"
     case proposalTitlePolicyAmend = "proposal.title.policy-amend"
     case proposalTitlePolicyAmendVersion = "proposal.title.policy-amend-version"
+    case proposalTitleCatalogue = "proposal.title.role-catalogue"
     case proposalExpires = "proposal.expires"
     case proposalRule = "proposal.rule"
+
+    /// What a closed catalogue proposal says it applies: the role ids.
+    case catalogueSummary = "catalogue.summary"
+    /// What an open catalogue proposal says it applies.
+    case catalogueSummaryOpen = "catalogue.summary-open"
 
     case journalCreated = "journal.created"
     case journalApproved = "journal.approved"
@@ -92,6 +98,7 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .newRolePreview: return ["group", "who", "role", "date"]
         case .newRolePreviewCohort: return ["group", "who", "role", "cohort", "date"]
         case .newRoleRule: return ["rule", "requires"]
+        case .catalogueSummary: return ["roles"]
         case .rolesCountMany: return ["count"]
         case .rolesCountWithRevoked: return ["active", "count"]
         default: return []
@@ -154,6 +161,9 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .proposalTitleRoleRevoke: return "Revoke role"
         case .proposalTitlePolicyAmend: return "Change policy"
         case .proposalTitlePolicyAmendVersion: return "Change policy (v{version})"
+        case .proposalTitleCatalogue: return "Change role catalogue"
+        case .catalogueSummary: return "Role catalogue: {roles}"
+        case .catalogueSummaryOpen: return "Role catalogue: any role"
         case .proposalExpires: return "Expires {date}."
         case .proposalRule: return "Rule \"{rule}\" needs {requires}. {approved} approved."
         case .journalCreated: return "Proposal: {summary}"

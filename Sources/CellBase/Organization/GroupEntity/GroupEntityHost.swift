@@ -53,6 +53,15 @@ struct GroupVaultRegistration {
     let refusal: GroupEntityRefusal?
 }
 
+/// What registering a group's group cell gave.
+struct GroupCellRegistration {
+    let entry: GroupTableEntry
+    /// The group cell, bound to the group. nil when the plan was `none` or
+    /// the group is refused.
+    let cell: GroupEntityCell?
+    let refusal: GroupEntityRefusal?
+}
+
 public final class GroupEntityHost: @unchecked Sendable {
     /// How often a ready vault cell offers its status list to the node again.
     public static let heartbeatInterval: TimeInterval = 300
@@ -399,6 +408,151 @@ public final class GroupEntityHost: @unchecked Sendable {
         }
     }
 
+    // MARK: Registering a group cell
+
+    /// Restores or builds, by `plan`, the group cell of a group whose vault
+    /// is registered, and binds it to the group. The rules are the vault's:
+    /// identities are looked up and never created, a cell the caller names
+    /// by UUID that storage does not hold refuses the group, and nothing is
+    /// deleted or overwritten. `genesisRecorded` in a restore plan is the
+    /// vault's to act on and is not read here.
+    ///
+    /// Throws `GroupEntityRefused(.notRegistered)` for a group whose vault
+    /// has not been registered. A second call returns what the first made.
+    func registerGroupCell(
+        _ definition: GroupDefinition,
+        plan: GroupVaultCellPlan
+    ) async throws -> GroupCellRegistration {
+        await registrationGate.acquire()
+        do {
+            let result = try await registerGroupCellHoldingGate(definition, plan: plan)
+            await registrationGate.release()
+            return result
+        } catch {
+            await registrationGate.release()
+            throw error
+        }
+    }
+
+    private func registerGroupCellHoldingGate(
+        _ definition: GroupDefinition,
+        plan: GroupVaultCellPlan
+    ) async throws -> GroupCellRegistration {
+        let anchor = definition.anchor
+        let name = definition.names.group
+        guard var entry = resolver.groupTable.entry(for: anchor) else {
+            throw GroupEntityRefused(.notRegistered)
+        }
+        // The group registered first stands; another definition for its
+        // anchor is not this group.
+        guard let registered = try? entry.definition.definitionHash(),
+              let offered = try? definition.definitionHash(), registered == offered else {
+            throw GroupEntityRefused(.definitionConflict)
+        }
+        let owner = try await cellOwner(of: definition)
+
+        if let bound = entry.state.groupCellUUID {
+            let live = await resolver.liveNamedCell(named: name)
+            guard let cell = live as? GroupEntityCell, cell.uuid == bound else {
+                return GroupCellRegistration(entry: entry, cell: nil, refusal: entry.state.refusal ?? .groupBindingMismatch)
+            }
+            return GroupCellRegistration(entry: entry, cell: cell, refusal: entry.state.refusal)
+        }
+        let knownToResolver = await resolver.resolveOwnerPolicy(named: name) != nil
+        if knownToResolver, locked({ resolvesAdded.contains(name) }) == false {
+            throw GroupEntityRefused(.definitionConflict)
+        }
+        if let refusal = entry.state.refusal {
+            return GroupCellRegistration(entry: entry, cell: nil, refusal: refusal)
+        }
+
+        func refused(_ code: GroupEntityRefusal) throws -> GroupCellRegistration {
+            let held = try refuse(anchor, code)
+            return GroupCellRegistration(entry: held.entry, cell: nil, refusal: held.refusal)
+        }
+
+        switch plan {
+        case .none:
+            return GroupCellRegistration(entry: entry, cell: nil, refusal: nil)
+
+        case .restore(let uuid, _):
+            do {
+                try resolver.registerPersistedCellType(GroupEntityCell.self)
+            } catch {
+                return try refused(.cellStorageUnavailable)
+            }
+            let held: Data
+            switch await resolver.loadTypedEmitCellResultFromOwnStorage(with: uuid) {
+            case .loaded(let found):
+                guard let stored = found as? GroupEntityCell, stored.uuid == uuid,
+                      let digest = try? stored.persistedStateDigest() else {
+                    return try refused(.cellRestoreRejected)
+                }
+                guard let storedOwner = try? IdentityLinkProtocolService.descriptor(for: stored.storedOwnerIdentity),
+                      GroupKeyMaterial.same(storedOwner, definition.cellOwnerKey) else {
+                    return try refused(.cellOwnerNotExpected)
+                }
+                held = digest
+            case .missing:
+                return try refused(.storageMissing)
+            case .unavailable:
+                return try refused(.cellStorageUnavailable)
+            }
+            try await addResolve(named: name, anchor: anchor, owner: owner, type: GroupEntityCell.self)
+            let refusal: GroupEntityRefusal
+            switch await resolver.restorePersistedNamedScaffoldCellFromOwnStorage(
+                uuid: uuid,
+                named: name,
+                as: GroupEntityCell.self,
+                requester: owner,
+                authorization: CellResolverRecoveryAuthorization()
+            ) {
+            case .restored(let restored):
+                if let cell = restored as? GroupEntityCell, cell.uuid == uuid,
+                   (try? cell.persistedStateDigest()) == held {
+                    do {
+                        entry = try update(anchor) { $0.groupCellUUID = uuid }
+                    } catch {
+                        await withdrawResolve(named: name)
+                        return try refused(.groupBindingMismatch)
+                    }
+                    return GroupCellRegistration(entry: entry, cell: cell, refusal: nil)
+                }
+                refusal = .cellRestoreRejected
+            case .missing:
+                refusal = .storageMissing
+            case .unavailable:
+                refusal = .cellStorageUnavailable
+            case .rejected(let reason):
+                CellBase.diagnosticLog(
+                    "GroupEntityHost: restoring the group cell of \(anchor.id) was rejected: \(reason)",
+                    domain: .lifecycle
+                )
+                refusal = .cellRestoreRejected
+            }
+            await withdrawResolve(named: name)
+            return try refused(refusal)
+
+        case .create:
+            try await addResolve(named: name, anchor: anchor, owner: owner, type: GroupEntityCell.self)
+            guard let made = try? await resolver.cellAtEndpoint(endpoint: Self.endpoint(name), requester: owner),
+                  let cell = made as? GroupEntityCell else {
+                return try refused(.cellStorageUnavailable)
+            }
+            do {
+                try await resolver.persistCellSnapshotVerified(cell)
+            } catch {
+                return try refused(.cellStorageUnavailable)
+            }
+            do {
+                entry = try update(anchor) { $0.groupCellUUID = cell.uuid }
+            } catch {
+                return try refused(.groupBindingMismatch)
+            }
+            return GroupCellRegistration(entry: entry, cell: cell, refusal: nil)
+        }
+    }
+
     /// Builds the vault cell of a registered group and stores it, verified.
     /// The cell is not bound yet: until `bindVaultCell(uuid:to:)` it answers
     /// `not_registered` and serves nothing. A caller that records the cell
@@ -449,6 +603,12 @@ public final class GroupEntityHost: @unchecked Sendable {
     }
 
     private func addResolve(named name: String, anchor: GroupAnchor, owner: Identity) async throws {
+        try await addResolve(named: name, anchor: anchor, owner: owner, type: OrganizationVaultCell.self)
+    }
+
+    private func addResolve<T: Emit & OwnerInstantiable>(
+        named name: String, anchor: GroupAnchor, owner: Identity, type: T.Type
+    ) async throws {
         if locked({ resolvesAdded.contains(name) }) {
             return
         }
@@ -460,7 +620,7 @@ public final class GroupEntityHost: @unchecked Sendable {
                 identityDomain: anchor.ownerContext,
                 owner: owner,
                 ownerPolicy: .strict,
-                type: OrganizationVaultCell.self
+                type: type
             )
         } catch {
             throw GroupEntityRefused(.definitionConflict)
