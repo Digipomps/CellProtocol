@@ -127,7 +127,8 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         var state = try await groupState(restarted.group, as: founder)
         assertGroupRefused(state, .catalogueInvalid)
 
-        // Approvals counted under a policy this group never had.
+        // Approvals counted under a policy other than the one the proposal
+        // names.
         var foreignPolicy = held
         var policy = try JSONDecoder().decode(GovernancePolicy.self, from: held.policyJSON)
         policy.version += 7
@@ -156,6 +157,109 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         admitted = await admit(founder, to: restarted.group)
         XCTAssertEqual(admitted, .signed)
         state = try await groupState(restarted.group, as: founder)
+        XCTAssertEqual(state[GroupState.phase], .string("ready"))
+    }
+
+    /// A catalogue decision for `anchorID`, internally whole: its proposal
+    /// names `policy`, and `approver` approved it under that policy.
+    private func catalogueDecision(
+        under policy: GovernancePolicy,
+        approvedBy approver: Identity,
+        anchorID: String
+    ) async throws -> GroupCatalogueState {
+        let payloadJSON = try CanonicalPayloadEncoder.data(for: GroupCataloguePayload(
+            anchorID: anchorID, version: 1, catalogue: .closed([GroupRole(id: "admin", label: "Admin")])))
+        let audience = anchorID + GroupEntityCell.catalogueAudienceSuffix
+        let now = clock.now
+        let proposal = OrganizationActionProposal(
+            organizationAnchorID: audience,
+            policyHash: try policy.policyHash(),
+            actionClass: OrganizationActionClass.policyAmend,
+            payloadHash: GroupEntityCell.cataloguePayloadHash(payloadJSON),
+            payloadSummary: "Rollekatalog: admin",
+            audience: audience,
+            createdAt: IdentityLinkProtocolService.iso8601(now.addingTimeInterval(-60)),
+            expiresAt: IdentityLinkProtocolService.iso8601(now.addingTimeInterval(3_600)),
+            nonce: Data(repeating: 7, count: 32),
+            proposer: try descriptor(approver)
+        )
+        let approval = try await OrganizationApproval.signed(
+            proposal: proposal,
+            approver: approver,
+            role: .owner,
+            decision: .approve,
+            freshAuthEvidence: evidence(challenge: Data(repeating: 1, count: 32), approver: approver),
+            now: now
+        )
+        return GroupCatalogueState(
+            version: 1,
+            payloadJSON: payloadJSON,
+            bundle: ApprovalBundle(proposal: proposal, approvals: [approval]),
+            policyJSON: try JSONEncoder().encode(policy),
+            appliedAt: IdentityLinkProtocolService.iso8601(now)
+        )
+    }
+
+    func testACatalogueApprovedUnderAPolicyTheGroupNeverHadDoesNotVerify() async throws {
+        let stage = try await makeGroupStage()
+        let anchorID = stage.definition.anchor.id
+        let view = await stage.group.vaultView(await stage.group.binding())
+        let ledger = try XCTUnwrap(view.ledger)
+
+        // Made the same way under the group's own policy by its owner, the
+        // decision verifies: the construction is whole.
+        let genuine = try await catalogueDecision(under: ledger.policy, approvedBy: stage.founder, anchorID: anchorID)
+        XCTAssertTrue(GroupEntityCell.verify(genuine, ledger: ledger, definition: stage.definition))
+
+        // Someone with the disk and a key of their own writes a policy that
+        // names only that key, and approves a catalogue under it. Everything
+        // in it agrees with everything else, and the evaluator accepts it.
+        let intruder = try await identity("intruder:mallory")
+        var foreign = ledger.policy
+        for index in foreign.members.indices {
+            foreign.members[index].identity = try descriptor(intruder)
+        }
+        let forged = try await catalogueDecision(under: foreign, approvedBy: intruder, anchorID: anchorID)
+        let appliedAt = try XCTUnwrap(GroupDefinition.date(forged.appliedAt))
+        XCTAssertNoThrow(try GovernancePolicyEvaluator.evaluate(policy: foreign, bundle: forged.bundle, now: appliedAt))
+        // The policy is not one this group has had.
+        XCTAssertFalse(GroupEntityCell.verify(forged, ledger: ledger, definition: stage.definition))
+    }
+
+    func testACatalogueRemovedOrPutBackFromBeforeRefusesTheGroup() async throws {
+        let stage = try await makeGroupStage()
+        let founder = stage.founder
+        let first = try await proposeCatalogue(catalogueRequest(widened), in: stage.group, as: founder)
+        _ = try await decide(first, in: stage.group, as: founder)
+        let version1 = try XCTUnwrap(stage.group.read { $0.catalogue })
+        let second = try await proposeCatalogue(catalogueRequest(Array(widened.prefix(2))), in: stage.group, as: founder)
+        _ = try await decide(second, in: stage.group, as: founder)
+        let version2 = try XCTUnwrap(stage.group.read { $0.catalogue })
+        XCTAssertEqual(version2.version, 2)
+
+        func restartedState() async throws -> Object {
+            let restarted = try await restartGroup(stage)
+            let admitted = await admit(founder, to: restarted.group)
+            XCTAssertEqual(admitted, .signed)
+            return try await groupState(restarted.group, as: founder)
+        }
+
+        // Someone with the disk removes the catalogue. The definition's
+        // catalogue, which gives "supervisor" again, is not taken in its place.
+        try await rewriteStoredGroupField(of: stage.group, "catalogueData", to: nil)
+        var state = try await restartedState()
+        assertGroupRefused(state, .catalogueInvalid)
+
+        // Or puts back the first decision, with its genuine approvals.
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: try JSONEncoder().encode(version1).base64EncodedString())
+        state = try await restartedState()
+        assertGroupRefused(state, .catalogueInvalid)
+
+        // The last decision, put back, holds.
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: try JSONEncoder().encode(version2).base64EncodedString())
+        state = try await restartedState()
         XCTAssertEqual(state[GroupState.phase], .string("ready"))
     }
 
