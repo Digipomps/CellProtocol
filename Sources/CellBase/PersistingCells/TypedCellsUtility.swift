@@ -131,6 +131,26 @@ public class TypedCellUtility: TypedCellProtocol {
         }
     }
 
+    /// Stores the Cell and reports a storage failure to the caller instead of
+    /// only logging it. `storeAsTypedCell` keeps its log-and-continue
+    /// behaviour for existing callers.
+    public func storeTypedCellOrThrow(
+        cellName: String,
+        cell: Codable,
+        uuid: String,
+        options: CellStorageWriteOptions = CellStorageWriteOptions()
+    ) throws {
+        do {
+            try storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+        } catch {
+            CellBase.diagnosticLog(
+                "Persisting typed cell failed for \(uuid) with error: \(error)",
+                domain: .lifecycle
+            )
+            throw error
+        }
+    }
+
     private func logLoadFailure(_ error: Error, location: String) {
         if Self.isMissingStoredCell(error) {
             CellBase.diagnosticLog("No persisted typed cell at \(location)", domain: .lifecycle)
