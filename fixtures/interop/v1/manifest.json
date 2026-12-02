@@ -872,6 +872,18 @@
       "type" : "GroupLedgerVerdictInput"
     },
     {
+      "file" : "group.ledger-verdict.time-went-back.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.time-went-back",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.definition-not-accepted.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.definition-not-accepted",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
       "file" : "group.ledger-verdict.cells-twice.json",
       "flow" : "group",
       "id" : "group.ledger-verdict.cells-twice",
