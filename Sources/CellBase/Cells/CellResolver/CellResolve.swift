@@ -72,6 +72,13 @@ public enum CellResolveOwnerPolicy: String, Codable, Sendable {
     /// owner is never replaced, and an owner mismatch is refused with
     /// `CellResolveOwnerPolicyError.ownerMismatch` instead of unregistering
     /// the cell or deleting stored data.
+    ///
+    /// The comparison fails closed. A scaffold-unique cell is served only
+    /// when its owner has the resolve owner's UUID and signing key
+    /// fingerprint; an unreadable owner or a missing key is a mismatch. The
+    /// check applies whether the cell is addressed by name or by UUID, and a
+    /// stored cell is refused before it is made runtime-ready, registered or
+    /// lifecycle-tracked. The owner must therefore carry a signing key.
     case strict
 }
 
@@ -79,8 +86,13 @@ public enum CellResolveOwnerPolicyError: Error, Equatable, Sendable {
     /// A strict resolve was registered without an explicit owner and the
     /// vault holds no identity for the identity domain. Nothing was created.
     case ownerIdentityNotFound(identityDomain: String)
-    /// The cell behind a strict resolve is owned by another identity than
-    /// the resolve. Nothing was unregistered or deleted.
+    /// A strict resolve was registered with an owner that carries no public
+    /// signing key, so no cell could ever be matched to it. Nothing was
+    /// registered.
+    case ownerSigningKeyMissing(identityDomain: String)
+    /// The cell behind a strict resolve is not provably owned by the
+    /// resolve owner (UUID and signing key). Nothing was unregistered or
+    /// deleted.
     case ownerMismatch(endpoint: String)
 }
 
