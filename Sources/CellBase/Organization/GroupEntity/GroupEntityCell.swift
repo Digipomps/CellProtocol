@@ -949,13 +949,21 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
     /// The vault's view with the log held against it. Not for callers inside
     /// the gate.
     func startedView() async -> VaultView {
-        let view = await vaultView(await binding())
-        if read({ $0.started }) == false {
-            await gate.acquire()
-            startInsideGate(view)
-            await gate.release()
-        }
-        return view
+        await started(after: await vaultView(await binding()))
+    }
+
+    /// Starts the cell when it has not started, and answers the view it
+    /// started on. `view` was read outside the gate: a call that held the
+    /// gate meanwhile can have signed what its ledger does not hold, and a
+    /// log held against it would say the vault is behind. So the vault is
+    /// read again inside the gate, and the log is held against that.
+    func started(after view: VaultView) async -> VaultView {
+        guard read({ $0.started }) == false else { return view }
+        await gate.acquire()
+        let fresh = await vaultView(await binding())
+        startInsideGate(fresh)
+        await gate.release()
+        return fresh
     }
 
     // MARK: Persistence
