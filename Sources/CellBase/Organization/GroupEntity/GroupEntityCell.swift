@@ -211,10 +211,17 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let ruleCode = "ruleCode"
     }
 
+    /// Owners a group has at most: as many founders as a definition takes,
+    /// and a policy amendment that would add one more is refused
+    /// (`too_many_owners`). Every owner then has a place under
+    /// `maximumDrafts`.
+    static let maximumOwners = GroupDefinition.maximumFounders
     /// Requesters with a draft at one time. A requester with no draft is
     /// refused one more (`too_many_drafts`); no draft is ever dropped to
-    /// make room, so one requester cannot clear another's.
-    static let maximumDrafts = 64
+    /// make room, so one requester cannot clear another's. Only owners keep
+    /// a draft past the next access, and they are never more than this, so
+    /// no owner is refused a draft for want of a place.
+    static let maximumDrafts = maximumOwners
     /// Longest text a draft field holds.
     static let maximumDraftFieldLength = 256
 

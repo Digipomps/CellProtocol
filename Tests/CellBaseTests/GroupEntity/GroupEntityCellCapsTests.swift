@@ -12,6 +12,7 @@ import CellBaseTestSupport
 //   proposals that wait                      testTheSixtyFifthPendingProposalIsRefusedUntilOneIsDecided
 //   drafts                                   testADraftOverTheCapIsRefusedAndNoOtherDraftIsDropped
 //   drafts of former owners                  testADraftOfSomeoneWhoIsNoOwnerIsDroppedAtTheNextAccess
+//   owners, so each has a draft place        testAnAmendmentPastTheOwnerCapIsRefusedSoEveryOwnerHasADraftPlace
 final class GroupEntityCellCapsTests: GroupEntityCellTestCase {
     private var maximumPending: Int { GroupEntityCell.maximumPendingProposals }
     private var maximumDrafts: Int { GroupEntityCell.maximumDrafts }
@@ -121,5 +122,29 @@ final class GroupEntityCellCapsTests: GroupEntityCellTestCase {
             keypath: GroupEntityContract.newRoleRoleSet, value: .string("student"), requester: founder)
         XCTAssertEqual(group.draftCount, 1)
         XCTAssertEqual(group.draft(of: founder).newRole.role, "student")
+    }
+
+    func testAnAmendmentPastTheOwnerCapIsRefusedSoEveryOwnerHasADraftPlace() async throws {
+        XCTAssertLessThanOrEqual(GroupEntityCell.maximumOwners, maximumDrafts, "owners can outnumber draft places")
+        let names = (0..<GroupEntityCell.maximumOwners).map { "owner-\($0)" }
+        let stage = try await makeGroupStage(founderNames: names)
+        let (group, founder) = (stage.group, stage.founder)
+        let logBefore = group.currentLog
+
+        // One owner more than the cap is refused, and nothing is proposed.
+        let late = try await identity("founder:late")
+        await assertGroupError(.refused("too_many_owners"), "an owner past the cap") {
+            try await self.createProposal(self.amendRequest(addOwner: try self.descriptor(late)), in: group, as: founder)
+        }
+        XCTAssertEqual(group.currentLog, logBefore, "a refused amendment changed the log")
+
+        // At the cap every owner still has a place for a draft.
+        for owner in stage.parties.founders {
+            let admitted = await admit(owner, to: group)
+            XCTAssertEqual(admitted, .signed)
+            _ = try await group.set(
+                keypath: GroupEntityContract.newRoleRoleSet, value: .string("student"), requester: owner)
+        }
+        XCTAssertEqual(group.draftCount, GroupEntityCell.maximumOwners)
     }
 }
