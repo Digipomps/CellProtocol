@@ -275,9 +275,6 @@ extension GroupEntityHost {
            (try? held.definition.definitionHash()) != (try? definition.definitionHash()) {
             return .definitionConflict
         }
-        if definition.names.foldedNames.contains(GroupNames.folded(GroupDirectoryCell.cellName)) {
-            return .definitionConflict
-        }
         for name in [definition.names.group, definition.names.vault] {
             if await resolver.resolveOwnerPolicy(named: name) != nil, addedResolve(named: name) == false {
                 return .definitionConflict
