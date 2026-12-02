@@ -514,15 +514,34 @@ extension InteropFixturesV1Tests {
                 "issuerDID": try definition.issuerDID(),
                 "trustContextID": "house.staff",
             ]))
+        // A keypath with white space at its ends is trimmed before it is
+        // judged: still the requester's own, and the template is kept as
+        // written.
+        var padded = roleTemplate
+        var paddedConditions = try XCTUnwrap(padded["conditions"] as? [[String: Any]])
+        var paddedCondition = try XCTUnwrap(paddedConditions[0]["condition"] as? [String: Any])
+        paddedCondition["credentialKeypath"] = " identity.claims.house_staff\n"
+        paddedConditions[0]["condition"] = paddedCondition
+        padded["conditions"] = paddedConditions
+        let paddedData = try groupJSON(padded)
+        cases.append(groupCase("group.role-condition.keypath-padded", type: "GroupRoleAgreementTemplate",
+            description: "The valid template with white space at both ends of credentialKeypath. The keypath is judged and read trimmed, so the condition is checkable; the field is encoded as written.",
+            encoded: paddedData, canonical: paddedData, verdict: groupRoleTemplateVerdict(paddedData)))
         let roleRefused: [(String, String, (inout [String: Any]) -> Void)] = [
             ("invalid-anchor", "An anchor id that is not an anchor.",
              { $0["organizationAnchorID"] = "Interop Group" }),
             ("issuer-not-did-key", "An issuer that is not a did:key.",
              { $0["issuerDID"] = "did:web:interop.example" }),
+            ("issuer-bare-did-key", "The did:key: prefix and nothing after it.",
+             { $0["issuerDID"] = "did:key:" }),
             ("role-missing", "An empty role.",
              { $0["role"] = "" }),
+            ("role-blank", "A role of white space only: empty after trimming.",
+             { $0["role"] = " \t " }),
             ("keypath-not-requesters", "A credential read from the target, not from the requester's own identity.",
              { $0["credentialKeypath"] = "target.claims.house_staff" }),
+            ("keypath-bare-identity", "The identity. prefix and nothing after it, once trimmed.",
+             { $0["credentialKeypath"] = " identity. " }),
             ("trust-context-missing", "An empty trust context: no node owner's listing can apply.",
              { $0["trustContextID"] = "" }),
             ("trust-context-absent", "No trust context at all. The condition does not decode, and neither does the template.",

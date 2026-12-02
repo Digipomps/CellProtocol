@@ -920,6 +920,12 @@
       "type" : "GroupRoleAgreementTemplate"
     },
     {
+      "file" : "group.role-condition.keypath-padded.json",
+      "flow" : "group",
+      "id" : "group.role-condition.keypath-padded",
+      "type" : "GroupRoleAgreementTemplate"
+    },
+    {
       "file" : "group.role-condition.invalid-anchor.json",
       "flow" : "group",
       "id" : "group.role-condition.invalid-anchor",
@@ -932,15 +938,33 @@
       "type" : "GroupRoleAgreementTemplateRefused"
     },
     {
+      "file" : "group.role-condition.issuer-bare-did-key.json",
+      "flow" : "group",
+      "id" : "group.role-condition.issuer-bare-did-key",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
       "file" : "group.role-condition.role-missing.json",
       "flow" : "group",
       "id" : "group.role-condition.role-missing",
       "type" : "GroupRoleAgreementTemplateRefused"
     },
     {
+      "file" : "group.role-condition.role-blank.json",
+      "flow" : "group",
+      "id" : "group.role-condition.role-blank",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
       "file" : "group.role-condition.keypath-not-requesters.json",
       "flow" : "group",
       "id" : "group.role-condition.keypath-not-requesters",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.keypath-bare-identity.json",
+      "flow" : "group",
+      "id" : "group.role-condition.keypath-bare-identity",
       "type" : "GroupRoleAgreementTemplateRefused"
     },
     {
