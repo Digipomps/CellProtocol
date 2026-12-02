@@ -93,6 +93,10 @@ public final class GroupEntityHost: @unchecked Sendable {
     /// Groups not listed as optional whose configured stop did not take.
     /// Each start that is given such a group again throws for it again.
     var configuredStopsNotTaken: Set<GroupAnchor> = []
+    /// The single-use challenges of creations from a surface, by anchor.
+    /// Memory only: after a restart the creator asks `create.prepare` again
+    /// for the reservation the ledger still holds.
+    var creationChallenges: [GroupAnchor: GroupCreationChallengeIssued] = [:]
 
     /// Attaches a host to `resolver`. A resolver takes one host in its life:
     /// a second throws `GroupEntityRefused(.hostAlreadyAttached)`.

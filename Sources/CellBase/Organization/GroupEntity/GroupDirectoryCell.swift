@@ -12,11 +12,11 @@ import Crypto
 // owner and holds the node ledger: the signed, hash-chained record of which
 // cells each group has, which groups were declared, and which are stopped.
 //
-// In this stage it holds the ledger and nothing else: it registers no key,
-// so nobody, the node owner included, reads or writes anything through it.
 // The host writes the ledger through `store(_:replacing:)`, one compare and
-// swap at a time, with a verified persist. Describe, declare, trust listing
-// and creation are later keys of this same cell; the stored form stays.
+// swap at a time, with a verified persist; no key of the cell writes it
+// directly. The keys (GroupDirectoryCell+Access.swift) are answered only
+// once the host that opened the ledger has attached itself to the cell, and
+// every write a key makes goes through that host and the ledger.
 //
 // Nothing here decides whether the ledger is to be believed. The host reads
 // it back and verifies it against the node owner's key from the identity
@@ -32,7 +32,7 @@ enum GroupDirectoryCellError: Error, Equatable, Sendable {
     case persistenceUnavailable
 }
 
-public final class GroupDirectoryCell: GeneralCell, VerifiablePersistedState {
+public final class GroupDirectoryCell: GeneralCell, VerifiablePersistedState, MeddleOperationAuthorizationRequirementProviding {
     /// The cell's name in its resolver.
     public static let cellName = GroupNames.directoryCellName
 
@@ -46,6 +46,11 @@ public final class GroupDirectoryCell: GeneralCell, VerifiablePersistedState {
     /// reads never see it.
     private var pending: GroupLedger?
     private let gate = GroupMutationGate()
+    /// The host that opened the ledger this cell holds. Held strongly: the
+    /// resolver holds the cell, so the node's directory answers for as long
+    /// as the resolver serves it, whether or not the application kept its
+    /// host object. Memory only; a restart attaches the new host.
+    private var attachedHost: GroupEntityHost?
 
     /// A node owner's directory cell has one UUID, taken from the owner's
     /// signing key. A node anchor that is lost therefore cannot hide the
@@ -186,10 +191,40 @@ public final class GroupDirectoryCell: GeneralCell, VerifiablePersistedState {
 
     // MARK: Access
 
-    /// No key and no contract: what the cell holds is the host's to read.
+    /// The keys are in GroupDirectoryCell+Access.swift.
     public override func installCellRuntimeBindingsForAccess() async throws {
-        agreementAdmissionPolicy = .ownerApprovalRequired
-        agreementTemplate.conditions = []
-        agreementTemplate.grants = []
+        await installDirectoryBindings()
+    }
+
+    public override func validateCellSpecificAccess(
+        _ requestedAccess: String,
+        at keypath: String,
+        for identity: Identity
+    ) async -> Bool {
+        isOpenKey(requestedAccess, at: keypath)
+    }
+
+    // MARK: The host
+
+    /// Attaches the host that opened this cell's ledger, and sets the
+    /// template its creation policy gives. Once only: a cell attached to one
+    /// host is never attached to another.
+    func attach(to host: GroupEntityHost) {
+        let fresh: Bool = {
+            lock.lock()
+            defer { lock.unlock() }
+            guard attachedHost == nil else { return false }
+            attachedHost = host
+            return true
+        }()
+        if fresh {
+            applyTemplate(creation: host.adapters.creation)
+        }
+    }
+
+    var host: GroupEntityHost? {
+        lock.lock()
+        defer { lock.unlock() }
+        return attachedHost
     }
 }
