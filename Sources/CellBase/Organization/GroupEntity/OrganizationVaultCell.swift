@@ -1195,6 +1195,13 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             $0.hasHeldVault = true
         }
         startHeartbeat(interval: bound.context.heartbeatInterval)
+        // The node records that the group exists, so its window is closed
+        // for good. A ledger that does not take it now is caught up at the
+        // next start, from the sealed vault in storage; until then this
+        // process holds the vault and will not found the group again.
+        if let recorder = bound.context.operatorRecords.current {
+            try? await recorder.recordFounded(of: bound.entry.anchor)
+        }
         return await stateValue(binding)
     }
 
