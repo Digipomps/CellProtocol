@@ -116,7 +116,8 @@ jobs:
           cp -R Tests/CellBaseTests/GroupEntity "${gate_root}/Tests/DeviceIngressLinuxTests/GroupEntity"
           for suite in GroupDefinitionTests GroupNamingTests GroupMessageTableTests \
             GroupEntityContractTests GroupProposalLogTests GroupApprovalChallengeTests \
-            GroupLedgerTests; do
+            GroupLedgerTests GroupHostDefaultsTests GroupNodeAnchorStoreTests \
+            GroupResolverTableTests; do
             test -f "${gate_root}/Tests/DeviceIngressLinuxTests/GroupEntity/${suite}.swift"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \
