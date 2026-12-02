@@ -86,7 +86,7 @@ let package = Package(
                 "OpenCombine",
             ],
             path: "Tests/DeviceIngressLinuxTests",
-            exclude: ["Fixtures"]
+            exclude: ["Fixtures", "GroupEntity/Fixtures"]
         ),
     ]
 )

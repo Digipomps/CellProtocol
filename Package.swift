@@ -175,7 +175,7 @@ let package = Package(
                 "CellApple",
                 .target(name: "CellVapor", condition: .when(platforms: [.macOS])),
             ],
-            exclude: ["Fixtures"]
+            exclude: ["Fixtures", "GroupEntity/Fixtures"]
         ),
         .testTarget(
             name: "HavenCommonsTests",
