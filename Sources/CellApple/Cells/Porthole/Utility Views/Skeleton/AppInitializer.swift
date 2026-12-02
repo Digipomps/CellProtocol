@@ -512,7 +512,8 @@ public enum AppInitializer {
                         continue
                     }
                     do {
-                        try await porthole.ensureRuntimeReady()
+                        // The resolver makes the Cell runtime ready itself,
+                        // after it has bound the Cell to this resolver.
                         try await resolver.registerNamedEmitCell(name: "Porthole", emitCell: porthole, scope: .identityUnique, identity: identity)
                         self.scaffoldCellsDict[identityScopedKey] = porthole.uuid
                         try self.saveScaffoldCellsDict()
