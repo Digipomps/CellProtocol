@@ -111,13 +111,19 @@ private actor RelayVault: IdentityVaultProtocol {
     }
 }
 
-/// A vault whose lookups take a while, so that two callers that look before
-/// they make have both looked before either makes.
-private actor SlowLookupVault: IdentityVaultProtocol {
+/// A vault that holds back the answer to a lookup at one context until
+/// `callers` have asked (or a while has passed), so that callers who look
+/// before they make have all looked before any of them makes.
+private actor GatheringVault: IdentityVaultProtocol {
     let inner: EphemeralIdentityVault
+    private let context: String
+    private let callers: Int
+    private var asked = 0
 
-    init(inner: EphemeralIdentityVault) {
+    init(inner: EphemeralIdentityVault, gatheringAt context: String, callers: Int) {
         self.inner = inner
+        self.context = context
+        self.callers = callers
     }
 
     func identityVaultReference() async -> String? { await inner.identityVaultReference() }
@@ -126,10 +132,15 @@ private actor SlowLookupVault: IdentityVaultProtocol {
         await inner.addIdentity(identity: &identity, for: identityContext)
     }
     func identity(for identityContext: String, makeNewIfNotFound: Bool) async -> Identity? {
-        if makeNewIfNotFound == false {
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        let found = await inner.identity(for: identityContext, makeNewIfNotFound: makeNewIfNotFound)
+        guard makeNewIfNotFound == false, identityContext == context else { return found }
+        asked += 1
+        var waited = 0
+        while asked < callers, waited < 30 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            waited += 1
         }
-        return await inner.identity(for: identityContext, makeNewIfNotFound: makeNewIfNotFound)
+        return found
     }
     func identity(forUUID uuid: String) async -> Identity? { await inner.identity(forUUID: uuid) }
     func identityExistInVault(_ identity: Identity) async -> Bool { await inner.identityExistInVault(identity) }
@@ -344,7 +355,8 @@ final class GroupHostDefaultsTests: GroupEntityPureTestCase {
         let anchor = try GroupAnchor(slug: "g-asked-twice")
         let other = try GroupAnchor(slug: "g-asked-once")
         let custody = SoftwareTestKeyCustody(
-            vault: SlowLookupVault(inner: identityVault), durable: true, acknowledging: .exportableTestKey)
+            vault: GatheringVault(inner: identityVault, gatheringAt: anchor.custodianContext, callers: 3),
+            durable: true, acknowledging: .exportableTestKey)
         async let first = Self.outcome { try await custody.provision(for: anchor) }
         async let second = Self.outcome { try await custody.provision(for: anchor) }
         async let third = Self.outcome { try await custody.provision(for: anchor) }
