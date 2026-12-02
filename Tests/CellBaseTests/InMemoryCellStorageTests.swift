@@ -52,6 +52,14 @@ final class InMemoryCellStorageTests: XCTestCase {
         }
     }
 
+    private func outcome(_ utility: TypedCellUtility, path: String) -> Outcome {
+        switch utility.loadTypedEmitCellResult(at: path) {
+        case .loaded(let cell): return .loaded(cell.uuid)
+        case .missing: return .missing
+        case .unavailable: return .unavailable
+        }
+    }
+
     // MARK: - Baseline
 
     func testRoundTripByUUIDAndByPath() async throws {
@@ -62,7 +70,7 @@ final class InMemoryCellStorageTests: XCTestCase {
         try storage.storeCell(cellName: Self.typeName, cell: cell, uuid: cell.uuid)
 
         XCTAssertEqual(outcome(utility, uuid: cell.uuid), .loaded(cell.uuid))
-        XCTAssertEqual(utility.loadTypedEmitCell(at: "CellsContainer/\(cell.uuid)")?.uuid, cell.uuid)
+        XCTAssertEqual(utility.loadTypedEmitCell(at: cell.uuid)?.uuid, cell.uuid)
         XCTAssertEqual(storage.storedUUIDs, [cell.uuid])
         XCTAssertEqual(storage.writeAttempts, 1)
         XCTAssertEqual(storage.successfulWrites, 1)
@@ -96,6 +104,104 @@ final class InMemoryCellStorageTests: XCTestCase {
         XCTAssertTrue(storage.remove(uuid: cell.uuid))
         XCTAssertFalse(storage.remove(uuid: cell.uuid))
         XCTAssertEqual(outcome(utility, uuid: cell.uuid), .missing)
+    }
+
+    // MARK: - Same refusals as the file-backed storages
+
+    /// A reference the path policy refuses must be `.unavailable` (refuse),
+    /// never `.missing` (free to create).
+    func testInvalidUUIDsAreUnavailableNotMissing() async throws {
+        let storage = InMemoryCellStorage()
+        let utility = try makeUtility(storage)
+        let cell = await makeCell()
+        try storage.storeCell(cellName: Self.typeName, cell: cell, uuid: cell.uuid)
+
+        for uuid in ["", ".", "..", "a/b", "../\(cell.uuid)", "a\\b", String(repeating: "x", count: 256)] {
+            XCTAssertEqual(outcome(utility, uuid: uuid), .unavailable, "uuid \(uuid.prefix(20))")
+            XCTAssertThrowsError(try storage.loadEmitCell(with: uuid, decoder: CellJSONCoder())) { error in
+                XCTAssertEqual(error as? CellStoragePathPolicy.Violation, .invalidComponent)
+            }
+        }
+    }
+
+    func testStoreWithInvalidUUIDThrowsAndStoresNothing() async throws {
+        let storage = InMemoryCellStorage()
+        let cell = await makeCell()
+
+        for uuid in ["", "..", "../x", "a/b"] {
+            XCTAssertThrowsError(
+                try storage.storeCell(cellName: Self.typeName, cell: cell, uuid: uuid)
+            ) { error in
+                XCTAssertEqual(error as? CellStoragePathPolicy.Violation, .invalidComponent)
+            }
+        }
+        XCTAssertEqual(storage.storedUUIDs, [])
+        XCTAssertEqual(storage.writeAttempts, 4)
+        XCTAssertEqual(storage.successfulWrites, 0)
+    }
+
+    /// The whole path is the location: a cell stored by UUID is not found
+    /// under another directory, and malformed paths are refused.
+    func testLoadByPathUsesTheWholePath() async throws {
+        let storage = InMemoryCellStorage()
+        let utility = try makeUtility(storage)
+        let cell = await makeCell()
+        try storage.storeCell(cellName: Self.typeName, cell: cell, uuid: cell.uuid)
+
+        XCTAssertEqual(outcome(utility, path: cell.uuid), .loaded(cell.uuid))
+        XCTAssertEqual(outcome(utility, path: "CellsContainer/\(cell.uuid)"), .missing)
+        XCTAssertEqual(outcome(utility, path: "AnyOtherDir/\(cell.uuid)"), .missing)
+        XCTAssertNil(utility.loadTypedEmitCell(at: "AnyOtherDir/\(cell.uuid)"))
+        for path in ["", "x/../\(cell.uuid)", "\(cell.uuid)/", "/\(cell.uuid)", "./\(cell.uuid)", "a//\(cell.uuid)"] {
+            XCTAssertEqual(outcome(utility, path: path), .unavailable, "path \(path)")
+        }
+        XCTAssertThrowsError(try storage.loadEmitCell(at: "", decoder: CellJSONCoder())) { error in
+            XCTAssertEqual(error as? CellStoragePathPolicy.Violation, .invalidRelativePath)
+        }
+    }
+
+    func testBytesPlacedUnderALongerPathLoadOnlyAtThatPath() async throws {
+        let storage = InMemoryCellStorage()
+        let utility = try makeUtility(storage)
+        let cell = await makeCell()
+        try storage.storeCell(cellName: Self.typeName, cell: cell, uuid: cell.uuid)
+        let bytes = try XCTUnwrap(storage.storedBytes(uuid: cell.uuid))
+        storage.remove(uuid: cell.uuid)
+
+        storage.replaceStoredBytes(uuid: "CellsContainer/\(cell.uuid)", with: bytes)
+
+        XCTAssertEqual(outcome(utility, path: "CellsContainer/\(cell.uuid)"), .loaded(cell.uuid))
+        XCTAssertEqual(outcome(utility, uuid: cell.uuid), .missing)
+        XCTAssertEqual(outcome(utility, path: cell.uuid), .missing)
+    }
+
+    func testStoredSizeLimitRefusesWritesAndLoads() async throws {
+        let cell = await makeCell()
+        let roomy = InMemoryCellStorage()
+        try roomy.storeCell(cellName: Self.typeName, cell: cell, uuid: cell.uuid)
+        let bytes = try XCTUnwrap(roomy.storedBytes(uuid: cell.uuid))
+        XCTAssertEqual(roomy.maximumStoredCellBytes, PersistedCellFileIO.maximumStoredCellBytes)
+
+        // One byte too small for this cell: the write is refused.
+        let tight = InMemoryCellStorage(maximumStoredCellBytes: bytes.count - 1)
+        XCTAssertThrowsError(
+            try tight.storeCell(cellName: Self.typeName, cell: cell, uuid: cell.uuid)
+        ) { error in
+            XCTAssertEqual(error as? InMemoryCellStorage.Failure, .storedCellTooLarge)
+        }
+        XCTAssertNil(tight.storedBytes(uuid: cell.uuid))
+        XCTAssertEqual(tight.successfulWrites, 0)
+
+        // Bytes that grew past the limit at rest are unavailable, not missing.
+        let exact = InMemoryCellStorage(maximumStoredCellBytes: bytes.count)
+        let utility = try makeUtility(exact)
+        try exact.storeCell(cellName: Self.typeName, cell: cell, uuid: cell.uuid)
+        XCTAssertEqual(outcome(utility, uuid: cell.uuid), .loaded(cell.uuid))
+        try exact.tamper(uuid: cell.uuid) { $0.append(0x20) }
+        XCTAssertEqual(outcome(utility, uuid: cell.uuid), .unavailable)
+        XCTAssertThrowsError(try exact.loadEmitCell(at: cell.uuid, decoder: CellJSONCoder())) { error in
+            XCTAssertEqual(error as? InMemoryCellStorage.Failure, .storedCellTooLarge)
+        }
     }
 
     // MARK: - Failure switches
@@ -283,6 +389,40 @@ final class InMemoryCellStorageTests: XCTestCase {
         XCTAssertEqual(outcome(utility, uuid: cell.uuid), .unavailable)
     }
 
+    /// The natural way to write a substitution reads the storage from inside
+    /// the tamper closure. That must not hang.
+    func testTamperClosureMayReadTheSameStorage() async throws {
+        let storage = InMemoryCellStorage()
+        let utility = try makeUtility(storage)
+        let cell = await makeCell()
+        let other = await makeCell()
+        try storage.storeCell(cellName: Self.typeName, cell: cell, uuid: cell.uuid)
+        try storage.storeCell(cellName: Self.typeName, cell: other, uuid: other.uuid)
+        let cellUUID = cell.uuid
+        let otherUUID = other.uuid
+
+        // On its own thread, so a deadlock fails this test instead of
+        // hanging the whole run.
+        let finished = expectation(description: "tamper returned")
+        let thread = Thread {
+            try? storage.tamper(uuid: cellUUID) { bytes in
+                bytes = storage.storedBytes(uuid: otherUUID) ?? Data()
+                _ = storage.storedUUIDs
+                _ = storage.writeAttempts
+            }
+            finished.fulfill()
+        }
+        thread.start()
+        let waited = await XCTWaiter().fulfillment(of: [finished], timeout: 10)
+        guard waited == .completed else {
+            // The storage is still locked; touching it again would hang here.
+            return XCTFail("tamper did not return: its closure deadlocked reading the storage")
+        }
+
+        XCTAssertEqual(storage.storedBytes(uuid: cellUUID), storage.storedBytes(uuid: otherUUID))
+        XCTAssertEqual(outcome(utility, uuid: cellUUID), .loaded(otherUUID))
+    }
+
     func testTamperingRefusesAbsentCellsAndBadOffsets() async throws {
         let storage = InMemoryCellStorage()
         let cell = await makeCell()
@@ -305,7 +445,11 @@ final class InMemoryCellStorageTests: XCTestCase {
         XCTAssertEqual(storage.storedBytes(uuid: cell.uuid), before)
     }
 
-    func testEncryptedBytesAreAuthenticatedSoAnyFlipIsUnavailable() async throws {
+    /// Flips one bit of the sealed bytes themselves, leaving the envelope
+    /// well formed, so the refusal can only come from the authentication tag.
+    /// The envelope is edited as JSON because its key order is not fixed: a
+    /// flip at a fixed offset could land in a key name or in the owner field.
+    func testEncryptedCiphertextBitFlipFailsAuthentication() async throws {
         CellBase.persistedCellMasterKey = Data(repeating: 0x2A, count: 32)
         let storage = InMemoryCellStorage()
         let utility = try makeUtility(storage)
@@ -323,10 +467,47 @@ final class InMemoryCellStorageTests: XCTestCase {
         XCTAssertTrue(CellPersistenceCrypto.isEncryptedEnvelope(bytes))
         XCTAssertEqual(outcome(utility, uuid: cell.uuid), .loaded(cell.uuid))
 
-        // Inside the base64 ciphertext, well past the envelope header.
-        try storage.flipByte(uuid: cell.uuid, at: bytes.count - 12)
+        let magicCount = 8 // "CELLENC1"
+        func envelope(_ stored: Data) throws -> [String: Any] {
+            try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(stored.dropFirst(magicCount))) as? [String: Any]
+            )
+        }
+        func sealed(_ stored: Data) throws -> Data {
+            try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(try envelope(stored)["combined"] as? String)))
+        }
+        let sealedBefore = try sealed(bytes)
+        // ChaChaPoly combined = 12-byte nonce, ciphertext, 16-byte tag.
+        XCTAssertGreaterThan(sealedBefore.count, 12 + 16)
+        let flippedIndex = 12 + (sealedBefore.count - 12 - 16) / 2
+
+        try storage.tamper(uuid: cell.uuid) { stored in
+            var object = try envelope(stored)
+            var combined = try sealed(stored)
+            combined[combined.startIndex + flippedIndex] ^= 0x01
+            object["combined"] = combined.base64EncodedString()
+            stored = Data(stored.prefix(magicCount)) + (try JSONSerialization.data(withJSONObject: object))
+        }
+
+        // Still a well-formed envelope with the same owner and version, and
+        // sealed bytes that differ from the original in exactly one bit.
+        let after = try XCTUnwrap(storage.storedBytes(uuid: cell.uuid))
+        XCTAssertTrue(CellPersistenceCrypto.isEncryptedEnvelope(after))
+        let before = try envelope(bytes)
+        let tampered = try envelope(after)
+        XCTAssertEqual(tampered["version"] as? Int, before["version"] as? Int)
+        XCTAssertEqual(tampered["ownerIdentityUUID"] as? String, before["ownerIdentityUUID"] as? String)
+        let sealedAfter = try sealed(after)
+        XCTAssertEqual(sealedAfter.count, sealedBefore.count)
+        let differing = zip(sealedBefore, sealedAfter).enumerated().filter { $0.element.0 != $0.element.1 }
+        XCTAssertEqual(differing.map(\.offset), [flippedIndex])
 
         XCTAssertEqual(outcome(utility, uuid: cell.uuid), .unavailable)
+        XCTAssertThrowsError(try storage.loadEmitCell(with: cell.uuid, decoder: CellJSONCoder())) { error in
+            guard case CellPersistenceCryptoError.decryptionFailed = error else {
+                return XCTFail("expected decryptionFailed, got \(error)")
+            }
+        }
     }
 
     // MARK: - Restart
