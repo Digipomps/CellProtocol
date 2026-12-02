@@ -454,6 +454,35 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     private var persistedRevokedBefore: [String: TimeInterval] = [:]
     private let persistedAuthorizationLock = NSLock()
     private let runtimeReadinessCoordinator = CellRuntimeReadinessCoordinator()
+    private let owningResolverLock = NSLock()
+    private weak var owningResolverReference: CellResolver?
+
+    /// The resolver that created or loaded this Cell, or `nil` for a Cell
+    /// built outside any resolver. The reference is weak: a Cell never keeps
+    /// its resolver alive. It is process-local and is not encoded.
+    ///
+    /// The resolver sets it before it calls `ensureRuntimeReady()`, and a Cell
+    /// the resolver constructs already sees it in its initialiser after
+    /// `super.init`. Code that needs resolver-owned state reads it here
+    /// instead of `CellBase.defaultCellResolver`.
+    public var owningResolver: CellResolver? {
+        owningResolverLock.lock()
+        defer { owningResolverLock.unlock() }
+        return owningResolverReference
+    }
+
+    /// Binds this Cell to `resolver` unless a live resolver already owns it.
+    /// Returns whether `resolver` is the owning resolver afterwards.
+    @discardableResult
+    func adoptOwningResolver(_ resolver: CellResolver) -> Bool {
+        owningResolverLock.lock()
+        defer { owningResolverLock.unlock() }
+        if let current = owningResolverReference {
+            return current === resolver
+        }
+        owningResolverReference = resolver
+        return true
+    }
     
     
     
@@ -465,6 +494,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         self.cellScopeInternal = .template
         self.persistancy = .ephemeral
         self.name = self.uuid
+        self.owningResolverReference = CellResolver.resolverConstructingCell
     }
     
     public func doneInitializing() {
@@ -538,6 +568,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         self.cellScopeInternal = .template
         self.persistancy = .ephemeral
         self.name = self.uuid
+        self.owningResolverReference = CellResolver.resolverConstructingCell
     }
     
     deinit {
@@ -600,7 +631,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         } else {
             name = String(describing: uuid)
         }
-        
+        owningResolverReference = CellResolver.resolverConstructingCell
     }
     
     open func encode(to encoder: Encoder) throws {
