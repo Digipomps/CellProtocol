@@ -223,7 +223,10 @@ jobs:
             echo "A production module constructed the clocked group host" >&2
             exit 1
           fi
-          grep -Eq 'GroupEntityProductionProbe\.swift:[0-9]+:[0-9]+: error: .*(package|inaccessible|testingResolver)' \
+          # Without package access the clocked initialiser is not seen at
+          # all: the call resolves against the production one and fails on
+          # its labels, or names the protection level.
+          grep -Eq "GroupEntityProductionProbe\.swift:[0-9]+:[0-9]+: error: .*(package|inaccessible|extra argument|missing argument for parameter 'resolver')" \
             "$diagnostic_path" || {
             cat "$diagnostic_path" >&2
             echo "The probe failed for another reason than access to the clocked initialiser" >&2
