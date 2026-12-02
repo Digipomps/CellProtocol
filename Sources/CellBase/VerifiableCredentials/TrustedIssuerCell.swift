@@ -39,7 +39,7 @@ public class TrustedIssuerCell: GeneralCell {
         case installationIncomplete
     }
 
-    private struct ClaimSchema: Codable {
+    private struct ClaimSchema: Codable, Equatable {
         var credentialType: String?
         var subjectPath: String
         var operatorString: String
@@ -65,7 +65,7 @@ public class TrustedIssuerCell: GeneralCell {
         }
     }
 
-    private struct TrustPolicy: Codable {
+    private struct TrustPolicy: Codable, Equatable {
         var contextId: String
         var displayName: String
         var claimSchema: ClaimSchema?
@@ -104,7 +104,7 @@ public class TrustedIssuerCell: GeneralCell {
         }
     }
 
-    private struct IssuerProfile: Codable {
+    private struct IssuerProfile: Codable, Equatable {
         var issuerId: String
         var displayName: String
         var issuerKind: String
@@ -113,6 +113,14 @@ public class TrustedIssuerCell: GeneralCell {
         var metadata: Object
         var status: String
         var updatedAt: Double
+
+        /// Whether `other` states the same profile. `updatedAt` records when
+        /// the profile last changed, so it is not part of what is stated.
+        func statesSameProfile(as other: IssuerProfile) -> Bool {
+            var aligned = other
+            aligned.updatedAt = updatedAt
+            return aligned == self
+        }
 
         func asObject() -> Object {
             [
@@ -208,7 +216,7 @@ public class TrustedIssuerCell: GeneralCell {
         }
     }
 
-    private struct StateSnapshot {
+    private struct StateSnapshot: Encodable {
         var policiesByContext: [String: TrustPolicy]
         var issuersById: [String: IssuerProfile]
         var attestationsById: [String: TrustAttestation]
@@ -628,13 +636,19 @@ public class TrustedIssuerCell: GeneralCell {
             maximumCredentialAgeSeconds: maximumCredentialAgeSeconds,
             status: stringValue(object["status"]) ?? "active"
         )
-        withStateLock {
+        let changed = withStateLock { () -> Bool in
+            // Restating the stored policy changes nothing, so it keeps the
+            // cached evaluations and does not rewrite the stored snapshot.
+            if policiesByContext[contextId] == policy {
+                return false
+            }
             policiesByContext[contextId] = policy
             evaluationCurrentByKey = evaluationCurrentByKey.filter {
                 $0.value.contextId != contextId
             }
+            return true
         }
-        await persistAcceptedMutation()
+        await persistAcceptedMutation(changedState: changed)
         return .object(policy.asObject())
     }
 
@@ -655,9 +669,10 @@ public class TrustedIssuerCell: GeneralCell {
             }
             return removed
         }
-        // Persist also when nothing was removed: a repeated delete is how a
-        // caller repairs a snapshot write that failed the first time.
-        await persistAcceptedMutation()
+        // A delete that removed nothing still checks storage: a repeated
+        // delete is how a caller repairs a snapshot write that failed the
+        // first time.
+        await persistAcceptedMutation(changedState: removed)
         return .object(["contextId": .string(contextId), "removed": .bool(removed)])
     }
 
@@ -700,14 +715,22 @@ public class TrustedIssuerCell: GeneralCell {
             status: status,
             updatedAt: Date().timeIntervalSince1970
         )
-        withStateLock {
+        let (stored, changed) = withStateLock { () -> (IssuerProfile, Bool) in
+            // Restating the stored profile changes nothing: it keeps its
+            // `updatedAt`, the cached evaluations stay, and the stored
+            // snapshot is not rewritten. A host that seeds its issuers on
+            // every start relies on this.
+            if let existing = issuersById[issuerId], existing.statesSameProfile(as: profile) {
+                return (existing, false)
+            }
             issuersById[issuerId] = profile
             // Issuers may be recursive attestation sources for any candidate.
             // Clear the cache rather than leaving downstream trust snapshots stale.
             evaluationCurrentByKey.removeAll(keepingCapacity: true)
+            return (profile, true)
         }
-        await persistAcceptedMutation()
-        return .object(profile.asObject())
+        await persistAcceptedMutation(changedState: changed)
+        return .object(stored.asObject())
     }
 
     /// Adds one allowed context to an existing issuer profile and leaves every
@@ -729,9 +752,13 @@ public class TrustedIssuerCell: GeneralCell {
               Self.evaluationIdentifierIsBounded(contextId) else {
             return .string(Self.identifierLimitError)
         }
-        guard let profile = withStateLock({ () -> IssuerProfile? in
+        guard let merged = withStateLock({ () -> (profile: IssuerProfile, changed: Bool)? in
             guard var profile = issuersById[issuerId] else {
                 return nil
+            }
+            // A context that is already listed changes nothing.
+            if profile.contexts.contains(contextId) {
+                return (profile, false)
             }
             // Read, merge and write under one lock so concurrent additions
             // cannot lose each other's context.
@@ -739,12 +766,12 @@ public class TrustedIssuerCell: GeneralCell {
             profile.updatedAt = Date().timeIntervalSince1970
             issuersById[issuerId] = profile
             evaluationCurrentByKey.removeAll(keepingCapacity: true)
-            return profile
+            return (profile, true)
         }) else {
             return .string("error: issuer not found")
         }
-        await persistAcceptedMutation()
-        return .object(profile.asObject())
+        await persistAcceptedMutation(changedState: merged.changed)
+        return .object(merged.profile.asObject())
     }
 
     private func handleIssuerDelete(payload: ValueType, requester: Identity) async throws -> ValueType {
@@ -762,9 +789,10 @@ public class TrustedIssuerCell: GeneralCell {
             evaluationCurrentByKey.removeAll(keepingCapacity: true)
             return removed
         }
-        // Persist also when nothing was removed: a repeated delete is how a
-        // caller repairs a snapshot write that failed the first time.
-        await persistAcceptedMutation()
+        // A delete that removed nothing still checks storage: a repeated
+        // delete is how a caller repairs a snapshot write that failed the
+        // first time.
+        await persistAcceptedMutation(changedState: removed)
         return .object(["issuerId": .string(issuerId), "removed": .bool(removed)])
     }
 
@@ -1430,7 +1458,14 @@ public class TrustedIssuerCell: GeneralCell {
     ///
     /// A cell that is not declared persistent keeps its previous in-memory
     /// behaviour.
-    private func persistAcceptedMutation() async {
+    ///
+    /// `changedState` is false for an accepted call that left the registry as
+    /// it was: a restated policy or issuer, a context that was already
+    /// listed, a delete that found nothing. Such a call writes only when the
+    /// stored snapshot does not hold the current state, so a host that
+    /// restates its registry on every start does not rewrite the stored Cell,
+    /// while a repeated call still repairs a write that failed before.
+    private func persistAcceptedMutation(changedState: Bool = true) async {
         guard persistancy == .persistant else {
             return
         }
@@ -1451,6 +1486,10 @@ public class TrustedIssuerCell: GeneralCell {
             return
         }
         await snapshotWriteGate.enter()
+        if changedState == false, storedSnapshotHoldsCurrentState(resolver: resolver) {
+            await snapshotWriteGate.leave()
+            return
+        }
         let persisted = await resolver.persistCellSnapshot(self)
         await snapshotWriteGate.leave()
         if persisted == false {
@@ -1459,6 +1498,30 @@ public class TrustedIssuerCell: GeneralCell {
                 domain: .lifecycle
             )
         }
+    }
+
+    /// Whether storage holds a snapshot of this cell whose registry state is
+    /// the current one. Anything that can not be confirmed (no storage, no
+    /// snapshot, unreadable or partly unreadable snapshot) counts as not
+    /// holding it, so the caller writes.
+    private func storedSnapshotHoldsCurrentState(resolver: CellResolver) -> Bool {
+        guard let utility = resolver.tcUtility,
+              case let .loaded(loaded) = utility.loadTypedEmitCellResult(with: uuid),
+              let stored = loaded as? TrustedIssuerCell,
+              stored.unreadableStoredStateKeys.isEmpty,
+              let storedDigest = try? stored.canonicalStateDigest(),
+              let currentDigest = try? canonicalStateDigest() else {
+            return false
+        }
+        return storedDigest == currentDigest
+    }
+
+    /// The registry state in a canonical form: sorted keys, so two equal
+    /// states give equal bytes in every process.
+    private func canonicalStateDigest() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(stateSnapshot())
     }
 
     /// The one place that chooses which resolver stores this cell. Today that
