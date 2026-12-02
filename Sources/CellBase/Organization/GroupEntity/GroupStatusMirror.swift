@@ -14,24 +14,30 @@ import Foundation
 //   - names exactly that issuer DID and exactly that anchor (a list another
 //     group signed, or one this issuer signed for another anchor, is never
 //     installed for this group),
-//   - is signed by that DID's key, and
+//   - is signed by that DID's key,
+//   - comes with the group's signed statement that it is the group's
+//     current list (`GroupStatusFreshness`: same DID, same anchor, same
+//     sequence and payload hash), made no longer ago than the window allows
+//     and not ahead of this node's clock by more than clocks differ, and
 //   - is not older than the highest list the node has accepted from that
 //     issuer, across restarts (the high-water marks are loaded from the
 //     node's anchor store before the first list, and a raised mark is
 //     stored before the list that raised it is served).
-// Offering the same list again renews the mirror's time: that is the
-// heartbeat. The default refresh is a fifth of the registry's ten-minute
-// window, so a fetch or two can fail before a check reads `unknown`.
+// The mirror's age is counted from the statement's instant, not from when
+// the bytes arrived. Offering the same list again with a newer statement
+// renews it: that is the heartbeat. The default refresh is a fifth of the
+// registry's ten-minute window, so a fetch or two can fail before a check
+// reads `unknown`.
+//
+// What freshness means here: the group itself said, at most the window
+// ago, that this list was its current one. Whoever answers the fetch (a
+// bridge, a cache, another host at that endpoint) can only hand on what
+// the group signed: replaying an old answer keeps the mirror fresh until
+// the window has passed since the group signed it, and no longer.
 //
 // When the mirror cannot do any of this it changes nothing: the registry's
 // own age rule then turns the group's credentials `unknown` once the last
 // good list is older than the window. Nothing fails open.
-//
-// What freshness means here: the node fetched this list from the group's
-// cell recently. The list carries no signed time of its own, so a source
-// that keeps answering with an old list it once saw keeps the mirror fresh
-// on that list; the marks only stop it going back further. Fetch from the
-// group's own node over an authenticated channel.
 
 /// A group a node trusts: its anchor and the DID that signs its credentials.
 public struct GroupTrustedIssuer: Hashable, Sendable, Codable {
@@ -58,6 +64,13 @@ public enum GroupStatusMirrorFailure: String, Error, Equatable, Sendable, CaseIt
     case wrongAnchor = "status_list_wrong_anchor"
     /// The list is not signed by the trusted DID's key.
     case signatureInvalid = "status_list_signature_invalid"
+    /// The answer carries no statement that the list is current, or one
+    /// that is not about this list, not signed by the trusted DID's key, or
+    /// dated ahead of this node's clock by more than clocks differ.
+    case freshnessInvalid = "status_list_freshness_invalid"
+    /// The group's latest statement that the list is current is older than
+    /// the window. Whoever answered may be replaying an old answer.
+    case stale = "status_list_stale"
     /// The list is older than one the node has accepted, or another list at
     /// the sequence of the highest one.
     case rollback = "status_list_rollback"
@@ -85,9 +98,16 @@ public enum GroupStatusMirrorConfigurationError: String, Error, Equatable, Senda
 }
 
 public actor GroupStatusMirror {
-    /// Fetches the signed list's JSON bytes, as the `statusListJSON` of the
-    /// group's `status.list` answer. Its output is untrusted.
-    public typealias Fetch = @Sendable () async throws -> Data
+    /// Fetches the group's `status.list` answer: the signed list's bytes and
+    /// the signed statement beside them. Its output is untrusted.
+    /// `GroupStatusListAnswer(_:)` reads it from the answer's value, and
+    /// `GroupStatusListAnswer.Field` names its fields for a transport of
+    /// one's own.
+    public typealias Fetch = @Sendable () async throws -> GroupStatusListAnswer
+
+    /// How far ahead of this node's clock a statement may be dated, for
+    /// clocks that differ between nodes.
+    public static let clockAllowance: TimeInterval = GroupCredentialStatusCheck.issuanceClockAllowance
 
     /// A fifth of `CredentialStatusRegistry.defaultMaximumAge`.
     public static let defaultRefreshInterval: TimeInterval = 120
@@ -101,6 +121,7 @@ public actor GroupStatusMirror {
     private let registry: CredentialStatusRegistry
     private let markStore: any GroupNodeAnchorStoring
     private let fetch: Fetch
+    private let clock: @Sendable () -> Date
     private var marksBound = false
     private var lastFailure: GroupStatusMirrorFailure?
     private var loop: Task<Void, Never>?
@@ -113,7 +134,10 @@ public actor GroupStatusMirror {
     ///     store its group host uses, when it runs one.
     ///   - refreshInterval: How often `start()` fetches. At most half of
     ///     `maximumAge`.
-    ///   - maximumAge: The age the node's checks allow, for `health()`.
+    ///   - maximumAge: The age the node's checks allow: a statement older
+    ///     than this is not taken, and `health()` reads against it.
+    ///   - clock: This node's clock, for `start()` and the defaults of
+    ///     `refresh(now:)` and `health(now:)`.
     ///   - fetch: How to read the group's `status.list`.
     public init(
         trusting group: GroupTrustedIssuer,
@@ -121,6 +145,7 @@ public actor GroupStatusMirror {
         markStore: any GroupNodeAnchorStoring,
         refreshInterval: TimeInterval = GroupStatusMirror.defaultRefreshInterval,
         maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge,
+        clock: @escaping @Sendable () -> Date = { Date() },
         fetch: @escaping Fetch
     ) throws {
         guard group.issuerDID.hasPrefix("did:key:"),
@@ -137,14 +162,15 @@ public actor GroupStatusMirror {
         self.refreshInterval = refreshInterval
         self.maximumAge = maximumAge
         self.fetch = fetch
+        self.clock = clock
     }
 
     /// Fetches the list once and installs it when it is the trusted group's.
     /// Returns the sequence the mirror holds after it.
     @discardableResult
-    public func refresh(now: Date = Date()) async throws -> Int {
+    public func refresh(now: Date? = nil) async throws -> Int {
         do {
-            let sequence = try await refreshOnce(now: now)
+            let sequence = try await refreshOnce(now: now ?? clock())
             lastFailure = nil
             return sequence
         } catch let failure as GroupStatusMirrorFailure {
@@ -164,15 +190,15 @@ public actor GroupStatusMirror {
             }
             marksBound = true
         }
-        let bytes: Data
+        let answer: GroupStatusListAnswer
         do {
-            bytes = try await fetch()
+            answer = try await fetch()
         } catch {
             throw GroupStatusMirrorFailure.fetchFailed
         }
         let list: OrganizationRoleStatusList
         do {
-            list = try JSONDecoder().decode(OrganizationRoleStatusList.self, from: bytes)
+            list = try JSONDecoder().decode(OrganizationRoleStatusList.self, from: answer.statusListJSON)
         } catch {
             throw GroupStatusMirrorFailure.malformed
         }
@@ -182,8 +208,25 @@ public actor GroupStatusMirror {
         guard list.organizationAnchorID == group.anchor.id else {
             throw GroupStatusMirrorFailure.wrongAnchor
         }
+        guard list.signatureIsValid() else {
+            throw GroupStatusMirrorFailure.signatureInvalid
+        }
+        // The group's own word that this list is current, and since when.
+        guard let freshnessJSON = answer.freshnessJSON,
+              let freshness = try? JSONDecoder().decode(GroupStatusFreshness.self, from: freshnessJSON),
+              freshness.isAbout(list),
+              freshness.signatureIsValid(),
+              let attested = freshness.attestedInstant,
+              attested <= now.addingTimeInterval(Self.clockAllowance) else {
+            throw GroupStatusMirrorFailure.freshnessInvalid
+        }
+        guard now.timeIntervalSince(attested) <= maximumAge else {
+            throw GroupStatusMirrorFailure.stale
+        }
         do {
-            try await registry.accept(list, now: now)
+            // The mirror is as fresh as the group's statement, never fresher
+            // than this node's clock.
+            try await registry.accept(list, now: min(attested, now))
         } catch let error as CredentialStatusMirrorError {
             switch error {
             case .signatureInvalid, .issuerMismatch:
@@ -200,9 +243,9 @@ public actor GroupStatusMirror {
     }
 
     /// What checks against the group would find now.
-    public func health(now: Date = Date()) async -> GroupStatusMirrorHealth {
+    public func health(now: Date? = nil) async -> GroupStatusMirrorHealth {
         let detail = await registry.statusDetail(
-            issuerDID: group.issuerDID, credentialID: "", now: now, maximumAge: maximumAge)
+            issuerDID: group.issuerDID, credentialID: "", now: now ?? clock(), maximumAge: maximumAge)
         guard detail.decision != .unknown,
               detail.organizationAnchorID == group.anchor.id,
               let sequence = detail.sequence, let age = detail.age else {
@@ -246,7 +289,9 @@ public actor GroupStatusMirror {
     /// A fetch that reads `status.list` from the group cell at `endpoint`
     /// through `resolver`, as `requester`, who must prove control of its key
     /// to the cell, and hands on the signed bytes. The resolver may reach
-    /// the cell over a bridge; the bytes are checked as any others.
+    /// the cell over a bridge, or something else may answer at that
+    /// endpoint: the bytes are checked as any others, and an old answer
+    /// replayed goes stale as the group's statement in it ages.
     public static func cellFetch(
         resolver: CellResolverProtocol,
         endpoint: String,
@@ -254,11 +299,11 @@ public actor GroupStatusMirror {
     ) -> Fetch {
         {
             guard let cell = try await resolver.cellAtEndpoint(endpoint: endpoint, requester: requester) as? Meddle,
-                  case .object(let answer) = try await cell.get(keypath: GroupEntityContract.statusList, requester: requester),
-                  case .data(let bytes)? = answer[GroupEntityCell.StatusListField.statusListJSON] else {
+                  let answer = GroupStatusListAnswer(
+                    try await cell.get(keypath: GroupEntityContract.statusList, requester: requester)) else {
                 throw GroupStatusMirrorFailure.fetchFailed
             }
-            return bytes
+            return answer
         }
     }
 }
@@ -283,6 +328,7 @@ extension GroupEntityHost {
             registry: .shared,
             markStore: adapters.nodeAnchor,
             refreshInterval: refreshInterval,
+            clock: context.clock,
             fetch: GroupStatusMirror.cellFetch(resolver: resolver, endpoint: endpoint, requester: nodeOwner))
     }
 }
