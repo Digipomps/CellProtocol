@@ -35,6 +35,8 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
     case open
 
     public static let maximumRoles = 64
+    /// Lengths are in Unicode scalars (code points), here and for every
+    /// other limit of a group's texts.
     public static let maximumIDLength = 64
     public static let maximumLabelLength = 120
 
@@ -60,7 +62,7 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
 
     public static func isValidRoleID(_ id: String) -> Bool {
         id.isEmpty == false
-            && id.count <= maximumIDLength
+            && GroupNameRules.length(id) <= maximumIDLength
             && id == id.trimmingCharacters(in: .whitespacesAndNewlines)
             && GroupNameRules.hasUnprintable(id) == false
     }
@@ -74,8 +76,8 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
             guard Self.isValidRoleID(role.id),
                   seen.insert(role.id).inserted,
                   role.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
-                  role.label.count <= Self.maximumLabelLength,
-                  GroupNameRules.hasUnprintable(role.label) == false else {
+                  GroupNameRules.length(role.label) <= Self.maximumLabelLength,
+                  GroupNameRules.hasUnprintableInDisplayText(role.label) == false else {
                 throw GroupDefinitionError.invalidRoleCatalogue
             }
         }
@@ -179,6 +181,9 @@ public enum GroupDefinitionError: Error, Equatable, Sendable {
     case noFounders
     /// A recorded definition carried a genesis window; only a file has one.
     case genesisWindowNotAllowed
+    /// A JSON null, anywhere. A key that is left out is absent; null is not
+    /// read as absent in one place and as a value in another.
+    case nullValue
 
     public var reasonCode: String {
         switch self {
@@ -204,6 +209,7 @@ public enum GroupDefinitionError: Error, Equatable, Sendable {
         case .founderIsGroupIdentity: return "founder_is_group_identity"
         case .noFounders: return "no_founders"
         case .genesisWindowNotAllowed: return "genesis_window_not_allowed"
+        case .nullValue: return "null_value"
         }
     }
 }
@@ -224,6 +230,8 @@ public struct GroupDefinition: Equatable, Sendable {
     public static let maximumCredentialTypeLength = 128
     public static let maximumPurposePrefixLength = 200
     public static let maximumFounders = 64
+    public static let maximumKeyUUIDLength = 128
+    public static let maximumTimeZoneIDLength = 64
     public static let purposeScheme = "purpose://"
     static let hashDomainSeparator = "haven.group.definition.v1\n"
 
@@ -321,8 +329,8 @@ public struct GroupDefinition: Equatable, Sendable {
     public init(validating draft: Draft) throws {
         guard draft.displayName == draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
               draft.displayName.isEmpty == false,
-              draft.displayName.count <= Self.maximumDisplayNameLength,
-              GroupNameRules.hasUnprintable(draft.displayName) == false,
+              GroupNameRules.length(draft.displayName) <= Self.maximumDisplayNameLength,
+              GroupNameRules.hasUnprintableInDisplayText(draft.displayName) == false,
               GroupNameFolding.fold(draft.displayName).isEmpty == false else {
             throw GroupDefinitionError.invalidDisplayName
         }
@@ -335,11 +343,11 @@ public struct GroupDefinition: Equatable, Sendable {
         if case .pinned(let until?) = draft.trust, Self.date(until) == nil {
             throw GroupDefinitionError.invalidDate(field: FileKey.genesisOpenUntil.rawValue)
         }
-        guard draft.timeZoneID.isEmpty == false, TimeZone(identifier: draft.timeZoneID) != nil else {
+        guard Self.isTimeZoneID(draft.timeZoneID), TimeZone(identifier: draft.timeZoneID) != nil else {
             throw GroupDefinitionError.invalidTimeZone
         }
         guard draft.purposePrefix.hasPrefix(Self.purposeScheme),
-              draft.purposePrefix.count > Self.purposeScheme.count,
+              GroupNameRules.length(draft.purposePrefix) > GroupNameRules.length(Self.purposeScheme),
               Self.isToken(draft.purposePrefix, maximumLength: Self.maximumPurposePrefixLength) else {
             throw GroupDefinitionError.invalidPurposePrefix
         }
@@ -480,6 +488,9 @@ public struct GroupDefinition: Equatable, Sendable {
         guard let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw GroupDefinitionError.notAnObject
         }
+        guard Self.holdsNull(top) == false else {
+            throw GroupDefinitionError.nullValue
+        }
         try refuseUnknownKeys(in: top, allowed: topLevelKeys, path: nil)
         var descriptors: [(String, Any)] = []
         if let founders = top[FileKey.founders.rawValue] as? [Any] {
@@ -553,6 +564,13 @@ public struct GroupDefinition: Equatable, Sendable {
             messages: messages,
             trust: recorded ? .nodeLedger : .pinned(genesisOpenUntil: file.genesisOpenUntil)
         ))
+    }
+
+    private static func holdsNull(_ value: Any) -> Bool {
+        if value is NSNull { return true }
+        if let object = value as? [String: Any] { return object.values.contains(where: holdsNull) }
+        if let list = value as? [Any] { return list.contains(where: holdsNull) }
+        return false
     }
 
     private static func refuseUnknownKeys(in value: Any?, allowed: Set<String>, path: String?) throws {
@@ -760,15 +778,36 @@ public struct GroupDefinition: Equatable, Sendable {
 
     private static func isUsable(_ descriptor: IdentityPublicKeyDescriptor) -> Bool {
         descriptor.uuid.isEmpty == false
-            && descriptor.uuid.count <= 128
+            && GroupNameRules.length(descriptor.uuid) <= maximumKeyUUIDLength
             && GroupNameRules.hasUnprintable(descriptor.uuid) == false
             && descriptor.publicKey.isEmpty == false
+    }
+
+    /// `UTC`, or an IANA name written as the database writes it: an area, a
+    /// `/` and one or two locations, in ASCII letters, digits, `_`, `+` and
+    /// `-`. Abbreviations and offsets (`PST`, `GMT+0100`) are refused: which
+    /// of them a runtime knows differs. The zone must also be one this
+    /// runtime has; a host that cannot show dates in the group's time zone
+    /// does not start the group in another.
+    static func isTimeZoneID(_ id: String) -> Bool {
+        if id == "UTC" { return true }
+        let scalars = Array(id.unicodeScalars)
+        guard scalars.count <= maximumTimeZoneIDLength else { return false }
+        let parts = scalars.split(separator: "/", omittingEmptySubsequences: false)
+        guard (2...3).contains(parts.count), let first = parts.first?.first, GroupNameRules.isLetter(first) else {
+            return false
+        }
+        return parts.allSatisfy { part in
+            part.isEmpty == false && part.allSatisfy {
+                GroupNameRules.isLetter($0) || GroupNameRules.isDigit($0) || $0 == "_" || $0 == "+" || $0 == "-"
+            }
+        }
     }
 
     /// Text with no white space and nothing that cannot be shown.
     private static func isToken(_ text: String, maximumLength: Int) -> Bool {
         text.isEmpty == false
-            && text.count <= maximumLength
+            && GroupNameRules.length(text) <= maximumLength
             && GroupNameRules.hasUnprintable(text) == false
             && text.unicodeScalars.contains(where: { $0.properties.isWhitespace }) == false
     }

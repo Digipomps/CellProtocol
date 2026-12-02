@@ -185,19 +185,26 @@ private func isReservedCellName(_ name: String) -> Bool {
 /// groups on one node cannot carry names a reader takes for the same.
 ///
 /// The fold is: Unicode NFKC (full-width and other compatibility forms become
-/// the plain ones), lower case, final sigma written as sigma, NFKC once more,
-/// then every run of white space becomes one space and the ends are trimmed.
-/// It is not a defence against look-alike letters from other scripts.
+/// the plain ones), lower case, upper case and lower case again with the full
+/// Unicode mappings (so "ß", "ẞ" and "SS" all become "ss"), final sigma
+/// written as sigma,
+/// NFKC once more, the three joiners a name may hold (`GroupNameRules.joiners`)
+/// taken out, then every run of white space becomes one space and the ends
+/// are trimmed. It is not a defence against look-alike letters from other
+/// scripts.
 public enum GroupNameFolding {
     public static func fold(_ displayName: String) -> String {
-        var text = displayName.precomposedStringWithCompatibilityMapping.lowercased()
+        // Lower case alone leaves "ß" beside "ss", and upper case alone
+        // leaves a capital sharp s. The three steps use only the
+        // per-character mappings, which every runtime has.
+        var text = displayName.precomposedStringWithCompatibilityMapping.lowercased().uppercased().lowercased()
         // Lower-casing writes a word-final sigma differently in some runtimes
         // and not in others. One form here, so every runtime agrees.
         text = text.replacingOccurrences(of: "\u{03C2}", with: "\u{03C3}")
         text = text.precomposedStringWithCompatibilityMapping
         var words: [String] = []
         var word = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars {
+        for scalar in text.unicodeScalars where GroupNameRules.joiners.contains(scalar.value) == false {
             if scalar.properties.isWhitespace {
                 if word.isEmpty == false {
                     words.append(String(word))
@@ -214,7 +221,32 @@ public enum GroupNameFolding {
     }
 }
 
+/// The rules every text of a group is held to. They are written so that the
+/// verdict does not depend on which Unicode version a runtime carries: a
+/// length is a number of Unicode scalars (code points), the characters that
+/// show nothing are listed here, and a character newer than
+/// `maximumUnicodeAge` is refused by every runtime, also one that knows it.
 enum GroupNameRules {
+    /// A character assigned after this Unicode version is refused.
+    static let maximumUnicodeAge = (major: 15, minor: 0)
+
+    /// Zero width non-joiner, zero width joiner and the emoji variation
+    /// selector. Text a person reads may hold them inside a word: Persian and
+    /// several Indic scripts are not written without the first two. An
+    /// identifier never holds one, and a display name is compared without.
+    static let joiners: Set<UInt32> = [0x200C, 0x200D, 0xFE0F]
+
+    /// Characters that show nothing: Unicode's Default_Ignorable_Code_Point
+    /// as of `maximumUnicodeAge`, and the blank Braille pattern. Listed, not
+    /// read from the runtime, so that every runtime refuses the same ones.
+    static let invisibleRanges: [ClosedRange<UInt32>] = [
+        0x00AD...0x00AD, 0x034F...0x034F, 0x061C...0x061C, 0x115F...0x1160,
+        0x17B4...0x17B5, 0x180B...0x180F, 0x200B...0x200F, 0x202A...0x202E,
+        0x2060...0x206F, 0x2800...0x2800, 0x3164...0x3164, 0xFE00...0xFE0F,
+        0xFEFF...0xFEFF, 0xFFA0...0xFFA0, 0xFFF0...0xFFF8, 0x1BCA0...0x1BCA3,
+        0x1D173...0x1D17A, 0xE0000...0xE0FFF,
+    ]
+
     static func isLowercaseLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
         ("a"..."z").contains(scalar) || isDigit(scalar)
     }
@@ -227,16 +259,53 @@ enum GroupNameRules {
         ("0"..."9").contains(scalar)
     }
 
-    /// True when the text holds a control character, a line or paragraph
-    /// separator or a character that changes text direction.
-    static func hasUnprintable(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            switch scalar.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
-                return true
-            default:
-                return false
-            }
+    /// The length every limit is stated in: Unicode scalars. Not characters
+    /// as a reader counts them: any number of combining marks make one such
+    /// character, so that count bounds nothing.
+    static func length(_ text: String) -> Int {
+        text.unicodeScalars.count
+    }
+
+    /// True for a control character, a line or paragraph separator, a
+    /// character that changes text direction, one that shows nothing, one no
+    /// font can have (private use, unassigned) and one newer than
+    /// `maximumUnicodeAge`.
+    static func isUnprintable(_ scalar: Unicode.Scalar) -> Bool {
+        let properties = scalar.properties
+        switch properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
+            return true
+        default:
+            break
         }
+        guard let age = properties.age,
+              (age.major, age.minor) <= (maximumUnicodeAge.major, maximumUnicodeAge.minor) else {
+            return true
+        }
+        return invisibleRanges.contains { $0.contains(scalar.value) }
+    }
+
+    /// For an identifier (a role id, a credential type, a key's uuid): true
+    /// when the text holds any character `isUnprintable` names.
+    static func hasUnprintable(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: isUnprintable)
+    }
+
+    /// For text a person reads (a display name, a role label, a sentence):
+    /// as `hasUnprintable`, except that a joiner is let through where it
+    /// joins: not first, not after white space and not twice in a row.
+    static func hasUnprintableInDisplayText(_ text: String) -> Bool {
+        var previous: Unicode.Scalar?
+        for scalar in text.unicodeScalars {
+            if joiners.contains(scalar.value) {
+                guard let previous, previous != scalar, previous.properties.isWhitespace == false else {
+                    return true
+                }
+            } else if isUnprintable(scalar) {
+                return true
+            }
+            previous = scalar
+        }
+        return false
     }
 }

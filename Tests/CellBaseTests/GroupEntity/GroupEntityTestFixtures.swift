@@ -2,6 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 import XCTest
 @testable import CellBase
 
@@ -283,5 +288,33 @@ class GroupEntityPureTestCase: XCTestCase {
             timer.cancel()
         }
         return try await race.value()
+    }
+}
+
+/// See `GroupNamingTests.testTextRulesAreTheSameOnEveryRuntime`.
+enum GroupTextRulesDigest {
+    static let expectedSHA256Hex = "497c6a86727114ba71af2a050369744984a24e0e3faf7e5fa6b5818c2a2f47ce"
+
+    /// Computed once: it walks every scalar.
+    static let computed = compute()
+
+    static func compute() -> String {
+        var hasher = SHA256()
+        var lines = 0
+        var block = ""
+        for value: UInt32 in 0...0x10FFFF {
+            guard let scalar = Unicode.Scalar(value) else { continue }
+            let text = String(scalar)
+            guard GroupNameRules.hasUnprintableInDisplayText("a" + text) == false else { continue }
+            let folded = GroupNameFolding.fold(text).unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            block += "\(String(value, radix: 16));\(folded)\n"
+            lines += 1
+            if lines % 4096 == 0 {
+                hasher.update(data: Data(block.utf8))
+                block = ""
+            }
+        }
+        hasher.update(data: Data(block.utf8))
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

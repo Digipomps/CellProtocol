@@ -10,6 +10,8 @@ import XCTest
 //   two identity contexts per group          testAnchorGivesTheTwoIdentityContexts
 //   cell names                               testNamesAreDerivedOrValidated, testNamesDecodingValidates
 //   name folding (display_name_taken)        testDisplayNameFolding
+//   what a text may hold, and its length     testTextRules
+//   the same verdict on every runtime        testTextRulesAreTheSameOnEveryRuntime
 final class GroupNamingTests: XCTestCase {
 
     func testAnchorIsEntityColonSlug() throws {
@@ -135,6 +137,13 @@ final class GroupNamingTests: XCTestCase {
             ("οδος", "οδοσ"),
             ("①②", "12"),
             ("\u{2121} \u{3392}", "tel mhz"),                                         // compatibility forms that hold capitals
+            ("Straße", "strasse"),                                                    // case folding, not lower case
+            ("STRASSE", "strasse"),
+            ("\u{1E9E}", "ss"),                                                       // capital sharp s
+            ("Sty\u{200C}ret", "styret"),                                             // joiners do not show
+            ("Sty\u{200D}ret", "styret"),
+            ("\u{2764}\u{FE0F}", "\u{2764}"),
+            ("\u{0645}\u{06CC}\u{200C}\u{062F}\u{0647}\u{062F}", "\u{0645}\u{06CC}\u{062F}\u{0647}\u{062F}"),
             ("", ""),
             (" \t\n", ""),
         ]
@@ -145,5 +154,48 @@ final class GroupNamingTests: XCTestCase {
         // Stated limit: letters from another script that look the same are
         // not folded together.
         XCTAssertNotEqual(GroupNameFolding.fold("Gruppe"), GroupNameFolding.fold("Grupp\u{0435}"))
+    }
+
+    func testTextRules() {
+        XCTAssertEqual(GroupNameRules.length("A\u{0301}\u{0301}"), 3)
+        XCTAssertEqual(GroupNameRules.length("\u{1F600}"), 1)
+        XCTAssertEqual(GroupNameRules.length(""), 0)
+
+        for value: UInt32 in [0x00, 0x07, 0x0A, 0x7F, 0x85, 0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x17B4, 0x180B, 0x200B,
+                              0x200E, 0x202E, 0x2028, 0x2029, 0x2060, 0x2066, 0x2800, 0x3164, 0xFE00, 0xFEFF, 0xFFA0,
+                              0xFFF9, 0xE000, 0x378, 0x1BCA0, 0x1D173, 0xE0001, 0xE0100, 0xF0000, 0x10FFFF,
+                              0x1FADC, 0x1C89, 0x1CC00, 0x200C, 0x200D, 0xFE0F] {
+            XCTAssertTrue(GroupNameRules.isUnprintable(Unicode.Scalar(value)!), String(value, radix: 16))
+        }
+        for value: UInt32 in [0x20, 0x41, 0xA0, 0xE5, 0x301, 0x3000, 0x4E2D, 0x1F600, 0x1FAE8, 0x2764, 0x645] {
+            XCTAssertFalse(GroupNameRules.isUnprintable(Unicode.Scalar(value)!), String(value, radix: 16))
+        }
+        XCTAssertTrue(GroupNameRules.hasUnprintable("a\u{200C}b"))
+        XCTAssertFalse(GroupNameRules.hasUnprintableInDisplayText("a\u{200C}b"))
+        XCTAssertFalse(GroupNameRules.hasUnprintableInDisplayText("a\u{FE0F}\u{200D}b\u{FE0F}"))
+        XCTAssertTrue(GroupNameRules.hasUnprintableInDisplayText("\u{200C}b"))
+        XCTAssertTrue(GroupNameRules.hasUnprintableInDisplayText("a \u{200C}b"))
+        XCTAssertTrue(GroupNameRules.hasUnprintableInDisplayText("a\u{200D}\u{200D}b"))
+        XCTAssertTrue(GroupNameRules.hasUnprintableInDisplayText("a\u{200B}b"))
+        XCTAssertTrue(GroupNameRules.hasUnprintableInDisplayText("a\u{202E}b"))
+        // Every joiner is in the list of what shows nothing; the display
+        // rule is the only place one is let through.
+        for joiner in GroupNameRules.joiners {
+            XCTAssertTrue(GroupNameRules.invisibleRanges.contains { $0.contains(joiner) })
+        }
+        XCTAssertTrue(GroupNameRules.maximumUnicodeAge == (15, 0))
+    }
+
+    /// One digest over every Unicode scalar: which of them a group's text
+    /// may hold, and what each folds to. The runtime's own Unicode tables go
+    /// into both, so a runtime whose tables say something else fails here,
+    /// and not in a group that starts on one node and is refused on another.
+    ///
+    /// One line per scalar that text may hold, in code point order:
+    /// the scalar in lower-case hex, `;`, the scalars of its fold in hex with
+    /// one space between, and a line feed. The digest is the SHA-256 of all
+    /// the lines. `fixtures/interop/v1/group.contract.json` carries it.
+    func testTextRulesAreTheSameOnEveryRuntime() {
+        XCTAssertEqual(GroupTextRulesDigest.computed, GroupTextRulesDigest.expectedSHA256Hex)
     }
 }
