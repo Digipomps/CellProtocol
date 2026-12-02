@@ -15,6 +15,8 @@ import CellBaseTestSupport
 //   revoked between check and write           testARevocationBetweenTheCheckAndTheWriteIsCaughtByTheSecondCheck
 //   no list lands inside performIfValid       testNoStatusListLandsBetweenTheDecisionAndTheWrite
 //   inside an Agreement condition             testTheCheckAnswersAnAgreementConditionForTheContextsRequester
+//   the condition an Agreement carries        testAGroupRoleConditionInAnAgreementIsMetOnlyByAValidRoleOfTheGroup
+//   an actor writes its own state in the fence testAnActorWritesItsOwnStateInsideTheFence
 final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
 
     private struct Issued {
@@ -48,9 +50,11 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
     }
 
     /// A list of the group, signed by its custodian, that revokes `revoked`.
-    private func signedList(_ issued: Issued, sequence: Int, revoked: [String]) async throws -> OrganizationRoleStatusList {
+    private func signedList(
+        _ issued: Issued, anchorID: String? = nil, sequence: Int, revoked: [String]
+    ) async throws -> OrganizationRoleStatusList {
         var list = OrganizationRoleStatusList(
-            organizationAnchorID: issued.requirement.anchor.id, issuerDID: issued.requirement.issuerDID,
+            organizationAnchorID: anchorID ?? issued.requirement.anchor.id, issuerDID: issued.requirement.issuerDID,
             sequence: sequence, issuedAt: ISO8601DateFormatter().string(from: Date()),
             revokedCredentialIDs: revoked)
         list.signature = try await issued.stage.parties.custodian.sign(data: try list.canonicalPayloadData())
@@ -154,17 +158,23 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
 
         // Revoked.
         try await revoke(issued)
-        let revoked = await check()
-        XCTAssertEqual(revoked, .revoked)
+        let revokedStatus = await GroupCredentialStatusCheck.check(
+            issued.credential, presentedBy: issued.holder, requirement: requirement)
+        XCTAssertEqual(revokedStatus.decision, .revoked)
+
+        // The trusted issuer's own key, signing a list for another anchor:
+        // the mirrored list is not this group's, whatever the credential
+        // says.
+        let foreignList = try await signedList(
+            issued, anchorID: other.definition.anchor.id,
+            sequence: try XCTUnwrap(revokedStatus.sequence) + 1, revoked: [])
+        try await CredentialStatusRegistry.shared.accept(foreignList)
+        let onAForeignList = await check()
+        XCTAssertEqual(onAForeignList, .anchorMismatch)
 
         await CredentialStatusRegistry.shared.clear()
         let none = await check()
         XCTAssertEqual(none, .unknown)
-
-        // The six reasons the House adapter tells apart are six decisions.
-        XCTAssertEqual(
-            Set([GroupCredentialStatusDecision.unknown, .expired, .revoked, .issuerMismatch, .anchorMismatch,
-                 .subjectMismatch]).count, 6)
     }
 
     func testARevocationBetweenTheCheckAndTheWriteIsCaughtByTheSecondCheck() async throws {
@@ -285,6 +295,137 @@ final class GroupRoleCredentialCheckTests: GroupHostStartTestCase {
         XCTAssertEqual(revoked.decision, .revoked)
         XCTAssertEqual(revoked.conditionState, .unresolved)
     }
+
+    func testAGroupRoleConditionInAnAgreementIsMetOnlyByAValidRoleOfTheGroup() async throws {
+        let issued = try await issued()
+        let requirement = issued.requirement
+        let keypath = "identity.claims.group_student"
+        let condition = GroupRoleCondition(
+            name: "consumer.student", anchor: requirement.anchor, issuerDID: requirement.issuerDID,
+            role: "student", credentialType: requirement.credentialType, credentialKeypath: keypath)
+        XCTAssertEqual(condition.requirement, requirement)
+
+        // An Agreement carries it, and it comes back from the Agreement's
+        // JSON as itself.
+        let consumerOwner = try await identity("consumer:owner")
+        let template = Agreement(owner: consumerOwner)
+        template.conditions = []
+        try template.addCondition(condition)
+        let decoded = try JSONDecoder().decode(Agreement.self, from: try JSONEncoder().encode(template))
+        XCTAssertEqual(decoded.conditions.count, 1)
+        XCTAssertEqual(decoded.conditions.first as? GroupRoleCondition, condition)
+
+        // A template admits automatically on it, but not on one that names
+        // no group it can check.
+        let consumer = await GeneralCell(owner: consumerOwner)
+        XCTAssertTrue(consumer.isAuthorizationEnforcingCondition(condition))
+        var noAnchor = condition
+        noAnchor.organizationAnchorID = "not-an-anchor"
+        XCTAssertFalse(consumer.isAuthorizationEnforcingCondition(noAnchor))
+        var notTheRequesters = condition
+        notTheRequesters.credentialKeypath = "target.claims.group_student"
+        XCTAssertFalse(consumer.isAuthorizationEnforcingCondition(notTheRequesters))
+
+        // The credential is read from the requester's own identity.
+        let previousResolver = CellBase.defaultCellResolver
+        defer { CellBase.defaultCellResolver = previousResolver }
+        let identities = MockCellResolver()
+        CellBase.defaultCellResolver = identities
+        let grace = try await identity("student:grace")
+        for holder in [issued.holder, grace] {
+            let anchor = TestEmitCell(owner: holder, uuid: "entity-anchor-\(UUID().uuidString)")
+            _ = try await anchor.set(
+                keypath: "claims.group_student", value: .verifiableCredential(issued.credential), requester: holder)
+            try await identities.registerNamedEmitCell(
+                name: "EntityAnchor", emitCell: anchor, scope: .identityUnique, identity: holder)
+        }
+        func state(_ condition: GroupRoleCondition, for requester: Identity?) async -> ConditionState {
+            await condition.isMet(context: ConnectContext(source: nil, target: consumer, identity: requester))
+        }
+        let byHolder = await state(condition, for: issued.holder)
+        XCTAssertEqual(byHolder, .met)
+        let reason = await condition.status(
+            context: ConnectContext(source: nil, target: consumer, identity: issued.holder))
+        XCTAssertEqual(reason.decision, .valid)
+
+        // Ada's credential in Grace's identity is not Grace's role.
+        let byGrace = await state(condition, for: grace)
+        XCTAssertEqual(byGrace, .unresolved)
+        let graceReason = await condition.status(context: ConnectContext(source: nil, target: consumer, identity: grace))
+        XCTAssertEqual(graceReason.decision, .subjectMismatch)
+        let byNobody = await state(condition, for: nil)
+        XCTAssertEqual(byNobody, .unresolved)
+        // Another role, an anchor that is no anchor, a keypath that is not
+        // the requester's own.
+        var supervisor = condition
+        supervisor.role = "supervisor"
+        let asSupervisor = await state(supervisor, for: issued.holder)
+        XCTAssertEqual(asSupervisor, .unresolved)
+        let withNoAnchor = await state(noAnchor, for: issued.holder)
+        XCTAssertEqual(withNoAnchor, .unresolved)
+        let fromTarget = await state(notTheRequesters, for: issued.holder)
+        XCTAssertEqual(fromTarget, .unresolved)
+
+        // The list the node mirrors for the issuer must be this group's:
+        // ProvedClaimCondition does not look at that, this condition does.
+        let current = await GroupCredentialStatusCheck.check(
+            issued.credential, presentedBy: issued.holder, requirement: requirement)
+        let other = try await secondGroup()
+        try await CredentialStatusRegistry.shared.accept(try await signedList(
+            issued, anchorID: other.definition.anchor.id, sequence: try XCTUnwrap(current.sequence) + 1, revoked: []))
+        let onAForeignList = await condition.status(
+            context: ConnectContext(source: nil, target: consumer, identity: issued.holder))
+        XCTAssertEqual(onAForeignList.decision, .anchorMismatch)
+        XCTAssertEqual(onAForeignList.conditionState, .unresolved)
+
+        // Revoked: no longer met.
+        try await CredentialStatusRegistry.shared.accept(try await signedList(
+            issued, sequence: try XCTUnwrap(current.sequence) + 2, revoked: [issued.credentialID]))
+        let afterRevocation = await state(condition, for: issued.holder)
+        XCTAssertEqual(afterRevocation, .unresolved)
+    }
+
+    func testAnActorWritesItsOwnStateInsideTheFence() async throws {
+        let issued = try await issued()
+        let book = StaffBook()
+        let landed = LandedFlag()
+        let arrival = TaskBox()
+        let current = await GroupCredentialStatusCheck.check(
+            issued.credential, presentedBy: issued.holder, requirement: issued.requirement)
+        let revoking = try await signedList(
+            issued, sequence: try XCTUnwrap(current.sequence) + 1, revoked: [issued.credentialID])
+
+        // While the actor's write runs, a revoking list arrives. It waits
+        // for the write; the actor's state changed on the valid role.
+        let sequence = try await book.add(
+            "ada", issued.credential, by: issued.holder, requirement: issued.requirement
+        ) {
+            arrival.task = Task {
+                try? await CredentialStatusRegistry.shared.accept(revoking)
+                landed.set()
+            }
+            let until = Date().addingTimeInterval(0.3)
+            while Date() < until {
+                XCTAssertFalse(landed.isSet, "a status list landed inside the actor's write")
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        XCTAssertEqual(sequence, current.sequence)
+        await arrival.task?.value
+        XCTAssertTrue(landed.isSet)
+        let afterFirst = await book.staff
+        XCTAssertEqual(afterFirst, ["ada"])
+
+        // The next write sees the revocation and does not run.
+        do {
+            _ = try await book.add("ada-again", issued.credential, by: issued.holder, requirement: issued.requirement) {}
+            XCTFail("the actor wrote on a revoked role")
+        } catch let notValid as GroupCredentialNotValid {
+            XCTAssertEqual(notValid.decision, .revoked)
+        }
+        let afterSecond = await book.staff
+        XCTAssertEqual(afterSecond, ["ada"])
+    }
 }
 
 private final class LandedFlag: @unchecked Sendable {
@@ -304,4 +445,25 @@ private final class LandedFlag: @unchecked Sendable {
 
 private final class TaskBox: @unchecked Sendable {
     var task: Task<Void, Never>?
+}
+
+/// A consumer's own actor: the write changes its isolated state directly.
+private actor StaffBook {
+    var staff: Set<String> = []
+
+    func add(
+        _ id: String,
+        _ credential: VCClaim,
+        by requester: Identity,
+        requirement: GroupRoleRequirement,
+        whileWriting: @Sendable () -> Void
+    ) async throws -> Int? {
+        try await GroupCredentialStatusCheck.performIfValid(
+            credential, presentedBy: requester, requirement: requirement
+        ) { status in
+            whileWriting()
+            self.staff.insert(id)
+            return status.sequence
+        }
+    }
 }
