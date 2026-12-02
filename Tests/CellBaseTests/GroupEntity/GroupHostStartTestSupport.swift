@@ -20,8 +20,8 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
     override func setUp() async throws {
         try await super.setUp()
         await GroupStatusHighWaterMarks.resetBindingsForTesting(CredentialStatusRegistry.shared)
-        anchorDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("group-host-start-\(UUID().uuidString)", isDirectory: true)
+        // The rig's node anchor directory, kept across every restart.
+        anchorDirectory = node.anchorDirectory
         try FileManager.default.createDirectory(at: anchorDirectory, withIntermediateDirectories: true)
         ledgerAnchoring = .sameNode(acknowledging: .pinOnSameDisk)
         lastReport = nil
@@ -38,11 +38,22 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
 
     override func makeAdapters(custody: any OrganizationKeyCustodyProviding) -> GroupHostAdapters {
         let base = super.makeAdapters(custody: custody)
-        return GroupHostAdapters(
+        guard anchorDirectory == node.anchorDirectory else {
+            // A test that moved the node to another anchor directory.
+            return GroupHostAdapters(
+                freshAuth: base.freshAuth,
+                recipients: base.recipients,
+                custody: custody,
+                nodeAnchor: FileGroupNodeAnchorStore(directory: anchorDirectory),
+                ledgerAnchoring: ledgerAnchoring,
+                creation: .closed,
+                delivery: base.delivery
+            )
+        }
+        return node.adapters(
+            custody: custody,
             freshAuth: base.freshAuth,
             recipients: base.recipients,
-            custody: custody,
-            nodeAnchor: FileGroupNodeAnchorStore(directory: anchorDirectory),
             ledgerAnchoring: ledgerAnchoring,
             creation: .closed,
             delivery: base.delivery

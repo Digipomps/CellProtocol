@@ -329,6 +329,15 @@ public class CellResolver: CellResolverProtocol {
     }
 #endif
 
+    /// An isolated resolver for the test rig in `CellBaseTestSupport`, in
+    /// every build configuration. Package access: only CellBase,
+    /// CellBaseTestSupport and this package's test targets can name it, so a
+    /// production target cannot make a resolver beside the shared one this
+    /// way.
+    package static func makeIsolatedForTestSupport() -> CellResolver {
+        CellResolver()
+    }
+
     deinit {
         lifecycleSweepTask?.cancel()
         runtimeShadowTask?.cancel()

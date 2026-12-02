@@ -15,8 +15,11 @@ let package = Package(
         // Products define the executables and libraries a package produces, and make them visible to other packages.
         .library(name: "CellBase", targets: ["CellBase"]),
         // Test doubles for packages that test against CellBase. Not for production targets.
-        // Holds the in-memory CellStorage, the group entity's test host (it alone names
-        // CellBase's package-level clocked initialiser) and the accepting verifier.
+        // Holds the in-memory CellStorage, the group entity's test host with its own clock,
+        // the accepting fresh-authentication verifier (AcceptingFreshAuthVerifier), and the
+        // group test rig (IsolatedGroupTestNode: isolated resolvers on one in-memory storage,
+        // restart, timeout). Besides CellBase and the test targets, only this target may name
+        // CellBase's package-level test API, the clocked initialiser and the isolated resolver.
         .library(name: "CellBaseTestSupport", targets: ["CellBaseTestSupport"]),
         .library(name: "CellNearby", targets: ["CellNearby"]),
         .library(name: "CombineHelpers", targets: ["CombineHelpers"]),

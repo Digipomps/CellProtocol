@@ -8,6 +8,7 @@ import CryptoKit
 import Crypto
 #endif
 import XCTest
+import CellBaseTestSupport
 @testable import CellBase
 
 /// The group the fixtures describe. CellBase names no group; a test does.
@@ -57,43 +58,9 @@ enum FixtureGroup {
     }
 }
 
-struct GroupEntityTestTimeout: Error, CustomStringConvertible {
-    var what: String
-    var description: String { "timed out: \(what)" }
-}
-
-/// The first result handed in wins; later ones are dropped.
-final class GroupEntityTimeoutRace<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var result: Result<T, Error>?
-    private var continuation: CheckedContinuation<T, Error>?
-
-    func finish(_ outcome: Result<T, Error>) {
-        lock.lock()
-        guard result == nil else {
-            lock.unlock()
-            return
-        }
-        result = outcome
-        let waiting = continuation
-        continuation = nil
-        lock.unlock()
-        waiting?.resume(with: outcome)
-    }
-
-    func value() async throws -> T {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
-            lock.lock()
-            if let result {
-                lock.unlock()
-                continuation.resume(with: result)
-            } else {
-                self.continuation = continuation
-                lock.unlock()
-            }
-        }
-    }
-}
+/// The rig's timeout, under the name these suites used before the rig
+/// moved to `CellBaseTestSupport`.
+typealias GroupEntityTestTimeout = GroupTestTimeout
 
 /// What the suites of the pure group types share: identities with real keys,
 /// a definition for the fixture group, and the definition as file JSON.
@@ -269,25 +236,7 @@ class GroupEntityPureTestCase: XCTestCase {
         _ what: String,
         _ body: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        let race = GroupEntityTimeoutRace<T>()
-        let work = Task {
-            do {
-                race.finish(.success(try await body()))
-            } catch {
-                race.finish(.failure(error))
-            }
-        }
-        let timer = Task {
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            if Task.isCancelled == false {
-                race.finish(.failure(GroupEntityTestTimeout(what: what)))
-            }
-        }
-        defer {
-            work.cancel()
-            timer.cancel()
-        }
-        return try await race.value()
+        try await withGroupTestTimeout(seconds: seconds, what, body)
     }
 }
 
