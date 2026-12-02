@@ -331,9 +331,14 @@ public class CellResolver: CellResolverProtocol {
 
     /// An isolated resolver for the test rig in `CellBaseTestSupport`, in
     /// every build configuration. Package access: only CellBase,
-    /// CellBaseTestSupport and this package's test targets can name it, so a
-    /// production target cannot make a resolver beside the shared one this
-    /// way.
+    /// CellBaseTestSupport and this package's test targets can name it.
+    /// `IsolatedGroupTestNode.makeIsolatedResolver(on:)` hands it on in
+    /// public, so any target that links the CellBaseTestSupport product can
+    /// make a resolver beside the shared one, in release builds too, as it
+    /// can make the clocked test host. What keeps it out of production is
+    /// that no production target links that product: checked for this
+    /// package by Tests/Linux/PackageAccessCheck.swift, and a rule for any
+    /// package that depends on this one.
     package static func makeIsolatedForTestSupport() -> CellResolver {
         CellResolver()
     }
