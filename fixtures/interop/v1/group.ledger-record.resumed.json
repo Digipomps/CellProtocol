@@ -1,0 +1,34 @@
+{
+  "canonicalBase64" : "aGF2ZW4uZ3JvdXAubGVkZ2VyLXJlY29yZC52MQp7ImFjdG9yIjp7ImFsZ29yaXRobSI6IkVkRFNBIiwiY3VydmVUeXBlIjoiQ3VydmUyNTUxOSIsImRpc3BsYXlOYW1lIjoiZ3JvdXAtbm9kZS1vd25lciIsInB1YmxpY0tleSI6IkVneVF6TTJyTDArRUFCazVZSzVyWUk5eW9DZGpBNXF5WU5pYlZkK2tVcms9IiwidXVpZCI6IjBEOUEwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQTBERSJ9LCJhbmNob3IiOiJlbnRpdHk6aW50ZXJvcC1ncm91cCIsImNyZWF0ZWRBdCI6IjIwMjYtMTAtMDJUMDk6MDU6MDBaIiwia2luZCI6InJlc3VtZWQiLCJwcmV2aW91c1JlY29yZEhhc2giOiJCMlJET3FXQUErZ09HKzBiUW5kQ04za3pWWE5RcGFFdFBwZEZPQ3lDVGN3PSIsInNlcXVlbmNlIjo2fQ==",
+  "canonicalSHA256Hex" : "c9bfe08c9648028ec3026a62bdde09ae871feb72b17f5ebceb54e23d18ddb2d1",
+  "description" : "A resume carries nothing but the anchor.",
+  "encodedBase64" : "eyJhY3RvciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6Imdyb3VwLW5vZGUtb3duZXIiLCJwdWJsaWNLZXkiOiJFZ3lRek0yckwwK0VBQms1WUs1cllJOXlvQ2RqQTVxeVlOaWJWZCtrVXJrPSIsInV1aWQiOiIwRDlBMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMEEwREUifSwiYW5jaG9yIjoiZW50aXR5OmludGVyb3AtZ3JvdXAiLCJjcmVhdGVkQXQiOiIyMDI2LTEwLTAyVDA5OjA1OjAwWiIsImtpbmQiOiJyZXN1bWVkIiwicHJldmlvdXNSZWNvcmRIYXNoIjoiQjJSRE9xV0FBK2dPRyswYlFuZENOM2t6VlhOUXBhRXRQcGRGT0N5Q1Rjdz0iLCJzZXF1ZW5jZSI6Nn0=",
+  "excludedTopLevelKeys" : [
+
+  ],
+  "expect" : {
+    "signatureValid" : false,
+    "verdict" : "valid"
+  },
+  "flow" : "group",
+  "id" : "group.ledger-record.resumed",
+  "object" : {
+    "actor" : {
+      "algorithm" : "EdDSA",
+      "curveType" : "Curve25519",
+      "displayName" : "group-node-owner",
+      "publicKey" : "EgyQzM2rL0+EABk5YK5rYI9yoCdjA5qyYNibVd+kUrk=",
+      "uuid" : "0D9A0000-0000-4000-8000-00000000A0DE"
+    },
+    "anchor" : "entity:interop-group",
+    "createdAt" : "2026-10-02T09:05:00Z",
+    "kind" : "resumed",
+    "previousRecordHash" : "B2RDOqWAA+gOG+0bQndCN3kzVXNQpaEtPpdFOCyCTcw=",
+    "sequence" : 6
+  },
+  "related" : {
+    "recordHashBase64" : "yb\/gjJZIAo7DAmpivd4Jrocf63Kxf16861TiPRjdstE=",
+    "sequence" : "6"
+  },
+  "type" : "GroupLedgerRecord"
+}

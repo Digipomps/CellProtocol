@@ -1,0 +1,39 @@
+{
+  "canonicalBase64" : "aGF2ZW4uZ3JvdXAubGVkZ2VyLWhlYWQudjEKeyJoZWFkSGFzaCI6IlhvNEhlclVFY2wxK1hDdVk4NjZJSFJGVzRSNWJ6V2wyTEZya2xjOXdZV1U9Iiwibm9kZUtleSI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6Imdyb3VwLW5vZGUtb3duZXIiLCJwdWJsaWNLZXkiOiJFZ3lRek0yckwwK0VBQms1WUs1cllJOXlvQ2RqQTVxeVlOaWJWZCtrVXJrPSIsInV1aWQiOiIwRDlBMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMEEwREUifSwic2VxdWVuY2UiOjl9",
+  "canonicalSHA256Hex" : "2d2bfb4fe0a8fda7f7fe91a74d6e25cc7a6013a2ae24b03c75592f35ed8456d6",
+  "description" : "The head over nine records. The signed bytes are the tag and the canonical head without its signature.",
+  "encodedBase64" : "eyJoZWFkSGFzaCI6IlhvNEhlclVFY2wxK1hDdVk4NjZJSFJGVzRSNWJ6V2wyTEZya2xjOXdZV1U9Iiwibm9kZUtleSI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6Imdyb3VwLW5vZGUtb3duZXIiLCJwdWJsaWNLZXkiOiJFZ3lRek0yckwwK0VBQms1WUs1cllJOXlvQ2RqQTVxeVlOaWJWZCtrVXJrPSIsInV1aWQiOiIwRDlBMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMEEwREUifSwic2VxdWVuY2UiOjksInNpZ25hdHVyZSI6Im9WOVdScUhVc0RaeG9kNkx5ZnRPK0lLZFBxSUxBblRFRjZKK01ncGZVVlwvWTJXVVJRYVdCN0ZPTUwwaDFSTXhQcEgzYkVcL0NFbHU2TnNvaDZNeUZtQmc9PSJ9",
+  "excludedTopLevelKeys" : [
+    "signature"
+  ],
+  "expect" : {
+    "signatureValid" : true,
+    "verdict" : "valid"
+  },
+  "flow" : "group",
+  "id" : "group.ledger-head.nine-records",
+  "object" : {
+    "headHash" : "Xo4HerUEcl1+XCuY866IHRFW4R5bzWl2LFrklc9wYWU=",
+    "nodeKey" : {
+      "algorithm" : "EdDSA",
+      "curveType" : "Curve25519",
+      "displayName" : "group-node-owner",
+      "publicKey" : "EgyQzM2rL0+EABk5YK5rYI9yoCdjA5qyYNibVd+kUrk=",
+      "uuid" : "0D9A0000-0000-4000-8000-00000000A0DE"
+    },
+    "sequence" : 9,
+    "signature" : "oV9WRqHUsDZxod6LyftO+IKdPqILAnTEF6J+MgpfUV\/Y2WURQaWB7FOML0h1RMxPpH3bE\/CElu6Nsoh6MyFmBg=="
+  },
+  "related" : {
+    "sequence" : "9"
+  },
+  "signatureBase64" : "oV9WRqHUsDZxod6LyftO+IKdPqILAnTEF6J+MgpfUV\/Y2WURQaWB7FOML0h1RMxPpH3bE\/CElu6Nsoh6MyFmBg==",
+  "signer" : {
+    "algorithm" : "EdDSA",
+    "curveType" : "Curve25519",
+    "displayName" : "group-node-owner",
+    "publicKey" : "EgyQzM2rL0+EABk5YK5rYI9yoCdjA5qyYNibVd+kUrk=",
+    "uuid" : "0D9A0000-0000-4000-8000-00000000A0DE"
+  },
+  "type" : "GroupLedgerHead"
+}

@@ -917,7 +917,7 @@ final class InteropFixturesV1Tests: XCTestCase {
             "generator": "Tests/CellBaseTests/InteropFixturesV1Tests.swift",
             "canonicalRule": "JSONEncoder() default strategies, then JSONSerialization.data(withJSONObject:options:[.sortedKeys]) after removing excludedTopLevelKeys. IdentitySigningChallenge signs JSONEncoder(.sortedKeys) output directly.",
             "signature": "Ed25519 (RFC 8032) over the canonical bytes. Keys are derived from SHA-256(\"haven-interop-v1/<name>\") and are public test keys.",
-            "parties": try [alice, bob, mallory, custodian, groupCellOwner].map { party -> [String: Any] in
+            "parties": try [alice, bob, mallory, custodian, groupCellOwner, groupNodeOwner].map { party -> [String: Any] in
                 ["name": party.name, "seedHex": party.key.rawRepresentation.map { String(format: "%02x", $0) }.joined(), "descriptor": try descriptorObject(party.descriptor)]
             },
             "cases": cases.map { ["id": $0.id, "file": "\($0.id).json", "flow": $0.flow, "type": $0.type] },
@@ -957,7 +957,7 @@ final class InteropFixturesV1Tests: XCTestCase {
         }
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
         let entries = try XCTUnwrap(manifest["cases"] as? [[String: Any]])
-        XCTAssertGreaterThanOrEqual(entries.count, 119)
+        XCTAssertGreaterThanOrEqual(entries.count, 151)
 
         // Freshly built cases must agree with the files on everything that is
         // deterministic on every platform: canonical bytes and verdicts.
@@ -970,7 +970,7 @@ final class InteropFixturesV1Tests: XCTestCase {
         XCTAssertEqual(listed.count, entries.count, "a case id is listed twice")
         XCTAssertEqual(Set(fresh.keys).subtracting(listed).sorted(), [], "built but not in the manifest")
         XCTAssertEqual(listed.subtracting(fresh.keys).sorted(), [], "in the manifest but no longer built")
-        XCTAssertGreaterThanOrEqual(listed.filter { $0.hasPrefix("group.") }.count, 50)
+        XCTAssertGreaterThanOrEqual(listed.filter { $0.hasPrefix("group.") }.count, 82)
 
         for entry in entries {
             let id = try XCTUnwrap(entry["id"] as? String)
@@ -1004,6 +1004,11 @@ final class InteropFixturesV1Tests: XCTestCase {
             if freshCase.flow == "group" {
                 XCTAssertEqual(freshCase.related, file["related"] as? [String: String] ?? [:], "\(id): related values drifted")
                 XCTAssertEqual(freshCase.type, type, "\(id): type drifted")
+                // A receipt's verdict from the file's own bytes.
+                if type == "GroupReceiptVerdictInput" {
+                    let input = try JSONDecoder().decode(GroupReceiptVerdictInput.self, from: encoded)
+                    XCTAssertEqual(try Self.groupReceiptVerdict(input), expect["verdict"] as? String, "\(id): receipt verdict")
+                }
             }
         }
     }

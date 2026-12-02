@@ -710,6 +710,198 @@
       "type" : "GroupDisplayName"
     },
     {
+      "file" : "group.ledger-record.genesis-opened.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.genesis-opened",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-record.cells.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.cells",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-record.active.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.active",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-record.declared.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.declared",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-record.stopped.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.stopped",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-record.resumed.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.resumed",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-record.reserved.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.reserved",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-record.released.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.released",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-record.abandoned.json",
+      "flow" : "group",
+      "id" : "group.ledger-record.abandoned",
+      "type" : "GroupLedgerRecord"
+    },
+    {
+      "file" : "group.ledger-head.empty.json",
+      "flow" : "group",
+      "id" : "group.ledger-head.empty",
+      "type" : "GroupLedgerHead"
+    },
+    {
+      "file" : "group.ledger-head.nine-records.json",
+      "flow" : "group",
+      "id" : "group.ledger-head.nine-records",
+      "type" : "GroupLedgerHead"
+    },
+    {
+      "file" : "group.ledger-head.forged.json",
+      "flow" : "group",
+      "id" : "group.ledger-head.forged",
+      "type" : "GroupLedgerHead"
+    },
+    {
+      "file" : "group.ledger-verdict.valid.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.valid",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.empty.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.empty",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.cut-back-unnoticed.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.cut-back-unnoticed",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.cut-back-known-head.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.cut-back-known-head",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.known-head-contained.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.known-head-contained",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.records-dropped.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.records-dropped",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.reordered.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.reordered",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.altered-record.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.altered-record",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.appended-under-old-head.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.appended-under-old-head",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.forged-head.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.forged-head",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.other-node-key.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.other-node-key",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.replaced-history.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.replaced-history",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.known-head-not-the-nodes.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.known-head-not-the-nodes",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.malformed-cells.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.malformed-cells",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.step-not-allowed.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.step-not-allowed",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-verdict.cells-twice.json",
+      "flow" : "group",
+      "id" : "group.ledger-verdict.cells-twice",
+      "type" : "GroupLedgerVerdictInput"
+    },
+    {
+      "file" : "group.ledger-receipt.valid.json",
+      "flow" : "group",
+      "id" : "group.ledger-receipt.valid",
+      "type" : "GroupReceiptVerdictInput"
+    },
+    {
+      "file" : "group.ledger-receipt.truncated.json",
+      "flow" : "group",
+      "id" : "group.ledger-receipt.truncated",
+      "type" : "GroupReceiptVerdictInput"
+    },
+    {
+      "file" : "group.ledger-receipt.mismatch.json",
+      "flow" : "group",
+      "id" : "group.ledger-receipt.mismatch",
+      "type" : "GroupReceiptVerdictInput"
+    },
+    {
+      "file" : "group.ledger-receipt.invalid.json",
+      "flow" : "group",
+      "id" : "group.ledger-receipt.invalid",
+      "type" : "GroupReceiptVerdictInput"
+    },
+    {
       "file" : "group.contract.json",
       "flow" : "group",
       "id" : "group.contract",
@@ -772,6 +964,17 @@
       },
       "name" : "group-cell-owner",
       "seedHex" : "b16ba364ef5e11a271850e4e6146f6a334ed995dca323088fb957bad162bfde0"
+    },
+    {
+      "descriptor" : {
+        "algorithm" : "EdDSA",
+        "curveType" : "Curve25519",
+        "displayName" : "group-node-owner",
+        "publicKey" : "EgyQzM2rL0+EABk5YK5rYI9yoCdjA5qyYNibVd+kUrk=",
+        "uuid" : "0D9A0000-0000-4000-8000-00000000A0DE"
+      },
+      "name" : "group-node-owner",
+      "seedHex" : "ef91507e919384c8d3ae17528cfa47d3cd794c9523d4c57027e9a94147cf4b30"
     }
   ],
   "schema" : "haven.interop.fixtures.v1",

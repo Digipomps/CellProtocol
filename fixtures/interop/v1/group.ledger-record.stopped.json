@@ -1,0 +1,35 @@
+{
+  "canonicalBase64" : "aGF2ZW4uZ3JvdXAubGVkZ2VyLXJlY29yZC52MQp7ImFjdG9yIjp7ImFsZ29yaXRobSI6IkVkRFNBIiwiY3VydmVUeXBlIjoiQ3VydmUyNTUxOSIsImRpc3BsYXlOYW1lIjoiZ3JvdXAtbm9kZS1vd25lciIsInB1YmxpY0tleSI6IkVneVF6TTJyTDArRUFCazVZSzVyWUk5eW9DZGpBNXF5WU5pYlZkK2tVcms9IiwidXVpZCI6IjBEOUEwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQTBERSJ9LCJhbmNob3IiOiJlbnRpdHk6aW50ZXJvcC1ncm91cCIsImNyZWF0ZWRBdCI6IjIwMjYtMTAtMDJUMDk6MDQ6MDBaIiwia2luZCI6InN0b3BwZWQiLCJwcmV2aW91c1JlY29yZEhhc2giOiIzaGJJeExvTUJzUDFpTzU3ZzBcL2UyYzlvTG9GUVR1eE1SYm8wXC9hNUVmYXM9IiwicmVhc29uIjoiTsO4a2tlbGJ5dHRlIHDDpWfDpXIg4oCTIHN0b3BwZXQgYXYgZHJpZnQiLCJzZXF1ZW5jZSI6NX0=",
+  "canonicalSHA256Hex" : "0764433aa58003e80e1bed1b427742377933557350a5a12d3e9745382c824dcc",
+  "description" : "A stop with its reason, here with non-ASCII letters and a dash.",
+  "encodedBase64" : "eyJhY3RvciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6Imdyb3VwLW5vZGUtb3duZXIiLCJwdWJsaWNLZXkiOiJFZ3lRek0yckwwK0VBQms1WUs1cllJOXlvQ2RqQTVxeVlOaWJWZCtrVXJrPSIsInV1aWQiOiIwRDlBMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMEEwREUifSwiYW5jaG9yIjoiZW50aXR5OmludGVyb3AtZ3JvdXAiLCJjcmVhdGVkQXQiOiIyMDI2LTEwLTAyVDA5OjA0OjAwWiIsImtpbmQiOiJzdG9wcGVkIiwicHJldmlvdXNSZWNvcmRIYXNoIjoiM2hiSXhMb01Cc1AxaU81N2cwXC9lMmM5b0xvRlFUdXhNUmJvMFwvYTVFZmFzPSIsInJlYXNvbiI6Ik7DuGtrZWxieXR0ZSBww6Vnw6VyIOKAkyBzdG9wcGV0IGF2IGRyaWZ0Iiwic2VxdWVuY2UiOjV9",
+  "excludedTopLevelKeys" : [
+
+  ],
+  "expect" : {
+    "signatureValid" : false,
+    "verdict" : "valid"
+  },
+  "flow" : "group",
+  "id" : "group.ledger-record.stopped",
+  "object" : {
+    "actor" : {
+      "algorithm" : "EdDSA",
+      "curveType" : "Curve25519",
+      "displayName" : "group-node-owner",
+      "publicKey" : "EgyQzM2rL0+EABk5YK5rYI9yoCdjA5qyYNibVd+kUrk=",
+      "uuid" : "0D9A0000-0000-4000-8000-00000000A0DE"
+    },
+    "anchor" : "entity:interop-group",
+    "createdAt" : "2026-10-02T09:04:00Z",
+    "kind" : "stopped",
+    "previousRecordHash" : "3hbIxLoMBsP1iO57g0\/e2c9oLoFQTuxMRbo0\/a5Efas=",
+    "reason" : "Nøkkelbytte pågår – stoppet av drift",
+    "sequence" : 5
+  },
+  "related" : {
+    "recordHashBase64" : "B2RDOqWAA+gOG+0bQndCN3kzVXNQpaEtPpdFOCyCTcw=",
+    "sequence" : "5"
+  },
+  "type" : "GroupLedgerRecord"
+}
