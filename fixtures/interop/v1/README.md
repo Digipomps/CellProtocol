@@ -103,6 +103,50 @@ TrustedIssuer reason every implementation must reach. Swift checks it in
 `OrganizationVaultTests.testAccessMatrixMatchesSharedTable` through
 `ProvedClaimCondition` and `TrustedIssuerCell`.
 
+## Group entities (`group`)
+
+The `group.*` cases come from `Tests/CellBaseTests/InteropFixturesV1GroupCases.swift`.
+They cover the pure types of the group entity in `Sources/CellBase/Organization/GroupEntity/`.
+None is signed: `signer` and `signatureBase64` are absent and
+`expect.signatureValid` is `false`. The manifest has a fifth party,
+`group-cell-owner`: the identity that owns a group's two cells.
+
+What `canonicalBase64` holds, and what its SHA-256 is, depends on `type`:
+
+| `type` | `encodedBase64` | `canonicalBase64` | `canonicalSHA256Hex` |
+|---|---|---|---|
+| `GroupDefinition` | a definition file | the canonical file bytes: every field written, sorted keys | not used |
+| `GroupDefinitionRefused` | a definition file that must be refused | the input, unchanged | not used; `expect.verdict` is the reason code |
+| `GroupDefinitionHashInput` | a definition file | `"haven.group.definition.v1\n"` + the canonical fields without `initialRoles`, `messages` and `genesisOpenUntil` | the definition hash |
+| `GroupDefinitionSeal` | a definition file | the unsigned genesis seal, canonical | the seal hash a stored vault must match |
+| `GroupNames`, `GroupNamesRefused` | `{"group":..,"vault":..}` | the same, sorted keys | not used |
+| `GroupRoleCatalogue` | `{"mode":"closed","roles":[..]}` or `{"mode":"open"}` | the same, sorted keys | not used |
+| `GroupApprovalChallengeInput` | proposal hash, decision, approver uuid and nonce | `"haven.group.approval.v2\n"` then the four fields, each as a four-byte big-endian length and its bytes | the challenge the passkey answers |
+| `GroupProposalEvent` | one event of a group's own log | `"haven.group.proposal-event.v1\n"` + the canonical event | the event hash |
+| `GroupDisplayName` | `{"displayName":..}` | the folded name as UTF-8 | not used |
+| `GroupContract` | keys, grants, refusal codes, sentence codes and placeholders of the two cells | the same | not used |
+
+Rules another implementation must match:
+
+- A definition file is refused on any key the format does not have, at the
+  top level and one level down (`names`, `initialRoles`, a role, a key
+  descriptor). `keyCustody` is required. `names`, `messages` and
+  `genesisOpenUntil` may be left out; the canonical bytes then carry the
+  derived names (`Group-<slug>`, `GroupVault-<slug>`) and `"messages":{}`.
+- An anchor is `entity:<slug>`, the slug 3 to 48 of `a-z0-9-`, starting and
+  ending with a letter or digit. A cell name is 3 to 64 ASCII characters, a
+  letter first, then letters, digits, `-` or `_`; the two names differ when
+  lower-cased and neither is `groups`.
+- Display names are folded with NFKC, lower case, final sigma (U+03C2)
+  written as sigma (U+03C3), NFKC again, then every run of Unicode white space
+  becomes one space and the ends are trimmed.
+- The approval challenge binds the nonce the group cell issued. A nonce is
+  32 random bytes, used once, valid at most 120 seconds and kept in memory
+  only.
+
+The ledger cases (`group.ledger-record`, `group.ledger-verdict`) come with the
+node ledger; the directory cell's part of `group.contract` comes with that cell.
+
 ## Regenerating
 
 On Linux, where swift-crypto's Ed25519 is deterministic, through the Linux gate

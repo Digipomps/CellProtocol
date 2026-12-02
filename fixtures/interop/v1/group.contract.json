@@ -1,0 +1,383 @@
+{
+  "canonicalBase64" : "eyJhcHByb3ZhbCI6eyJkb21haW5TZXBhcmF0b3IiOiJoYXZlbi5ncm91cC5hcHByb3ZhbC52MlxuIiwibWF4aW11bUFnZVNlY29uZHMiOjEyMCwibm9uY2VMZW5ndGgiOjMyfSwiZ3JvdXAiOnsibGFiZWwiOiJncm91cCIsIm9wZW4iOlsiYWRtaXNzaW9uLmFkbWl0dGVkIiwiaWRlbnRpdHkuZGVzY3JpYmUiXSwicHVycG9zZU5hbWVzIjpbIm93bnMtY2VsbHMiLCJ2YXVsdCIsImdlbmVzaXMiLCJvd25lcnMiLCJyb2xlcyIsInJldm9rZSIsImFwcHJvdmUiLCJvd25lci1zdXJmYWNlIiwib3duZXJzaGlwLWFncmVlbWVudCIsIm93bmVyLW9uYm9hcmRpbmciXSwicmVhZCI6WyJzdGF0ZSIsImxvZyIsImdlbmVzaXMuc2VhbCJdLCJyZWFkUGVybWlzc2lvbiI6InItLS0iLCJ1bmtub3duUHVycG9zZSI6InB1cnBvc2U6XC9cL3Byb21wdC51bmtub3duIiwid3JpdGUiOlsiZ2VuZXNpcy5jcmVhdGUiLCJwcm9wb3NhbC5jcmVhdGUiLCJwcm9wb3NhbC5jaGFsbGVuZ2UiLCJwcm9wb3NhbC5hcHByb3ZlIiwicHJvcG9zYWwucmVqZWN0Iiwib3duZXIucHJvcG9zZSIsImFncmVlbWVudC5wcm9wb3NlIiwiYWdyZWVtZW50LnRlbXBsYXRlLnNldCIsInJvbGUucmV2b2tlIiwicm9sZS5uZXciLCJuZXdSb2xlLnJlY2lwaWVudC5zZXQiLCJuZXdSb2xlLnZhbGlkVW50aWwuc2V0IiwibmV3Um9sZS5yb2xlLnNldCIsIm5ld1JvbGUuY29ob3J0LnNldCIsIm5ld1JvbGUuc3VibWl0IiwibmV3Um9sZS5jYW5jZWwiXSwid3JpdGVQZXJtaXNzaW9uIjoiLXctLSJ9LCJtZXNzYWdlQ29kZXMiOnsiYWN0aW9uLmFncmVlbWVudCI6eyJuZXV0cmFsRW5nbGlzaCI6IkNoYW5nZSB0aGUgb3duZXJzaGlwIGFncmVlbWVudCIsInBsYWNlaG9sZGVycyI6W119LCJhY3Rpb24ub3duZXIiOnsibmV1dHJhbEVuZ2xpc2giOiJBZGQgb3IgcmVtb3ZlIGFuIG93bmVyIiwicGxhY2Vob2xkZXJzIjpbXX0sImFjdGlvbi5yb2xlIjp7Im5ldXRyYWxFbmdsaXNoIjoiR2l2ZSBvciByZXZva2UgYSByb2xlIiwicGxhY2Vob2xkZXJzIjpbXX0sImFncmVlbWVudC50ZW1wbGF0ZS5hbGwtdHdvIjp7Im5ldXRyYWxFbmdsaXNoIjoiRXZlcnl0aGluZyBuZWVkcyB0d28gb3duZXJzIiwicGxhY2Vob2xkZXJzIjpbXX0sImFncmVlbWVudC50ZW1wbGF0ZS5vbmUtYWxvbmUiOnsibmV1dHJhbEVuZ2xpc2giOiJPbmUgb3duZXIgYWxvbmUgZm9yIGV2ZXJ5dGhpbmciLCJwbGFjZWhvbGRlcnMiOltdfSwiYWdyZWVtZW50LnRlbXBsYXRlLnJvbGVzLW9uZS1nb3Zlcm5hbmNlLWFsbCI6eyJuZXV0cmFsRW5nbGlzaCI6IlJvbGVzOiBvbmUgb3duZXIgwrcgR292ZXJuYW5jZTogYWxsIG93bmVycyIsInBsYWNlaG9sZGVycyI6W119LCJhZ3JlZW1lbnQudGVtcGxhdGUudHdvLW9mLXRocmVlIjp7Im5ldXRyYWxFbmdsaXNoIjoiVHdvIG9mIHRocmVlIG93bmVycyBmb3IgZXZlcnl0aGluZyIsInBsYWNlaG9sZGVycyI6W119LCJmb3JtYXQuZGF0ZSI6eyJuZXV0cmFsRW5nbGlzaCI6Inl5eXktTU0tZGQiLCJwbGFjZWhvbGRlcnMiOltdfSwiZm9ybWF0LmRheS1tb250aCI6eyJuZXV0cmFsRW5nbGlzaCI6Ik1NLWRkIiwicGxhY2Vob2xkZXJzIjpbXX0sImhvbGRlci51bmtub3duIjp7Im5ldXRyYWxFbmdsaXNoIjoidW5rbm93biIsInBsYWNlaG9sZGVycyI6W119LCJpZGVudGl0eS5zaG9ydCI6eyJuZXV0cmFsRW5nbGlzaCI6ImlkZW50aXR5IOKApntzdWZmaXh9IiwicGxhY2Vob2xkZXJzIjpbInN1ZmZpeCJdfSwiam91cm5hbC5hcHByb3ZlZCI6eyJuZXV0cmFsRW5nbGlzaCI6IkFwcHJvdmVkIGJ5IHthY3Rvcn06IHtzdW1tYXJ5fSIsInBsYWNlaG9sZGVycyI6WyJhY3RvciIsInN1bW1hcnkiXX0sImpvdXJuYWwuY3JlYXRlZCI6eyJuZXV0cmFsRW5nbGlzaCI6IlByb3Bvc2FsOiB7c3VtbWFyeX0iLCJwbGFjZWhvbGRlcnMiOlsic3VtbWFyeSJdfSwiam91cm5hbC5leHBpcmVkIjp7Im5ldXRyYWxFbmdsaXNoIjoiRXhwaXJlZDoge3N1bW1hcnl9IiwicGxhY2Vob2xkZXJzIjpbInN1bW1hcnkiXX0sImpvdXJuYWwuZmFpbGVkIjp7Im5ldXRyYWxFbmdsaXNoIjoiTm90IHNpZ25lZDoge3N1bW1hcnl9IiwicGxhY2Vob2xkZXJzIjpbInN1bW1hcnkiXX0sImpvdXJuYWwucmVqZWN0ZWQiOnsibmV1dHJhbEVuZ2xpc2giOiJSZWplY3RlZCBieSB7YWN0b3J9OiB7c3VtbWFyeX0iLCJwbGFjZWhvbGRlcnMiOlsiYWN0b3IiLCJzdW1tYXJ5Il19LCJrZXkubm90ZS5zb2Z0d2FyZSI6eyJuZXV0cmFsRW5nbGlzaCI6IlRlc3Qga2V5OiB0aGUgZ3JvdXAga2V5IGlzIGhlbGQgaW4gc29mdHdhcmUgb24gdGhpcyBub2RlLiIsInBsYWNlaG9sZGVycyI6W119LCJuZXctcm9sZS5wcmV2aWV3Ijp7Im5ldXRyYWxFbmdsaXNoIjoie2dyb3VwfSBjb25maXJtcyB0aGF0IHt3aG99IGlzIHtyb2xlfSwgdmFsaWQgdW50aWwge2RhdGV9LiBUaGUgY3JlZGVudGlhbCBjYW4gYmUgcmV2b2tlZC4iLCJwbGFjZWhvbGRlcnMiOlsiZGF0ZSIsImdyb3VwIiwicm9sZSIsIndobyJdfSwibmV3LXJvbGUucHJldmlldy1jb2hvcnQiOnsibmV1dHJhbEVuZ2xpc2giOiJ7Z3JvdXB9IGNvbmZpcm1zIHRoYXQge3dob30gaXMge3JvbGV9IGluIHRoZSBjb2hvcnQge2NvaG9ydH0sIHZhbGlkIHVudGlsIHtkYXRlfS4gVGhlIGNyZWRlbnRpYWwgY2FuIGJlIHJldm9rZWQuIiwicGxhY2Vob2xkZXJzIjpbImNvaG9ydCIsImRhdGUiLCJncm91cCIsInJvbGUiLCJ3aG8iXX0sIm5ldy1yb2xlLnJ1bGUiOnsibmV1dHJhbEVuZ2xpc2giOiJSdWxlIFwie3J1bGV9XCIgbmVlZHMge3JlcXVpcmVzfS4gWW91IGFwcHJvdmUgd2l0aCBhIHBhc3NrZXksIGFuZCB0aGUgdmF1bHQgc2lnbnMuIiwicGxhY2Vob2xkZXJzIjpbInJlcXVpcmVzIiwicnVsZSJdfSwib3duZXIuc2luY2UiOnsibmV1dHJhbEVuZ2xpc2giOiJvd25lciBzaW5jZSB7ZGF0ZX0iLCJwbGFjZWhvbGRlcnMiOlsiZGF0ZSJdfSwicG9saWN5LmxhYmVsIjp7Im5ldXRyYWxFbmdsaXNoIjoiUG9saWN5IHZ7dmVyc2lvbn0gwrcgc2luY2Uge2RhdGV9IiwicGxhY2Vob2xkZXJzIjpbImRhdGUiLCJ2ZXJzaW9uIl19LCJwcm9wb3NhbC5leHBpcmVzIjp7Im5ldXRyYWxFbmdsaXNoIjoiRXhwaXJlcyB7ZGF0ZX0uIiwicGxhY2Vob2xkZXJzIjpbImRhdGUiXX0sInByb3Bvc2FsLnJ1bGUiOnsibmV1dHJhbEVuZ2xpc2giOiJSdWxlIFwie3J1bGV9XCIgbmVlZHMge3JlcXVpcmVzfS4ge2FwcHJvdmVkfSBhcHByb3ZlZC4iLCJwbGFjZWhvbGRlcnMiOlsiYXBwcm92ZWQiLCJyZXF1aXJlcyIsInJ1bGUiXX0sInByb3Bvc2FsLnRpdGxlLnBvbGljeS1hbWVuZCI6eyJuZXV0cmFsRW5nbGlzaCI6IkNoYW5nZSBwb2xpY3kiLCJwbGFjZWhvbGRlcnMiOltdfSwicHJvcG9zYWwudGl0bGUucG9saWN5LWFtZW5kLXZlcnNpb24iOnsibmV1dHJhbEVuZ2xpc2giOiJDaGFuZ2UgcG9saWN5ICh2e3ZlcnNpb259KSIsInBsYWNlaG9sZGVycyI6WyJ2ZXJzaW9uIl19LCJwcm9wb3NhbC50aXRsZS5yb2xlLWlzc3VlIjp7Im5ldXRyYWxFbmdsaXNoIjoiR2l2ZSByb2xlIiwicGxhY2Vob2xkZXJzIjpbXX0sInByb3Bvc2FsLnRpdGxlLnJvbGUtcmV2b2tlIjp7Im5ldXRyYWxFbmdsaXNoIjoiUmV2b2tlIHJvbGUiLCJwbGFjZWhvbGRlcnMiOltdfSwicmVjaXBpZW50Lm5vdC1mb3VuZCI6eyJuZXV0cmFsRW5nbGlzaCI6Ik5vIHJlY2lwaWVudCBmb3VuZCBmb3IgdGhpcyByZWZlcmVuY2UuIiwicGxhY2Vob2xkZXJzIjpbXX0sInJlY2lwaWVudC5yZXNvbHZlZCI6eyJuZXV0cmFsRW5nbGlzaCI6IntsYWJlbH0gKGlkZW50aXR5IOKApntzdWZmaXh9KSIsInBsYWNlaG9sZGVycyI6WyJsYWJlbCIsInN1ZmZpeCJdfSwicmVxdWlyZXMuYWxsIjp7Im5ldXRyYWxFbmdsaXNoIjoiYWxsIG93bmVycyIsInBsYWNlaG9sZGVycyI6W119LCJyZXF1aXJlcy5jb3VudCI6eyJuZXV0cmFsRW5nbGlzaCI6Intjb3VudH0gb3duZXJzIiwicGxhY2Vob2xkZXJzIjpbImNvdW50Il19LCJyZXF1aXJlcy5vbmUiOnsibmV1dHJhbEVuZ2xpc2giOiJvbmUgb3duZXIiLCJwbGFjZWhvbGRlcnMiOltdfSwicmVxdWlyZXMudGhyZWUiOnsibmV1dHJhbEVuZ2xpc2giOiJ0aHJlZSBvd25lcnMiLCJwbGFjZWhvbGRlcnMiOltdfSwicmVxdWlyZXMudHdvIjp7Im5ldXRyYWxFbmdsaXNoIjoidHdvIG93bmVycyIsInBsYWNlaG9sZGVycyI6W119LCJyZXF1aXJlcy51bmtub3duIjp7Im5ldXRyYWxFbmdsaXNoIjoidW5rbm93biIsInBsYWNlaG9sZGVycyI6W119LCJyb2xlLmdpdmVuLWJ5Ijp7Im5ldXRyYWxFbmdsaXNoIjoiZ2l2ZW4gYnkge25hbWVzfSIsInBsYWNlaG9sZGVycyI6WyJuYW1lcyJdfSwicm9sZS52YWxpZC11bnRpbCI6eyJuZXV0cmFsRW5nbGlzaCI6InZhbGlkIHVudGlsIHtkYXRlfSIsInBsYWNlaG9sZGVycyI6WyJkYXRlIl19fSwibm9uY2VSZWZ1c2FsQ29kZXMiOlsiZnJlc2hfYXV0aF9ub25jZV9taXNzaW5nIiwiZnJlc2hfYXV0aF9ub25jZV9leHBpcmVkIiwiZnJlc2hfYXV0aF9jaGFsbGVuZ2VfbWlzbWF0Y2giLCJmcmVzaF9hdXRoX25vbmNlX2xpbWl0Il0sInByb3Bvc2FsRXZlbnRLaW5kcyI6WyJhcHByb3ZlZCIsImNyZWF0ZWQiLCJleHBpcmVkIiwiZmFpbGVkIiwiZ2VuZXNpcyIsInJlamVjdGVkIiwic2lnbmVkIl0sInJlZnVzYWxDb2RlcyI6WyJkZXBsb3ltZW50X21pc3NpbmciLCJjZWxsX293bmVyX3VuYXZhaWxhYmxlIiwiY2VsbF9vd25lcl9ub3RfZXhwZWN0ZWQiLCJjdXN0b2RpYW5fdW5hdmFpbGFibGUiLCJjdXN0b2RpYW5fa2V5X25vdF9leHBlY3RlZCIsInNvZnR3YXJlX2tleV9ub3RfYWxsb3dlZCIsInNuYXBzaG90X21pc3NpbmciLCJzbmFwc2hvdF91bmRlY29kYWJsZSIsInNuYXBzaG90X3NjaGVtYV91bnN1cHBvcnRlZCIsInNlYWxfbm90X2V4cGVjdGVkIiwiY3JlZGVudGlhbF90eXBlX25vdF9leHBlY3RlZCIsInBvbGljeV9jaGFpbl9pbnZhbGlkIiwiam91cm5hbF9pbnZhbGlkIiwic3RhdHVzX2xpc3RfaW52YWxpZCIsImNyZWRlbnRpYWxzX2ludmFsaWQiLCJjdXN0b2RpYW5fa2V5X21pc21hdGNoIiwicmVzdG9yZV9mYWlsZWQiLCJjZWxsX3N0b3JhZ2VfbWlzc2luZyIsImNlbGxfc3RvcmFnZV91bmF2YWlsYWJsZSIsImNlbGxfcmVzdG9yZV9yZWplY3RlZCIsImxvZ191bmRlY29kYWJsZSIsInZhdWx0X2JlaGluZF9ncm91cF9sb2ciLCJ2YXVsdF91bnJlYWNoYWJsZSIsImdyb3VwX2JpbmRpbmdfbWlzbWF0Y2giLCJub3RfcmVnaXN0ZXJlZCIsImRlZmluaXRpb25fY29uZmxpY3QiLCJ2YXVsdF9iaW5kaW5nX21pc21hdGNoIiwic3RvcmFnZV9taXNzaW5nIiwibGVkZ2VyX3VuYXZhaWxhYmxlIiwibGVkZ2VyX2ludmFsaWQiLCJrZXlfc3RvcmVfbm90X2R1cmFibGUiLCJjcmVhdGlvbl9jbG9zZWQiLCJjcmVhdGlvbl9saW1pdCIsImRpc3BsYXlfbmFtZV90YWtlbiIsIm93bmVyX2Rlc2NyaXB0b3JfbGFiZWxfZGlmZmVycyIsImhvc3RfYWxyZWFkeV9hdHRhY2hlZCJdLCJ2YXVsdCI6eyJsYWJlbCI6InZhdWx0Iiwib3BlcmF0b3IiOlsib3BlcmF0ZS5zdGF0ZSIsIm9wZXJhdGUuc3RvcCIsIm9wZXJhdGUucmVzdW1lIl0sIm9wZXJhdG9yQWRtaXNzaW9uIjoiYWRtaXNzaW9uLm9wZXJhdG9yIiwib3duZXJPbmx5TXV0YXRpb25zIjpbImdlbmVzaXMiLCJwcm9wb3NlIiwic2lnbiJdLCJvd25lck9ubHlSZWFkcyI6WyJsZWRnZXIiLCJzdGF0ZSJdfX0=",
+  "canonicalSHA256Hex" : "ca750c2076d80d7790be78b81accd0424491270d681a9562c5ec392e14821999",
+  "description" : "Keys, grants, refusal codes, sentence codes and their placeholders for the group cell and the vault cell. Cell names are not part of it: they come from each group's definition.",
+  "encodedBase64" : "eyJhcHByb3ZhbCI6eyJkb21haW5TZXBhcmF0b3IiOiJoYXZlbi5ncm91cC5hcHByb3ZhbC52MlxuIiwibWF4aW11bUFnZVNlY29uZHMiOjEyMCwibm9uY2VMZW5ndGgiOjMyfSwiZ3JvdXAiOnsibGFiZWwiOiJncm91cCIsIm9wZW4iOlsiYWRtaXNzaW9uLmFkbWl0dGVkIiwiaWRlbnRpdHkuZGVzY3JpYmUiXSwicHVycG9zZU5hbWVzIjpbIm93bnMtY2VsbHMiLCJ2YXVsdCIsImdlbmVzaXMiLCJvd25lcnMiLCJyb2xlcyIsInJldm9rZSIsImFwcHJvdmUiLCJvd25lci1zdXJmYWNlIiwib3duZXJzaGlwLWFncmVlbWVudCIsIm93bmVyLW9uYm9hcmRpbmciXSwicmVhZCI6WyJzdGF0ZSIsImxvZyIsImdlbmVzaXMuc2VhbCJdLCJyZWFkUGVybWlzc2lvbiI6InItLS0iLCJ1bmtub3duUHVycG9zZSI6InB1cnBvc2U6XC9cL3Byb21wdC51bmtub3duIiwid3JpdGUiOlsiZ2VuZXNpcy5jcmVhdGUiLCJwcm9wb3NhbC5jcmVhdGUiLCJwcm9wb3NhbC5jaGFsbGVuZ2UiLCJwcm9wb3NhbC5hcHByb3ZlIiwicHJvcG9zYWwucmVqZWN0Iiwib3duZXIucHJvcG9zZSIsImFncmVlbWVudC5wcm9wb3NlIiwiYWdyZWVtZW50LnRlbXBsYXRlLnNldCIsInJvbGUucmV2b2tlIiwicm9sZS5uZXciLCJuZXdSb2xlLnJlY2lwaWVudC5zZXQiLCJuZXdSb2xlLnZhbGlkVW50aWwuc2V0IiwibmV3Um9sZS5yb2xlLnNldCIsIm5ld1JvbGUuY29ob3J0LnNldCIsIm5ld1JvbGUuc3VibWl0IiwibmV3Um9sZS5jYW5jZWwiXSwid3JpdGVQZXJtaXNzaW9uIjoiLXctLSJ9LCJtZXNzYWdlQ29kZXMiOnsiYWN0aW9uLmFncmVlbWVudCI6eyJuZXV0cmFsRW5nbGlzaCI6IkNoYW5nZSB0aGUgb3duZXJzaGlwIGFncmVlbWVudCIsInBsYWNlaG9sZGVycyI6W119LCJhY3Rpb24ub3duZXIiOnsibmV1dHJhbEVuZ2xpc2giOiJBZGQgb3IgcmVtb3ZlIGFuIG93bmVyIiwicGxhY2Vob2xkZXJzIjpbXX0sImFjdGlvbi5yb2xlIjp7Im5ldXRyYWxFbmdsaXNoIjoiR2l2ZSBvciByZXZva2UgYSByb2xlIiwicGxhY2Vob2xkZXJzIjpbXX0sImFncmVlbWVudC50ZW1wbGF0ZS5hbGwtdHdvIjp7Im5ldXRyYWxFbmdsaXNoIjoiRXZlcnl0aGluZyBuZWVkcyB0d28gb3duZXJzIiwicGxhY2Vob2xkZXJzIjpbXX0sImFncmVlbWVudC50ZW1wbGF0ZS5vbmUtYWxvbmUiOnsibmV1dHJhbEVuZ2xpc2giOiJPbmUgb3duZXIgYWxvbmUgZm9yIGV2ZXJ5dGhpbmciLCJwbGFjZWhvbGRlcnMiOltdfSwiYWdyZWVtZW50LnRlbXBsYXRlLnJvbGVzLW9uZS1nb3Zlcm5hbmNlLWFsbCI6eyJuZXV0cmFsRW5nbGlzaCI6IlJvbGVzOiBvbmUgb3duZXIgwrcgR292ZXJuYW5jZTogYWxsIG93bmVycyIsInBsYWNlaG9sZGVycyI6W119LCJhZ3JlZW1lbnQudGVtcGxhdGUudHdvLW9mLXRocmVlIjp7Im5ldXRyYWxFbmdsaXNoIjoiVHdvIG9mIHRocmVlIG93bmVycyBmb3IgZXZlcnl0aGluZyIsInBsYWNlaG9sZGVycyI6W119LCJmb3JtYXQuZGF0ZSI6eyJuZXV0cmFsRW5nbGlzaCI6Inl5eXktTU0tZGQiLCJwbGFjZWhvbGRlcnMiOltdfSwiZm9ybWF0LmRheS1tb250aCI6eyJuZXV0cmFsRW5nbGlzaCI6Ik1NLWRkIiwicGxhY2Vob2xkZXJzIjpbXX0sImhvbGRlci51bmtub3duIjp7Im5ldXRyYWxFbmdsaXNoIjoidW5rbm93biIsInBsYWNlaG9sZGVycyI6W119LCJpZGVudGl0eS5zaG9ydCI6eyJuZXV0cmFsRW5nbGlzaCI6ImlkZW50aXR5IOKApntzdWZmaXh9IiwicGxhY2Vob2xkZXJzIjpbInN1ZmZpeCJdfSwiam91cm5hbC5hcHByb3ZlZCI6eyJuZXV0cmFsRW5nbGlzaCI6IkFwcHJvdmVkIGJ5IHthY3Rvcn06IHtzdW1tYXJ5fSIsInBsYWNlaG9sZGVycyI6WyJhY3RvciIsInN1bW1hcnkiXX0sImpvdXJuYWwuY3JlYXRlZCI6eyJuZXV0cmFsRW5nbGlzaCI6IlByb3Bvc2FsOiB7c3VtbWFyeX0iLCJwbGFjZWhvbGRlcnMiOlsic3VtbWFyeSJdfSwiam91cm5hbC5leHBpcmVkIjp7Im5ldXRyYWxFbmdsaXNoIjoiRXhwaXJlZDoge3N1bW1hcnl9IiwicGxhY2Vob2xkZXJzIjpbInN1bW1hcnkiXX0sImpvdXJuYWwuZmFpbGVkIjp7Im5ldXRyYWxFbmdsaXNoIjoiTm90IHNpZ25lZDoge3N1bW1hcnl9IiwicGxhY2Vob2xkZXJzIjpbInN1bW1hcnkiXX0sImpvdXJuYWwucmVqZWN0ZWQiOnsibmV1dHJhbEVuZ2xpc2giOiJSZWplY3RlZCBieSB7YWN0b3J9OiB7c3VtbWFyeX0iLCJwbGFjZWhvbGRlcnMiOlsiYWN0b3IiLCJzdW1tYXJ5Il19LCJrZXkubm90ZS5zb2Z0d2FyZSI6eyJuZXV0cmFsRW5nbGlzaCI6IlRlc3Qga2V5OiB0aGUgZ3JvdXAga2V5IGlzIGhlbGQgaW4gc29mdHdhcmUgb24gdGhpcyBub2RlLiIsInBsYWNlaG9sZGVycyI6W119LCJuZXctcm9sZS5wcmV2aWV3Ijp7Im5ldXRyYWxFbmdsaXNoIjoie2dyb3VwfSBjb25maXJtcyB0aGF0IHt3aG99IGlzIHtyb2xlfSwgdmFsaWQgdW50aWwge2RhdGV9LiBUaGUgY3JlZGVudGlhbCBjYW4gYmUgcmV2b2tlZC4iLCJwbGFjZWhvbGRlcnMiOlsiZGF0ZSIsImdyb3VwIiwicm9sZSIsIndobyJdfSwibmV3LXJvbGUucHJldmlldy1jb2hvcnQiOnsibmV1dHJhbEVuZ2xpc2giOiJ7Z3JvdXB9IGNvbmZpcm1zIHRoYXQge3dob30gaXMge3JvbGV9IGluIHRoZSBjb2hvcnQge2NvaG9ydH0sIHZhbGlkIHVudGlsIHtkYXRlfS4gVGhlIGNyZWRlbnRpYWwgY2FuIGJlIHJldm9rZWQuIiwicGxhY2Vob2xkZXJzIjpbImNvaG9ydCIsImRhdGUiLCJncm91cCIsInJvbGUiLCJ3aG8iXX0sIm5ldy1yb2xlLnJ1bGUiOnsibmV1dHJhbEVuZ2xpc2giOiJSdWxlIFwie3J1bGV9XCIgbmVlZHMge3JlcXVpcmVzfS4gWW91IGFwcHJvdmUgd2l0aCBhIHBhc3NrZXksIGFuZCB0aGUgdmF1bHQgc2lnbnMuIiwicGxhY2Vob2xkZXJzIjpbInJlcXVpcmVzIiwicnVsZSJdfSwib3duZXIuc2luY2UiOnsibmV1dHJhbEVuZ2xpc2giOiJvd25lciBzaW5jZSB7ZGF0ZX0iLCJwbGFjZWhvbGRlcnMiOlsiZGF0ZSJdfSwicG9saWN5LmxhYmVsIjp7Im5ldXRyYWxFbmdsaXNoIjoiUG9saWN5IHZ7dmVyc2lvbn0gwrcgc2luY2Uge2RhdGV9IiwicGxhY2Vob2xkZXJzIjpbImRhdGUiLCJ2ZXJzaW9uIl19LCJwcm9wb3NhbC5leHBpcmVzIjp7Im5ldXRyYWxFbmdsaXNoIjoiRXhwaXJlcyB7ZGF0ZX0uIiwicGxhY2Vob2xkZXJzIjpbImRhdGUiXX0sInByb3Bvc2FsLnJ1bGUiOnsibmV1dHJhbEVuZ2xpc2giOiJSdWxlIFwie3J1bGV9XCIgbmVlZHMge3JlcXVpcmVzfS4ge2FwcHJvdmVkfSBhcHByb3ZlZC4iLCJwbGFjZWhvbGRlcnMiOlsiYXBwcm92ZWQiLCJyZXF1aXJlcyIsInJ1bGUiXX0sInByb3Bvc2FsLnRpdGxlLnBvbGljeS1hbWVuZCI6eyJuZXV0cmFsRW5nbGlzaCI6IkNoYW5nZSBwb2xpY3kiLCJwbGFjZWhvbGRlcnMiOltdfSwicHJvcG9zYWwudGl0bGUucG9saWN5LWFtZW5kLXZlcnNpb24iOnsibmV1dHJhbEVuZ2xpc2giOiJDaGFuZ2UgcG9saWN5ICh2e3ZlcnNpb259KSIsInBsYWNlaG9sZGVycyI6WyJ2ZXJzaW9uIl19LCJwcm9wb3NhbC50aXRsZS5yb2xlLWlzc3VlIjp7Im5ldXRyYWxFbmdsaXNoIjoiR2l2ZSByb2xlIiwicGxhY2Vob2xkZXJzIjpbXX0sInByb3Bvc2FsLnRpdGxlLnJvbGUtcmV2b2tlIjp7Im5ldXRyYWxFbmdsaXNoIjoiUmV2b2tlIHJvbGUiLCJwbGFjZWhvbGRlcnMiOltdfSwicmVjaXBpZW50Lm5vdC1mb3VuZCI6eyJuZXV0cmFsRW5nbGlzaCI6Ik5vIHJlY2lwaWVudCBmb3VuZCBmb3IgdGhpcyByZWZlcmVuY2UuIiwicGxhY2Vob2xkZXJzIjpbXX0sInJlY2lwaWVudC5yZXNvbHZlZCI6eyJuZXV0cmFsRW5nbGlzaCI6IntsYWJlbH0gKGlkZW50aXR5IOKApntzdWZmaXh9KSIsInBsYWNlaG9sZGVycyI6WyJsYWJlbCIsInN1ZmZpeCJdfSwicmVxdWlyZXMuYWxsIjp7Im5ldXRyYWxFbmdsaXNoIjoiYWxsIG93bmVycyIsInBsYWNlaG9sZGVycyI6W119LCJyZXF1aXJlcy5jb3VudCI6eyJuZXV0cmFsRW5nbGlzaCI6Intjb3VudH0gb3duZXJzIiwicGxhY2Vob2xkZXJzIjpbImNvdW50Il19LCJyZXF1aXJlcy5vbmUiOnsibmV1dHJhbEVuZ2xpc2giOiJvbmUgb3duZXIiLCJwbGFjZWhvbGRlcnMiOltdfSwicmVxdWlyZXMudGhyZWUiOnsibmV1dHJhbEVuZ2xpc2giOiJ0aHJlZSBvd25lcnMiLCJwbGFjZWhvbGRlcnMiOltdfSwicmVxdWlyZXMudHdvIjp7Im5ldXRyYWxFbmdsaXNoIjoidHdvIG93bmVycyIsInBsYWNlaG9sZGVycyI6W119LCJyZXF1aXJlcy51bmtub3duIjp7Im5ldXRyYWxFbmdsaXNoIjoidW5rbm93biIsInBsYWNlaG9sZGVycyI6W119LCJyb2xlLmdpdmVuLWJ5Ijp7Im5ldXRyYWxFbmdsaXNoIjoiZ2l2ZW4gYnkge25hbWVzfSIsInBsYWNlaG9sZGVycyI6WyJuYW1lcyJdfSwicm9sZS52YWxpZC11bnRpbCI6eyJuZXV0cmFsRW5nbGlzaCI6InZhbGlkIHVudGlsIHtkYXRlfSIsInBsYWNlaG9sZGVycyI6WyJkYXRlIl19fSwibm9uY2VSZWZ1c2FsQ29kZXMiOlsiZnJlc2hfYXV0aF9ub25jZV9taXNzaW5nIiwiZnJlc2hfYXV0aF9ub25jZV9leHBpcmVkIiwiZnJlc2hfYXV0aF9jaGFsbGVuZ2VfbWlzbWF0Y2giLCJmcmVzaF9hdXRoX25vbmNlX2xpbWl0Il0sInByb3Bvc2FsRXZlbnRLaW5kcyI6WyJhcHByb3ZlZCIsImNyZWF0ZWQiLCJleHBpcmVkIiwiZmFpbGVkIiwiZ2VuZXNpcyIsInJlamVjdGVkIiwic2lnbmVkIl0sInJlZnVzYWxDb2RlcyI6WyJkZXBsb3ltZW50X21pc3NpbmciLCJjZWxsX293bmVyX3VuYXZhaWxhYmxlIiwiY2VsbF9vd25lcl9ub3RfZXhwZWN0ZWQiLCJjdXN0b2RpYW5fdW5hdmFpbGFibGUiLCJjdXN0b2RpYW5fa2V5X25vdF9leHBlY3RlZCIsInNvZnR3YXJlX2tleV9ub3RfYWxsb3dlZCIsInNuYXBzaG90X21pc3NpbmciLCJzbmFwc2hvdF91bmRlY29kYWJsZSIsInNuYXBzaG90X3NjaGVtYV91bnN1cHBvcnRlZCIsInNlYWxfbm90X2V4cGVjdGVkIiwiY3JlZGVudGlhbF90eXBlX25vdF9leHBlY3RlZCIsInBvbGljeV9jaGFpbl9pbnZhbGlkIiwiam91cm5hbF9pbnZhbGlkIiwic3RhdHVzX2xpc3RfaW52YWxpZCIsImNyZWRlbnRpYWxzX2ludmFsaWQiLCJjdXN0b2RpYW5fa2V5X21pc21hdGNoIiwicmVzdG9yZV9mYWlsZWQiLCJjZWxsX3N0b3JhZ2VfbWlzc2luZyIsImNlbGxfc3RvcmFnZV91bmF2YWlsYWJsZSIsImNlbGxfcmVzdG9yZV9yZWplY3RlZCIsImxvZ191bmRlY29kYWJsZSIsInZhdWx0X2JlaGluZF9ncm91cF9sb2ciLCJ2YXVsdF91bnJlYWNoYWJsZSIsImdyb3VwX2JpbmRpbmdfbWlzbWF0Y2giLCJub3RfcmVnaXN0ZXJlZCIsImRlZmluaXRpb25fY29uZmxpY3QiLCJ2YXVsdF9iaW5kaW5nX21pc21hdGNoIiwic3RvcmFnZV9taXNzaW5nIiwibGVkZ2VyX3VuYXZhaWxhYmxlIiwibGVkZ2VyX2ludmFsaWQiLCJrZXlfc3RvcmVfbm90X2R1cmFibGUiLCJjcmVhdGlvbl9jbG9zZWQiLCJjcmVhdGlvbl9saW1pdCIsImRpc3BsYXlfbmFtZV90YWtlbiIsIm93bmVyX2Rlc2NyaXB0b3JfbGFiZWxfZGlmZmVycyIsImhvc3RfYWxyZWFkeV9hdHRhY2hlZCJdLCJ2YXVsdCI6eyJsYWJlbCI6InZhdWx0Iiwib3BlcmF0b3IiOlsib3BlcmF0ZS5zdGF0ZSIsIm9wZXJhdGUuc3RvcCIsIm9wZXJhdGUucmVzdW1lIl0sIm9wZXJhdG9yQWRtaXNzaW9uIjoiYWRtaXNzaW9uLm9wZXJhdG9yIiwib3duZXJPbmx5TXV0YXRpb25zIjpbImdlbmVzaXMiLCJwcm9wb3NlIiwic2lnbiJdLCJvd25lck9ubHlSZWFkcyI6WyJsZWRnZXIiLCJzdGF0ZSJdfX0=",
+  "excludedTopLevelKeys" : [
+
+  ],
+  "expect" : {
+    "signatureValid" : false,
+    "verdict" : "valid"
+  },
+  "flow" : "group",
+  "id" : "group.contract",
+  "object" : {
+    "approval" : {
+      "domainSeparator" : "haven.group.approval.v2\n",
+      "maximumAgeSeconds" : 120,
+      "nonceLength" : 32
+    },
+    "group" : {
+      "label" : "group",
+      "open" : [
+        "admission.admitted",
+        "identity.describe"
+      ],
+      "purposeNames" : [
+        "owns-cells",
+        "vault",
+        "genesis",
+        "owners",
+        "roles",
+        "revoke",
+        "approve",
+        "owner-surface",
+        "ownership-agreement",
+        "owner-onboarding"
+      ],
+      "read" : [
+        "state",
+        "log",
+        "genesis.seal"
+      ],
+      "readPermission" : "r---",
+      "unknownPurpose" : "purpose:\/\/prompt.unknown",
+      "write" : [
+        "genesis.create",
+        "proposal.create",
+        "proposal.challenge",
+        "proposal.approve",
+        "proposal.reject",
+        "owner.propose",
+        "agreement.propose",
+        "agreement.template.set",
+        "role.revoke",
+        "role.new",
+        "newRole.recipient.set",
+        "newRole.validUntil.set",
+        "newRole.role.set",
+        "newRole.cohort.set",
+        "newRole.submit",
+        "newRole.cancel"
+      ],
+      "writePermission" : "-w--"
+    },
+    "messageCodes" : {
+      "action.agreement" : {
+        "neutralEnglish" : "Change the ownership agreement",
+        "placeholders" : [
+
+        ]
+      },
+      "action.owner" : {
+        "neutralEnglish" : "Add or remove an owner",
+        "placeholders" : [
+
+        ]
+      },
+      "action.role" : {
+        "neutralEnglish" : "Give or revoke a role",
+        "placeholders" : [
+
+        ]
+      },
+      "agreement.template.all-two" : {
+        "neutralEnglish" : "Everything needs two owners",
+        "placeholders" : [
+
+        ]
+      },
+      "agreement.template.one-alone" : {
+        "neutralEnglish" : "One owner alone for everything",
+        "placeholders" : [
+
+        ]
+      },
+      "agreement.template.roles-one-governance-all" : {
+        "neutralEnglish" : "Roles: one owner · Governance: all owners",
+        "placeholders" : [
+
+        ]
+      },
+      "agreement.template.two-of-three" : {
+        "neutralEnglish" : "Two of three owners for everything",
+        "placeholders" : [
+
+        ]
+      },
+      "format.date" : {
+        "neutralEnglish" : "yyyy-MM-dd",
+        "placeholders" : [
+
+        ]
+      },
+      "format.day-month" : {
+        "neutralEnglish" : "MM-dd",
+        "placeholders" : [
+
+        ]
+      },
+      "holder.unknown" : {
+        "neutralEnglish" : "unknown",
+        "placeholders" : [
+
+        ]
+      },
+      "identity.short" : {
+        "neutralEnglish" : "identity …{suffix}",
+        "placeholders" : [
+          "suffix"
+        ]
+      },
+      "journal.approved" : {
+        "neutralEnglish" : "Approved by {actor}: {summary}",
+        "placeholders" : [
+          "actor",
+          "summary"
+        ]
+      },
+      "journal.created" : {
+        "neutralEnglish" : "Proposal: {summary}",
+        "placeholders" : [
+          "summary"
+        ]
+      },
+      "journal.expired" : {
+        "neutralEnglish" : "Expired: {summary}",
+        "placeholders" : [
+          "summary"
+        ]
+      },
+      "journal.failed" : {
+        "neutralEnglish" : "Not signed: {summary}",
+        "placeholders" : [
+          "summary"
+        ]
+      },
+      "journal.rejected" : {
+        "neutralEnglish" : "Rejected by {actor}: {summary}",
+        "placeholders" : [
+          "actor",
+          "summary"
+        ]
+      },
+      "key.note.software" : {
+        "neutralEnglish" : "Test key: the group key is held in software on this node.",
+        "placeholders" : [
+
+        ]
+      },
+      "new-role.preview" : {
+        "neutralEnglish" : "{group} confirms that {who} is {role}, valid until {date}. The credential can be revoked.",
+        "placeholders" : [
+          "date",
+          "group",
+          "role",
+          "who"
+        ]
+      },
+      "new-role.preview-cohort" : {
+        "neutralEnglish" : "{group} confirms that {who} is {role} in the cohort {cohort}, valid until {date}. The credential can be revoked.",
+        "placeholders" : [
+          "cohort",
+          "date",
+          "group",
+          "role",
+          "who"
+        ]
+      },
+      "new-role.rule" : {
+        "neutralEnglish" : "Rule \"{rule}\" needs {requires}. You approve with a passkey, and the vault signs.",
+        "placeholders" : [
+          "requires",
+          "rule"
+        ]
+      },
+      "owner.since" : {
+        "neutralEnglish" : "owner since {date}",
+        "placeholders" : [
+          "date"
+        ]
+      },
+      "policy.label" : {
+        "neutralEnglish" : "Policy v{version} · since {date}",
+        "placeholders" : [
+          "date",
+          "version"
+        ]
+      },
+      "proposal.expires" : {
+        "neutralEnglish" : "Expires {date}.",
+        "placeholders" : [
+          "date"
+        ]
+      },
+      "proposal.rule" : {
+        "neutralEnglish" : "Rule \"{rule}\" needs {requires}. {approved} approved.",
+        "placeholders" : [
+          "approved",
+          "requires",
+          "rule"
+        ]
+      },
+      "proposal.title.policy-amend" : {
+        "neutralEnglish" : "Change policy",
+        "placeholders" : [
+
+        ]
+      },
+      "proposal.title.policy-amend-version" : {
+        "neutralEnglish" : "Change policy (v{version})",
+        "placeholders" : [
+          "version"
+        ]
+      },
+      "proposal.title.role-issue" : {
+        "neutralEnglish" : "Give role",
+        "placeholders" : [
+
+        ]
+      },
+      "proposal.title.role-revoke" : {
+        "neutralEnglish" : "Revoke role",
+        "placeholders" : [
+
+        ]
+      },
+      "recipient.not-found" : {
+        "neutralEnglish" : "No recipient found for this reference.",
+        "placeholders" : [
+
+        ]
+      },
+      "recipient.resolved" : {
+        "neutralEnglish" : "{label} (identity …{suffix})",
+        "placeholders" : [
+          "label",
+          "suffix"
+        ]
+      },
+      "requires.all" : {
+        "neutralEnglish" : "all owners",
+        "placeholders" : [
+
+        ]
+      },
+      "requires.count" : {
+        "neutralEnglish" : "{count} owners",
+        "placeholders" : [
+          "count"
+        ]
+      },
+      "requires.one" : {
+        "neutralEnglish" : "one owner",
+        "placeholders" : [
+
+        ]
+      },
+      "requires.three" : {
+        "neutralEnglish" : "three owners",
+        "placeholders" : [
+
+        ]
+      },
+      "requires.two" : {
+        "neutralEnglish" : "two owners",
+        "placeholders" : [
+
+        ]
+      },
+      "requires.unknown" : {
+        "neutralEnglish" : "unknown",
+        "placeholders" : [
+
+        ]
+      },
+      "role.given-by" : {
+        "neutralEnglish" : "given by {names}",
+        "placeholders" : [
+          "names"
+        ]
+      },
+      "role.valid-until" : {
+        "neutralEnglish" : "valid until {date}",
+        "placeholders" : [
+          "date"
+        ]
+      }
+    },
+    "nonceRefusalCodes" : [
+      "fresh_auth_nonce_missing",
+      "fresh_auth_nonce_expired",
+      "fresh_auth_challenge_mismatch",
+      "fresh_auth_nonce_limit"
+    ],
+    "proposalEventKinds" : [
+      "approved",
+      "created",
+      "expired",
+      "failed",
+      "genesis",
+      "rejected",
+      "signed"
+    ],
+    "refusalCodes" : [
+      "deployment_missing",
+      "cell_owner_unavailable",
+      "cell_owner_not_expected",
+      "custodian_unavailable",
+      "custodian_key_not_expected",
+      "software_key_not_allowed",
+      "snapshot_missing",
+      "snapshot_undecodable",
+      "snapshot_schema_unsupported",
+      "seal_not_expected",
+      "credential_type_not_expected",
+      "policy_chain_invalid",
+      "journal_invalid",
+      "status_list_invalid",
+      "credentials_invalid",
+      "custodian_key_mismatch",
+      "restore_failed",
+      "cell_storage_missing",
+      "cell_storage_unavailable",
+      "cell_restore_rejected",
+      "log_undecodable",
+      "vault_behind_group_log",
+      "vault_unreachable",
+      "group_binding_mismatch",
+      "not_registered",
+      "definition_conflict",
+      "vault_binding_mismatch",
+      "storage_missing",
+      "ledger_unavailable",
+      "ledger_invalid",
+      "key_store_not_durable",
+      "creation_closed",
+      "creation_limit",
+      "display_name_taken",
+      "owner_descriptor_label_differs",
+      "host_already_attached"
+    ],
+    "vault" : {
+      "label" : "vault",
+      "operator" : [
+        "operate.state",
+        "operate.stop",
+        "operate.resume"
+      ],
+      "operatorAdmission" : "admission.operator",
+      "ownerOnlyMutations" : [
+        "genesis",
+        "propose",
+        "sign"
+      ],
+      "ownerOnlyReads" : [
+        "ledger",
+        "state"
+      ]
+    }
+  },
+  "type" : "GroupContract"
+}
