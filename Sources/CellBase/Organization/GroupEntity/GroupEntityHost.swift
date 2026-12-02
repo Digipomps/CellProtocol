@@ -90,6 +90,9 @@ public final class GroupEntityHost: @unchecked Sendable {
     let startGate = GroupMutationGate()
     /// The node ledger once a start has opened it, and its cell.
     var openedLedger: (book: GroupLedgerBook, cell: GroupDirectoryCell)?
+    /// Groups not listed as optional whose configured stop did not take.
+    /// Each start that is given such a group again throws for it again.
+    var configuredStopsNotTaken: Set<GroupAnchor> = []
 
     /// Attaches a host to `resolver`. A resolver takes one host in its life:
     /// a second throws `GroupEntityRefused(.hostAlreadyAttached)`.

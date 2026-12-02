@@ -66,11 +66,12 @@ public enum GroupStartError: Error, Equatable, Sendable {
     /// takes, or holds characters it does not take.
     case stopReasonInvalid(GroupAnchor)
     /// A configured stop did not take on a group that is not otherwise
-    /// refused and not listed as optional. Thrown after the group is held
-    /// refused (`restore_failed`), so it never serves, also when the start
-    /// is called again; groups registered earlier in the same start stay
-    /// registered. On an optional group the refusal is in the report and
-    /// nothing is thrown.
+    /// refused and not listed as optional. Thrown once every group of the
+    /// start has been started, with the group held refused
+    /// (`restore_failed`), so it never serves; the other groups of the start
+    /// stay registered. A later start in the same process that is given the
+    /// group with a configured stop throws it again. On an optional group the
+    /// refusal is in the report and nothing is thrown.
     case stopNotTaken(GroupAnchor)
     /// The process's status registry is bound for its life
     /// (`GroupStatusHighWaterMarks.bind(_:to:)`) to another node anchor
@@ -143,8 +144,9 @@ extension GroupEntityHost {
     ///
     /// Throws `GroupStartError` for a fault in the configuration (see there)
     /// on a group not listed as optional, before any group is registered,
-    /// and `GroupStartError.stopNotTaken` after it, for a configured stop
-    /// that did not take on such a group. Storage and the ledger never throw: a group whose storage or ledger
+    /// and `GroupStartError.stopNotTaken` once every group of the start has
+    /// been started, for a configured stop that did not take on such a
+    /// group, at this start and at every later one given it. Storage and the ledger never throw: a group whose storage or ledger
     /// cannot be relied on is refused in the report, and every other group
     /// starts. A configured stop for an anchor the start does not know is
     /// a typo and throws when the ledger was read; when it could not be,
@@ -257,6 +259,7 @@ extension GroupEntityHost {
 
         // 5. Each group on its own.
         var lines: [GroupRegistrationReport.Group] = []
+        var stopNotTaken: GroupAnchor?
         for definition in definitions + ledgerDefinitions {
             let anchor = definition.anchor
             let tier = adapters.ledgerAnchoring.tier(for: definition.trust)
@@ -291,7 +294,8 @@ extension GroupEntityHost {
             if configuredStops[anchor] != nil, await configuredStopTook(anchor) == false {
                 _ = try? refuse(anchor, .restoreFailed)
                 if options.optional.contains(anchor) == false {
-                    throw GroupStartError.stopNotTaken(anchor)
+                    configuredStopsNotTaken.insert(anchor)
+                    stopNotTaken = stopNotTaken ?? anchor
                 }
             }
             let entry = self.entry(for: anchor)
@@ -307,6 +311,9 @@ extension GroupEntityHost {
                 trustTier: adapters.ledgerAnchoring.ledgerTier,
                 groupCellUUID: nil, vaultCellUUID: nil, configuredStop: true))
         }
+        if let stopNotTaken {
+            throw GroupStartError.stopNotTaken(stopNotTaken)
+        }
         return GroupRegistrationReport(groups: lines, ledgerRefusal: ledgerRefusal)
     }
 
@@ -314,6 +321,8 @@ extension GroupEntityHost {
     /// the group is refused anyway. A group the table holds without the
     /// stop, or not at all, did not take it.
     private func configuredStopTook(_ anchor: GroupAnchor) async -> Bool {
+        // Refused for it by an earlier start: refused, and still not taken.
+        guard configuredStopsNotTaken.contains(anchor) == false else { return false }
         guard let held = entry(for: anchor) else { return false }
         if held.state.refusal != nil { return true }
         guard held.state.configuredStop != nil else { return false }

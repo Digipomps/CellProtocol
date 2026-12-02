@@ -401,13 +401,18 @@ final class GroupHostStartTests: GroupHostStartTestCase {
         let ada = try await identity("student:ada")
 
         // The group is not otherwise refused and not optional: the start
-        // throws, and the group is held refused before it does.
+        // throws, and the group is held refused before it does. A group
+        // after it in the same start is started all the same.
+        let second = try await secondGroup()
         do {
-            _ = try await startDroppingConfiguredStops([stage.definition], options: GroupStartOptions(configStops: stops))
+            _ = try await startDroppingConfiguredStops(
+                [stage.definition, second.definition], options: GroupStartOptions(configStops: stops))
             XCTFail("the start went through with a configured stop that did not take")
         } catch let error as GroupStartError {
             XCTAssertEqual(error, .stopNotTaken(anchor))
         }
+        let secondStatus = await host.status(of: second.definition.anchor)
+        XCTAssertEqual(secondStatus, .awaitingGenesis, "the group after the one whose stop did not take was not started")
         XCTAssertNil(host.entry(for: anchor)?.state.configuredStop, "the table took the stop after all")
         try await assertGroupRefusedEverywhere(
             stage.definition, .restoreFailed, founder: stage.founder, cellOwner: stage.cellOwner)
@@ -418,9 +423,17 @@ final class GroupHostStartTests: GroupHostStartTestCase {
             XCTFail("a group whose configured stop did not take issued a role")
         } catch {}
 
-        // The same start again in the process: the group stays refused.
-        let again = try await host.start(declared: [stage.definition], options: GroupStartOptions(configStops: stops))
-        XCTAssertEqual(again.status(of: anchor), .refused(.restoreFailed))
+        // The same start again in the process, as a boot that starts twice
+        // does: it throws again, and the group stays refused.
+        do {
+            _ = try await host.start(
+                declared: [stage.definition, second.definition], options: GroupStartOptions(configStops: stops))
+            XCTFail("a second start went through with a configured stop that did not take")
+        } catch let error as GroupStartError {
+            XCTAssertEqual(error, .stopNotTaken(anchor))
+        }
+        let again = await host.status(of: anchor)
+        XCTAssertEqual(again, .refused(.restoreFailed))
 
         // Listed as optional, the group is refused in the report instead.
         let optional = try await startDroppingConfiguredStops(
