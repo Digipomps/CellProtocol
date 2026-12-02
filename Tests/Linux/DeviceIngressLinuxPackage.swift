@@ -64,6 +64,11 @@ let package = Package(
             path: "Sources/CellBase"
         ),
         .target(
+            name: "CellBaseTestSupport",
+            dependencies: ["CellBase"],
+            path: "Sources/CellBaseTestSupport"
+        ),
+        .target(
             name: "DeviceIngressTransportProbe",
             dependencies: ["CellBase"],
             path: "Tests/DeviceIngressTransportProbe"
@@ -77,6 +82,7 @@ let package = Package(
             name: "DeviceIngressLinuxTests",
             dependencies: [
                 "CellBase",
+                "CellBaseTestSupport",
                 "OpenCombine",
             ],
             path: "Tests/DeviceIngressLinuxTests",

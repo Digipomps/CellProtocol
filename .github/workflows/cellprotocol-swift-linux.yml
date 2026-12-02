@@ -72,6 +72,7 @@ jobs:
           cp Tests/Linux/VaporIdentityVaultLinuxPackage.resolved \
             "${gate_root}/Package.resolved"
           cp -R Sources/CellBase "${gate_root}/Sources/CellBase"
+          cp -R Sources/CellBaseTestSupport "${gate_root}/Sources/CellBaseTestSupport"
           cp -R Sources/CombineHelpers "${gate_root}/Sources/CombineHelpers"
           cp -R Sources/CodableHelpers "${gate_root}/Sources/CodableHelpers"
           cp -R commons/schemas/haven.core/Sources/HavenCoreSchemas \
@@ -103,7 +104,8 @@ jobs:
             EntityRelationAdmissionSecurityTests CellStoragePathPolicyTests VaultCellTests VaultIdeaRetentionTests \
             SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases ValueTypeEquatableTests EntityAuthorityReplicaStoreTests FlowPlacementTests \
             FlowPlacementRunnerTests IdentityLinkClientTests \
-            GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests; do
+            GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests \
+            InMemoryCellStorageTests; do
             cp "Tests/CellBaseTests/${suite}.swift" "${gate_root}/Tests/DeviceIngressLinuxTests/"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \
