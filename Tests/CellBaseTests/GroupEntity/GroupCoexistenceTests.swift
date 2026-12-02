@@ -128,7 +128,7 @@ final class GroupCoexistenceTests: GroupHostStartTestCase {
         let ada = try await identity("student:ada")
         let grace = try await identity("student:grace")
         let adaCredentialID = try await issueRoleThroughTheGroup(a, to: ada)
-        let graceCredentialID = try await issueRoleThroughTheGroup(second, to: grace, role: "member")
+        let graceCredentialID = try await issueRoleThroughTheGroup(second, to: grace, role: "reviewer")
         let aDID = try await issuerDID(of: a)
         let bDID = try await issuerDID(of: second)
         let adaCredential = try await credential(adaCredentialID, of: a, heldBy: ada)

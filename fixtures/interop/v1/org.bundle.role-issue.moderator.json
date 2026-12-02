@@ -1,0 +1,58 @@
+{
+  "canonicalBase64" : "eyJhcHByb3ZhbHMiOlt7ImFwcHJvdmVkQXQiOiIyMDI2LTEwLTI3VDExOjU5OjMwWiIsImFwcHJvdmVyIjp7ImFsZ29yaXRobSI6IkVkRFNBIiwiY3VydmVUeXBlIjoiQ3VydmUyNTUxOSIsImRpc3BsYXlOYW1lIjoiY2Fyb2wiLCJwdWJsaWNLZXkiOiJES1wvbGRycXpVS2NPOE5WQkpUbElveXhQbTVDNGJzXC9IbDhtT05wYVhIVlk9IiwidXVpZCI6IjZGMUMyQjBBLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQ0E3MCJ9LCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJwcm9wb3NhbEhhc2giOiJNbDNhWU5aQzVQWFZHd21kbEVKWE5FYXRjOVNaUkhqUENsSjNENTJ5cmk4PSIsInJvbGUiOiJtb2RlcmF0b3IiLCJzaWduYXR1cmUiOiJ4eFg3ZGJmMCtMSUpqbXBGQ0ZnSE9OUDlHVkJuN25NYXdkXC9Va1htVnpldXVJUnB3OHJwTHRqVko3SFh3eEg2WHFQdEtpczRJRExXaXp4eHptOGN3Q3c9PSIsInZlcnNpb24iOjF9XSwicHJvcG9zYWwiOnsiYWN0aW9uQ2xhc3MiOiJyb2xlLmlzc3VlIiwiYXVkaWVuY2UiOiJlbnRpdHk6aW50ZXJvcC1ncnVwcGUiLCJjcmVhdGVkQXQiOiIyMDI2LTEwLTI3VDExOjU5OjAwWiIsImV4cGlyZXNBdCI6IjIwMjYtMTAtMjdUMTI6MDk6MDBaIiwibm9uY2UiOiJMd1lYdHNGY0d3SzdCXC9CNzdnR3pNUT09Iiwib3JnYW5pemF0aW9uQW5jaG9ySUQiOiJlbnRpdHk6aW50ZXJvcC1ncnVwcGUiLCJwYXlsb2FkSGFzaCI6InU5TVwvQ1JJU1doaGhPalZ2V3pYRFJNZ3BZUHd5RCtwVUhUb3cweTJYOWRZPSIsInBheWxvYWRTdW1tYXJ5IjoiSW50ZXJvcC1ncnVwcGEgKHRlc3QpIGdpciByb2xsZW4gwqtyZXNlYXJjaGVywrsgdGlsIGRpZDprZXk6ejZNa2laemVmUWlidVljaWFpS3l0eVZnSlI5N1Nlc2pkdko3VWNZVmt3dWt5aEgyIGkga3VsbGV0IE1hc3RlckhBVkVOMjYsIGd5bGRpZyB0aWwgMjAyNy0wNi0zMC4iLCJwb2xpY3lIYXNoIjoidEhYQjNRaEhjbTY3UjZVMytpaVdDa0tGOE0wMTFWbjJERjcyemMzQ2JKWT0iLCJwcm9wb3NhbElEIjoicHJvcC1pbnRlcm9wLW1vZGVyYXRvci1yb2xlLWlzc3VlIiwicHJvcG9zZXIiOnsiYWxnb3JpdGhtIjoiRWREU0EiLCJjdXJ2ZVR5cGUiOiJDdXJ2ZTI1NTE5IiwiZGlzcGxheU5hbWUiOiJjYXJvbCIsInB1YmxpY0tleSI6IkRLXC9sZHJxelVLY084TlZCSlRsSW95eFBtNUM0YnNcL0hsOG1PTnBhWEhWWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBDQTcwIn0sInZlcnNpb24iOjF9fQ==",
+  "canonicalSHA256Hex" : "37033ec53461b88a532b1f75c46d7784ed9b6041d039b3935b40deb34cf5bcd7",
+  "description" : "Carol prøver å gi rollen researcher som moderator. Bare eiere gir roller; avvises.",
+  "encodedBase64" : "eyJhcHByb3ZhbHMiOlt7ImFwcHJvdmVkQXQiOiIyMDI2LTEwLTI3VDExOjU5OjMwWiIsImFwcHJvdmVyIjp7ImFsZ29yaXRobSI6IkVkRFNBIiwiY3VydmVUeXBlIjoiQ3VydmUyNTUxOSIsImRpc3BsYXlOYW1lIjoiY2Fyb2wiLCJwdWJsaWNLZXkiOiJES1wvbGRycXpVS2NPOE5WQkpUbElveXhQbTVDNGJzXC9IbDhtT05wYVhIVlk9IiwidXVpZCI6IjZGMUMyQjBBLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQ0E3MCJ9LCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJwcm9wb3NhbEhhc2giOiJNbDNhWU5aQzVQWFZHd21kbEVKWE5FYXRjOVNaUkhqUENsSjNENTJ5cmk4PSIsInJvbGUiOiJtb2RlcmF0b3IiLCJzaWduYXR1cmUiOiJ4eFg3ZGJmMCtMSUpqbXBGQ0ZnSE9OUDlHVkJuN25NYXdkXC9Va1htVnpldXVJUnB3OHJwTHRqVko3SFh3eEg2WHFQdEtpczRJRExXaXp4eHptOGN3Q3c9PSIsInZlcnNpb24iOjF9XSwicHJvcG9zYWwiOnsiYWN0aW9uQ2xhc3MiOiJyb2xlLmlzc3VlIiwiYXVkaWVuY2UiOiJlbnRpdHk6aW50ZXJvcC1ncnVwcGUiLCJjcmVhdGVkQXQiOiIyMDI2LTEwLTI3VDExOjU5OjAwWiIsImV4cGlyZXNBdCI6IjIwMjYtMTAtMjdUMTI6MDk6MDBaIiwibm9uY2UiOiJMd1lYdHNGY0d3SzdCXC9CNzdnR3pNUT09Iiwib3JnYW5pemF0aW9uQW5jaG9ySUQiOiJlbnRpdHk6aW50ZXJvcC1ncnVwcGUiLCJwYXlsb2FkSGFzaCI6InU5TVwvQ1JJU1doaGhPalZ2V3pYRFJNZ3BZUHd5RCtwVUhUb3cweTJYOWRZPSIsInBheWxvYWRTdW1tYXJ5IjoiSW50ZXJvcC1ncnVwcGEgKHRlc3QpIGdpciByb2xsZW4gwqtyZXNlYXJjaGVywrsgdGlsIGRpZDprZXk6ejZNa2laemVmUWlidVljaWFpS3l0eVZnSlI5N1Nlc2pkdko3VWNZVmt3dWt5aEgyIGkga3VsbGV0IE1hc3RlckhBVkVOMjYsIGd5bGRpZyB0aWwgMjAyNy0wNi0zMC4iLCJwb2xpY3lIYXNoIjoidEhYQjNRaEhjbTY3UjZVMytpaVdDa0tGOE0wMTFWbjJERjcyemMzQ2JKWT0iLCJwcm9wb3NhbElEIjoicHJvcC1pbnRlcm9wLW1vZGVyYXRvci1yb2xlLWlzc3VlIiwicHJvcG9zZXIiOnsiYWxnb3JpdGhtIjoiRWREU0EiLCJjdXJ2ZVR5cGUiOiJDdXJ2ZTI1NTE5IiwiZGlzcGxheU5hbWUiOiJjYXJvbCIsInB1YmxpY0tleSI6IkRLXC9sZHJxelVLY084TlZCSlRsSW95eFBtNUM0YnNcL0hsOG1PTnBhWEhWWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBDQTcwIn0sInZlcnNpb24iOjF9fQ==",
+  "excludedTopLevelKeys" : [
+
+  ],
+  "expect" : {
+    "signatureValid" : false,
+    "verdict" : "clauseNotSatisfied"
+  },
+  "flow" : "org",
+  "id" : "org.bundle.role-issue.moderator",
+  "object" : {
+    "approvals" : [
+      {
+        "approvedAt" : "2026-10-27T11:59:30Z",
+        "approver" : {
+          "algorithm" : "EdDSA",
+          "curveType" : "Curve25519",
+          "displayName" : "carol",
+          "publicKey" : "DK\/ldrqzUKcO8NVBJTlIoyxPm5C4bs\/Hl8mONpaXHVY=",
+          "uuid" : "6F1C2B0A-0000-4000-8000-00000000CA70"
+        },
+        "decision" : "approve",
+        "proposalHash" : "Ml3aYNZC5PXVGwmdlEJXNEatc9SZRHjPClJ3D52yri8=",
+        "role" : "moderator",
+        "signature" : "xxX7dbf0+LIJjmpFCFgHONP9GVBn7nMawd\/UkXmVzeuuIRpw8rpLtjVJ7HXwxH6XqPtKis4IDLWizxxzm8cwCw==",
+        "version" : 1
+      }
+    ],
+    "proposal" : {
+      "actionClass" : "role.issue",
+      "audience" : "entity:interop-gruppe",
+      "createdAt" : "2026-10-27T11:59:00Z",
+      "expiresAt" : "2026-10-27T12:09:00Z",
+      "nonce" : "LwYXtsFcGwK7B\/B77gGzMQ==",
+      "organizationAnchorID" : "entity:interop-gruppe",
+      "payloadHash" : "u9M\/CRISWhhhOjVvWzXDRMgpYPwyD+pUHTow0y2X9dY=",
+      "payloadSummary" : "Interop-gruppa (test) gir rollen «researcher» til did:key:z6MkiZzefQibuYciaiKytyVgJR97SesjdvJ7UcYVkwukyhH2 i kullet MasterHAVEN26, gyldig til 2027-06-30.",
+      "policyHash" : "tHXB3QhHcm67R6U3+iiWCkKF8M011Vn2DF72zc3CbJY=",
+      "proposalID" : "prop-interop-moderator-role-issue",
+      "proposer" : {
+        "algorithm" : "EdDSA",
+        "curveType" : "Curve25519",
+        "displayName" : "carol",
+        "publicKey" : "DK\/ldrqzUKcO8NVBJTlIoyxPm5C4bs\/Hl8mONpaXHVY=",
+        "uuid" : "6F1C2B0A-0000-4000-8000-00000000CA70"
+      },
+      "version" : 1
+    }
+  },
+  "related" : {
+    "policy" : "org.policy.moderated"
+  },
+  "type" : "ApprovalBundle"
+}

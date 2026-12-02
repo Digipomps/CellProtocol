@@ -557,6 +557,7 @@ final class InteropFixturesV1Tests: XCTestCase {
         cases.append(contentsOf: try genesisCases())
         cases.append(contentsOf: try await organizationCases())
         cases.append(contentsOf: try groupCases())
+        cases.append(contentsOf: try await membershipCases())
 
         return cases
     }
@@ -917,7 +918,7 @@ final class InteropFixturesV1Tests: XCTestCase {
             "generator": "Tests/CellBaseTests/InteropFixturesV1Tests.swift",
             "canonicalRule": "JSONEncoder() default strategies, then JSONSerialization.data(withJSONObject:options:[.sortedKeys]) after removing excludedTopLevelKeys. IdentitySigningChallenge signs JSONEncoder(.sortedKeys) output directly.",
             "signature": "Ed25519 (RFC 8032) over the canonical bytes. Keys are derived from SHA-256(\"haven-interop-v1/<name>\") and are public test keys.",
-            "parties": try [alice, bob, mallory, custodian, groupCellOwner, groupNodeOwner].map { party -> [String: Any] in
+            "parties": try [alice, bob, mallory, custodian, groupCellOwner, groupNodeOwner, carol].map { party -> [String: Any] in
                 ["name": party.name, "seedHex": party.key.rawRepresentation.map { String(format: "%02x", $0) }.joined(), "descriptor": try descriptorObject(party.descriptor)]
             },
             "cases": cases.map { ["id": $0.id, "file": "\($0.id).json", "flow": $0.flow, "type": $0.type] },
