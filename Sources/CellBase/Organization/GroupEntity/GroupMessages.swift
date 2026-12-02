@@ -11,7 +11,8 @@ import Foundation
 /// The sentences a group cell can say. The raw value is the code a state
 /// carries next to the rendered sentence, and the key a definition file uses.
 public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
-    /// Said whenever the group key is held in software. Never empty.
+    /// Said whenever the group key is held in software. Never empty, and
+    /// never shorter than `GroupMessageTable.minimumKeyNoteLetters` letters.
     case keyNoteSoftware = "key.note.software"
 
     case templateRolesOneGovernanceAll = "agreement.template.roles-one-governance-all"
@@ -36,6 +37,13 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case roleGivenBy = "role.given-by"
     case identityShort = "identity.short"
     case holderUnknown = "holder.unknown"
+    case roleStatusActive = "role.status.active"
+    case roleStatusRevoked = "role.status.revoked"
+    /// How many roles are in force: exactly one, and any other number.
+    case rolesCountOne = "roles.count.one"
+    case rolesCountMany = "roles.count.many"
+    /// The count when some are revoked: `{active}` is one of the two above.
+    case rolesCountWithRevoked = "roles.count.with-revoked"
 
     case proposalTitleRoleIssue = "proposal.title.role-issue"
     case proposalTitleRoleRevoke = "proposal.title.role-revoke"
@@ -60,6 +68,13 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case dateFormat = "format.date"
     /// A date pattern, not a sentence: day and month.
     case dayMonthFormat = "format.day-month"
+    /// A date pattern, not a sentence: day, month, hour and minute.
+    case dayMonthTimeFormat = "format.day-month-time"
+
+    /// Not a sentence: what stands between the details of one role.
+    case detailSeparator = "separator.details"
+    /// Not a sentence: what stands between the names in a list of people.
+    case nameSeparator = "separator.names"
 
     /// The names a sentence for this code may use as `{name}`.
     public var placeholders: Set<String> {
@@ -77,12 +92,30 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .newRolePreview: return ["group", "who", "role", "date"]
         case .newRolePreviewCohort: return ["group", "who", "role", "cohort", "date"]
         case .newRoleRule: return ["rule", "requires"]
+        case .rolesCountMany: return ["count"]
+        case .rolesCountWithRevoked: return ["active", "count"]
         default: return []
         }
     }
 
+    /// The names a sentence for this code must use. A group words a sentence
+    /// as it likes, but it does not leave out what the sentence is there to
+    /// say: who gets which role, which rule decides, how many. Everything
+    /// the code has, except the group's own name in the two previews.
+    public var requiredPlaceholders: Set<String> {
+        switch self {
+        case .newRolePreview, .newRolePreviewCohort: return placeholders.subtracting(["group"])
+        default: return placeholders
+        }
+    }
+
     /// True for the codes whose text is a date pattern.
-    public var isDatePattern: Bool { self == .dateFormat || self == .dayMonthFormat }
+    public var isDatePattern: Bool {
+        self == .dateFormat || self == .dayMonthFormat || self == .dayMonthTimeFormat
+    }
+
+    /// True for the codes whose text stands between two others.
+    public var isSeparator: Bool { self == .detailSeparator || self == .nameSeparator }
 
     /// The label code of an ownership agreement template, when it has one.
     public static func template(_ templateID: String) -> GroupMessageCode? {
@@ -112,6 +145,11 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .roleGivenBy: return "given by {names}"
         case .identityShort: return "identity …{suffix}"
         case .holderUnknown: return "unknown"
+        case .roleStatusActive: return "active"
+        case .roleStatusRevoked: return "revoked"
+        case .rolesCountOne: return "1 active"
+        case .rolesCountMany: return "{count} active"
+        case .rolesCountWithRevoked: return "{active}, {count} revoked"
         case .proposalTitleRoleIssue: return "Give role"
         case .proposalTitleRoleRevoke: return "Revoke role"
         case .proposalTitlePolicyAmend: return "Change policy"
@@ -133,6 +171,9 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
             return "Rule \"{rule}\" needs {requires}. You approve with a passkey, and the vault signs."
         case .dateFormat: return "yyyy-MM-dd"
         case .dayMonthFormat: return "MM-dd"
+        case .dayMonthTimeFormat: return "MM-dd HH:mm"
+        case .detailSeparator: return " · "
+        case .nameSeparator: return ", "
         }
     }
 }
@@ -147,6 +188,10 @@ public enum GroupMessageTableError: Error, Equatable, Sendable {
     /// A `{` or `}` that is not part of a placeholder the code has.
     case unknownPlaceholder(GroupMessageCode)
     case invalidDatePattern(GroupMessageCode)
+    /// The sentence leaves out a `{name}` its code must use.
+    case missingPlaceholder(GroupMessageCode)
+    /// A software-key note too short to tell anybody anything.
+    case sentenceTooShort(GroupMessageCode)
 
     public var reasonCode: String {
         switch self {
@@ -156,6 +201,8 @@ public enum GroupMessageTableError: Error, Equatable, Sendable {
         case .unprintableCharacter: return "unprintable_character"
         case .unknownPlaceholder: return "unknown_placeholder"
         case .invalidDatePattern: return "invalid_date_pattern"
+        case .missingPlaceholder: return "missing_placeholder"
+        case .sentenceTooShort: return "sentence_too_short"
         }
     }
 }
@@ -165,7 +212,12 @@ public enum GroupMessageTableError: Error, Equatable, Sendable {
 ///
 /// On the wire it is one JSON object, code to sentence. Decoding validates.
 public struct GroupMessageTable: Equatable, Sendable, Codable {
+    /// In Unicode scalars (code points).
     public static let maximumSentenceLength = 400
+    public static let maximumSeparatorLength = 8
+    /// The software-key note holds at least this many letters. That does not
+    /// make it true; it keeps a group from wording it as a full stop.
+    public static let minimumKeyNoteLetters = 8
     /// The table CellBase ships: every code in neutral English.
     public static let neutralEnglish = GroupMessageTable()
 
@@ -249,23 +301,43 @@ public struct GroupMessageTable: Equatable, Sendable, Codable {
     }
 
     private static func validate(_ sentence: String, for code: GroupMessageCode) throws {
+        if code.isSeparator {
+            // White space is what most separators are made of.
+            guard sentence.isEmpty == false else {
+                throw GroupMessageTableError.emptySentence(code)
+            }
+            guard GroupNameRules.length(sentence) <= maximumSeparatorLength else {
+                throw GroupMessageTableError.sentenceTooLong(code)
+            }
+            guard GroupNameRules.hasUnprintable(sentence) == false else {
+                throw GroupMessageTableError.unprintableCharacter(code)
+            }
+            guard sentence.contains("{") == false, sentence.contains("}") == false else {
+                throw GroupMessageTableError.unknownPlaceholder(code)
+            }
+            return
+        }
         guard sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
             throw GroupMessageTableError.emptySentence(code)
         }
-        guard sentence.count <= maximumSentenceLength else {
+        guard GroupNameRules.length(sentence) <= maximumSentenceLength else {
             throw GroupMessageTableError.sentenceTooLong(code)
         }
-        guard GroupNameRules.hasUnprintable(sentence) == false else {
+        guard GroupNameRules.hasUnprintableInDisplayText(sentence) == false else {
             throw GroupMessageTableError.unprintableCharacter(code)
         }
         if code.isDatePattern {
-            let allowed = Set("dMy.-/ ")
-            guard sentence.allSatisfy(allowed.contains), sentence.contains("d"), sentence.contains("M") else {
+            let withTime = code == .dayMonthTimeFormat
+            let allowed = Set(withTime ? "dMy.-/ Hm:" : "dMy.-/ ")
+            let needed: [Character] = withTime ? ["d", "M", "H", "m"] : ["d", "M"]
+            guard sentence.unicodeScalars.allSatisfy({ allowed.contains(Character($0)) }),
+                  needed.allSatisfy(sentence.contains) else {
                 throw GroupMessageTableError.invalidDatePattern(code)
             }
             return
         }
         let allowed = code.placeholders
+        var used = Set<String>()
         for part in parts(of: sentence) {
             switch part {
             case .text:
@@ -274,8 +346,18 @@ public struct GroupMessageTable: Equatable, Sendable, Codable {
                 guard allowed.contains(name) else {
                     throw GroupMessageTableError.unknownPlaceholder(code)
                 }
+                used.insert(name)
             case .stray:
                 throw GroupMessageTableError.unknownPlaceholder(code)
+            }
+        }
+        guard code.requiredPlaceholders.isSubset(of: used) else {
+            throw GroupMessageTableError.missingPlaceholder(code)
+        }
+        if code == .keyNoteSoftware {
+            let letters = sentence.unicodeScalars.filter { $0.properties.isAlphabetic }.count
+            guard letters >= minimumKeyNoteLetters else {
+                throw GroupMessageTableError.sentenceTooShort(code)
             }
         }
     }
