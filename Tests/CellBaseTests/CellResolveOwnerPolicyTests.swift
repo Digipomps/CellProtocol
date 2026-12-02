@@ -4,6 +4,11 @@
 import XCTest
 @_spi(Testing) @testable import CellBase
 import Foundation
+#if canImport(Combine)
+import Combine
+#else
+import OpenCombine
+#endif
 
 /// The owner policy is stored on the named resolve. `.strict` must never
 /// create an identity, never replace the owner and never unregister or delete
@@ -255,6 +260,289 @@ final class CellResolveOwnerPolicyTests: XCTestCase {
         }
     }
 
+    // MARK: - Strict comparison: signing key, cell type, unreadable owner
+
+    func testStrictRefusesLiveCellWithOwnerUUIDButAnotherSigningKey() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        let (owner, _) = try await makeOwnerAndOther(prefix: "live-rekeyed")
+        let twin = try await makeRekeyedTwin(of: owner)
+        let name = "LiveRekeyed-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: name,
+            cellScope: .scaffoldUnique,
+            identityDomain: "live-rekeyed-owner",
+            owner: owner,
+            type: GeneralCell.self
+        )
+        let drifted = await GeneralCell(owner: twin)
+        drifted.cellScope = .scaffoldUnique
+        try await resolver.registerNamedEmitCell(name: name, emitCell: drifted, scope: .scaffoldUnique, identity: twin)
+
+        await assertOwnerMismatch(resolver, reference: name, name: name, requester: owner,
+                                  "Same owner UUID with another signing key is not the resolve owner")
+        let mappedUUID = await resolver.cellUUID(for: name)
+        XCTAssertEqual(mappedUUID, drifted.uuid)
+    }
+
+    func testStrictRefusesStoredCellWithOwnerUUIDButAnotherSigningKey() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        resolver.tcUtility = TypedCellUtility(storage: OwnerPolicyTestCellStorage())
+        let (owner, _) = try await makeOwnerAndOther(prefix: "stored-rekeyed")
+        let twin = try await makeRekeyedTwin(of: owner)
+        let name = "StoredRekeyed-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: name,
+            cellScope: .scaffoldUnique,
+            persistency: .persistant,
+            identityDomain: "stored-rekeyed-owner",
+            owner: owner,
+            type: GeneralCell.self
+        )
+        let stored = try await makeStoredDriftedCell(named: name, owner: twin, resolver: resolver)
+
+        await assertOwnerMismatch(resolver, reference: name, name: name, requester: owner,
+                                  "A stored cell with the owner UUID and another signing key must be refused")
+        for file in stored.files {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+        let mappedUUID = await resolver.cellUUID(for: name)
+        XCTAssertEqual(mappedUUID, stored.cell.uuid)
+    }
+
+    func testStrictRefusesLiveCellThatIsNotAGeneralCell() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        let (owner, other) = try await makeOwnerAndOther(prefix: "live-foreign-type")
+        let name = "LiveForeignType-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: name,
+            cellScope: .scaffoldUnique,
+            identityDomain: "live-foreign-type-owner",
+            owner: owner,
+            type: GeneralCell.self
+        )
+        let drifted = TestEmitCell(owner: other, uuid: UUID().uuidString)
+        drifted.cellScope = .scaffoldUnique
+        try await resolver.registerNamedEmitCell(name: name, emitCell: drifted, scope: .scaffoldUnique, identity: other)
+
+        await assertOwnerMismatch(resolver, reference: name, name: name, requester: owner,
+                                  "The owner of a cell that is not a GeneralCell must be compared too")
+        let mappedUUID = await resolver.cellUUID(for: name)
+        XCTAssertEqual(mappedUUID, drifted.uuid)
+    }
+
+    func testStrictRefusesLiveCellWhoseOwnerCannotBeRead() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        let (owner, _) = try await makeOwnerAndOther(prefix: "live-unreadable")
+        let name = "LiveUnreadable-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: name,
+            cellScope: .scaffoldUnique,
+            identityDomain: "live-unreadable-owner",
+            owner: owner,
+            type: GeneralCell.self
+        )
+        // Even a cell that would report the right owner is refused when the
+        // owner cannot be read: strict does not guess.
+        let unreadable = OwnerPolicyUnreadableOwnerCell(wrapping: TestEmitCell(owner: owner, uuid: UUID().uuidString))
+        try await resolver.registerNamedEmitCell(name: name, emitCell: unreadable, scope: .scaffoldUnique, identity: owner)
+
+        await assertOwnerMismatch(resolver, reference: name, name: name, requester: owner,
+                                  "An unreadable owner must fail closed under strict")
+    }
+
+    func testStrictServesMatchingCellsOfAnyTypeByNameAndUUID() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        resolver.tcUtility = TypedCellUtility(storage: OwnerPolicyTestCellStorage())
+        let (owner, _) = try await makeOwnerAndOther(prefix: "strict-match")
+
+        let liveName = "StrictMatchLive-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: liveName,
+            cellScope: .scaffoldUnique,
+            identityDomain: "strict-match-owner",
+            owner: owner,
+            type: GeneralCell.self
+        )
+        let liveCell = TestEmitCell(owner: owner, uuid: UUID().uuidString)
+        liveCell.cellScope = .scaffoldUnique
+        try await resolver.registerNamedEmitCell(name: liveName, emitCell: liveCell, scope: .scaffoldUnique, identity: owner)
+        let liveByName = try await resolver.cellAtEndpoint(endpoint: "cell:///\(liveName)", requester: owner)
+        XCTAssertEqual(liveByName.uuid, liveCell.uuid)
+        let liveByUUID = try await resolver.cellAtEndpoint(endpoint: "cell:///\(liveCell.uuid)", requester: owner)
+        XCTAssertEqual(liveByUUID.uuid, liveCell.uuid)
+
+        let storedName = "StrictMatchStored-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: storedName,
+            cellScope: .scaffoldUnique,
+            persistency: .persistant,
+            identityDomain: "strict-match-owner",
+            owner: owner,
+            type: GeneralCell.self
+        )
+        let stored = try await makeStoredDriftedCell(named: storedName, owner: owner, resolver: resolver)
+        let storedByUUID = try await resolver.cellAtEndpoint(endpoint: "cell:///\(stored.cell.uuid)", requester: owner)
+        XCTAssertEqual(storedByUUID.uuid, stored.cell.uuid)
+        await resolver.auditor.evictCellInstance(uuid: stored.cell.uuid)
+        let storedByName = try await resolver.cellAtEndpoint(endpoint: "cell:///\(storedName)", requester: owner)
+        XCTAssertEqual(storedByName.uuid, stored.cell.uuid)
+    }
+
+    func testStrictRegistrationRefusesAnOwnerWithoutSigningKey() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        let keyless = Identity(UUID().uuidString, displayName: "keyless", identityVault: nil)
+        let name = "StrictKeyless-\(UUID().uuidString)"
+
+        do {
+            try await resolver.addCellResolve(
+                name: name,
+                cellScope: .scaffoldUnique,
+                identityDomain: "strict-keyless",
+                owner: keyless,
+                type: GeneralCell.self
+            )
+            XCTFail("A strict resolve needs an owner whose signing key can be compared")
+        } catch let error as CellResolveOwnerPolicyError {
+            XCTAssertEqual(error, .ownerSigningKeyMissing(identityDomain: "strict-keyless"))
+        }
+        let storedPolicy = await resolver.resolveOwnerPolicy(named: name)
+        XCTAssertNil(storedPolicy)
+
+        // The default policy keeps accepting such an owner.
+        try await resolver.addCellResolve(
+            name: name,
+            cellScope: .scaffoldUnique,
+            identityDomain: "strict-keyless",
+            owner: keyless,
+            ownerPolicy: .vaultManaged,
+            type: GeneralCell.self
+        )
+    }
+
+    // MARK: - Strict refusal when the cell is addressed by its UUID
+
+    func testStrictRefusesLiveCellAddressedByUUID() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        let (owner, other) = try await makeOwnerAndOther(prefix: "live-uuid")
+        let name = "LiveByUUID-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: name,
+            cellScope: .scaffoldUnique,
+            identityDomain: "live-uuid-owner",
+            lifecyclePolicy: CellLifecyclePolicy(memoryTTL: 3600),
+            owner: owner,
+            type: GeneralCell.self
+        )
+        let drifted = await GeneralCell(owner: other)
+        drifted.cellScope = .scaffoldUnique
+        try await resolver.auditor.registerReference(drifted, endpoint: name)
+
+        await assertOwnerMismatch(resolver, reference: drifted.uuid, name: name, requester: owner,
+                                  "A live cell refused by name must be refused by UUID too")
+        let tracking = await resolver.legacyLifecycleTrackingStateForTesting(uuid: drifted.uuid)
+        XCTAssertFalse(tracking.memory, "A refused cell must not be lifecycle-tracked under the strict resolve")
+        let live = await resolver.auditor.loadCellInstance(forUUID: drifted.uuid)
+        XCTAssertEqual(live?.uuid, drifted.uuid, "The refused live cell is left alone")
+    }
+
+    func testStrictRefusesStoredCellAddressedByUUID() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        resolver.tcUtility = TypedCellUtility(storage: OwnerPolicyTestCellStorage())
+        let (owner, other) = try await makeOwnerAndOther(prefix: "stored-uuid")
+        let name = "StoredByUUID-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: name,
+            cellScope: .scaffoldUnique,
+            persistency: .persistant,
+            identityDomain: "stored-uuid-owner",
+            owner: owner,
+            type: GeneralCell.self
+        )
+        let stored = try await makeStoredDriftedCell(named: name, owner: other, resolver: resolver)
+
+        // By name first, then by UUID: the refusal by name must not leave
+        // anything behind that the UUID lookup could pick up.
+        await assertOwnerMismatch(resolver, reference: name, name: name, requester: owner,
+                                  "A stored cell owned by someone else must be refused by name")
+        await assertOwnerMismatch(resolver, reference: stored.cell.uuid, name: name, requester: owner,
+                                  "A stored cell refused by name must be refused by UUID too")
+        let live = await resolver.auditor.loadCellInstance(forUUID: stored.cell.uuid)
+        XCTAssertNil(live, "The refused cell must not be registered")
+        for file in stored.files {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    // MARK: - Strict stored refusal leaves no trace
+
+    func testStrictStoredRefusalRunsNoReadinessAndArmsNoLifecycle() async throws {
+        let resolver = CellResolver.sharedInstance
+        await resolver.resetRuntimeStateForTesting()
+        resolver.tcUtility = TypedCellUtility(storage: OwnerPolicyTestCellStorage())
+        let (owner, other) = try await makeOwnerAndOther(prefix: "stored-trace")
+        let name = "StoredTrace-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: name,
+            cellScope: .scaffoldUnique,
+            persistency: .persistant,
+            identityDomain: "stored-trace-owner",
+            lifecyclePolicy: CellLifecyclePolicy(
+                memoryTTL: 3600,
+                persistedDataTTL: 3600,
+                persistedDataExpiryAction: .deletePersistedData
+            ),
+            owner: owner,
+            type: OwnerPolicyBindingCountingCell.self
+        )
+        let foreign = await OwnerPolicyBindingCountingCell(owner: other)
+        let stored = try await makeStoredDriftedCell(named: name, owner: other, resolver: resolver, cell: foreign)
+        let installsBefore = OwnerPolicyBindingCountingCell.installs.value(for: foreign.uuid)
+        XCTAssertEqual(installsBefore, 0, "The fixture must not be runtime-ready before the lookup")
+
+        for reference in [name, stored.cell.uuid, name] {
+            await assertOwnerMismatch(resolver, reference: reference, name: name, requester: owner,
+                                      "A stored cell owned by someone else must be refused (\(reference))")
+        }
+
+        let installsAfter = OwnerPolicyBindingCountingCell.installs.value(for: foreign.uuid)
+        XCTAssertEqual(installsAfter, 0, "A refused cell must not be made runtime-ready")
+        let tracking = await resolver.legacyLifecycleTrackingStateForTesting(uuid: foreign.uuid)
+        XCTAssertFalse(tracking.persisted, "A refused cell must not get a persisted-data TTL that could delete it")
+        XCTAssertFalse(tracking.memory, "A refused cell must not be lifecycle-tracked")
+        let live = await resolver.auditor.loadCellInstance(forUUID: foreign.uuid)
+        XCTAssertNil(live, "A refused cell must never be registered as an instance")
+        for file in stored.files {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+
+        // The same fixture is made ready and tracked when the owner matches,
+        // so the assertions above are not vacuous.
+        let matchingName = "StoredTraceMatch-\(UUID().uuidString)"
+        try await resolver.addCellResolve(
+            name: matchingName,
+            cellScope: .scaffoldUnique,
+            persistency: .persistant,
+            identityDomain: "stored-trace-owner",
+            lifecyclePolicy: CellLifecyclePolicy(persistedDataTTL: 3600),
+            owner: owner,
+            type: GeneralCell.self
+        )
+        let matching = await OwnerPolicyBindingCountingCell(owner: owner)
+        _ = try await makeStoredDriftedCell(named: matchingName, owner: owner, resolver: resolver, cell: matching)
+        _ = try await resolver.cellAtEndpoint(endpoint: "cell:///\(matchingName)", requester: owner)
+        XCTAssertEqual(OwnerPolicyBindingCountingCell.installs.value(for: matching.uuid), 1)
+        let matchingTracking = await resolver.legacyLifecycleTrackingStateForTesting(uuid: matching.uuid)
+        XCTAssertTrue(matchingTracking.persisted)
+    }
+
     // MARK: - Site 4: refresh from the current vault
 
     func testRefreshFromCurrentVaultLeavesStrictResolvesAlone() async throws {
@@ -334,9 +622,15 @@ final class CellResolveOwnerPolicyTests: XCTestCase {
     private func makeStoredDriftedCell(
         named name: String,
         owner: Identity,
-        resolver: CellResolver
+        resolver: CellResolver,
+        cell preparedCell: GeneralCell? = nil
     ) async throws -> (cell: GeneralCell, files: [URL]) {
-        let cell = await GeneralCell(owner: owner)
+        let cell: GeneralCell
+        if let preparedCell {
+            cell = preparedCell
+        } else {
+            cell = await GeneralCell(owner: owner)
+        }
         cell.cellScope = .scaffoldUnique
         cell.persistancy = .persistant
 
@@ -358,11 +652,114 @@ final class CellResolveOwnerPolicyTests: XCTestCase {
         CellBase.documentRootPath = root.path
         CellBase.typedCellUtility = OwnerPolicyFixedCellUtility(cell: cell)
 
-        try await resolver.registerNamedEmitCell(name: name, emitCell: cell, scope: .scaffoldUnique, identity: owner)
+        // Only the name mapping is installed, straight in the auditor: the
+        // cell is not made runtime-ready and not lifecycle-tracked here, so
+        // a test can tell whether a later lookup does either.
+        try await resolver.auditor.registerReference(cell, endpoint: name)
         await resolver.auditor.evictCellInstance(uuid: cell.uuid)
         let live = await resolver.auditor.loadCellInstance(forEndpoint: name)
         XCTAssertNil(live)
         return (cell, files)
+    }
+
+    /// An identity with `identity`'s UUID and a different signing key.
+    private func makeRekeyedTwin(of identity: Identity) async throws -> Identity {
+        let otherVault = MockIdentityVault()
+        var twin = Identity(identity.uuid, displayName: "rekeyed-twin", identityVault: nil)
+        await otherVault.addIdentity(identity: &twin, for: "rekeyed-twin")
+        XCTAssertEqual(twin.uuid, identity.uuid)
+        let twinFingerprint = try XCTUnwrap(twin.signingPublicKeyFingerprint)
+        XCTAssertNotEqual(twinFingerprint, identity.signingPublicKeyFingerprint)
+        return twin
+    }
+
+    private func assertOwnerMismatch(
+        _ resolver: CellResolver,
+        reference: String,
+        name: String,
+        requester: Identity,
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        do {
+            _ = try await resolver.cellAtEndpoint(endpoint: "cell:///\(reference)", requester: requester)
+            XCTFail(message, file: file, line: line)
+        } catch let error as CellResolveOwnerPolicyError {
+            XCTAssertEqual(error, .ownerMismatch(endpoint: name), file: file, line: line)
+        } catch {
+            XCTFail("\(message): unexpected error \(error)", file: file, line: line)
+        }
+    }
+}
+
+/// Counts runtime-binding installation per cell UUID.
+private final class OwnerPolicyInstallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+
+    func increment(for uuid: String) {
+        lock.lock()
+        counts[uuid, default: 0] += 1
+        lock.unlock()
+    }
+
+    func value(for uuid: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts[uuid] ?? 0
+    }
+}
+
+private final class OwnerPolicyBindingCountingCell: GeneralCell {
+    static let installs = OwnerPolicyInstallCounter()
+
+    override func installCellRuntimeBindingsForAccess() async throws {
+        Self.installs.increment(for: uuid)
+    }
+}
+
+/// A cell that is not a `GeneralCell` and whose owner cannot be read.
+private final class OwnerPolicyUnreadableOwnerCell: Emit {
+    enum OwnerError: Error {
+        case unreadable
+    }
+
+    private let wrapped: TestEmitCell
+
+    init(wrapping wrapped: TestEmitCell) {
+        self.wrapped = wrapped
+        wrapped.cellScope = .scaffoldUnique
+    }
+
+    var uuid: String { wrapped.uuid }
+    var identityDomain: String { wrapped.identityDomain }
+    var agreementTemplate: Agreement {
+        get { wrapped.agreementTemplate }
+        set { wrapped.agreementTemplate = newValue }
+    }
+    var cellScope: CellUsageScope {
+        get { wrapped.cellScope }
+        set { wrapped.cellScope = newValue }
+    }
+    var persistancy: Persistancy {
+        get { wrapped.persistancy }
+        set { wrapped.persistancy = newValue }
+    }
+
+    func flow(requester: Identity) async throws -> AnyPublisher<FlowElement, Error> {
+        try await wrapped.flow(requester: requester)
+    }
+    func admit(context: ConnectContext) async -> ConnectState { await wrapped.admit(context: context) }
+    func close(requester: Identity) { wrapped.close(requester: requester) }
+    func addAgreement(_ contract: Agreement, for identity: Identity) async throws -> AgreementState {
+        try await wrapped.addAgreement(contract, for: identity)
+    }
+    func advertise(for requester: Identity) async throws -> AnyCell { await wrapped.advertise(for: requester) }
+    func state(requester: Identity) async throws -> ValueType { try await wrapped.state(requester: requester) }
+    func getOwner(requester: Identity) async throws -> Identity { throw OwnerError.unreadable }
+    func getEmitterWithUUID(_ uuid: String, requester: Identity) async -> Emit? {
+        uuid == self.uuid ? self : nil
     }
 }
 
