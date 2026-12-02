@@ -104,7 +104,8 @@ jobs:
             SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases ValueTypeEquatableTests EntityAuthorityReplicaStoreTests FlowPlacementTests \
             FlowPlacementRunnerTests IdentityLinkClientTests \
             GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests \
-            PersistedCellTypeRegistrationTests TrustedIssuerCellTests TrustedIssuerPersistenceTests; do
+            PersistedCellTypeRegistrationTests TrustedIssuerCellTests TrustedIssuerPersistenceTests \
+            CredentialStatusHighWaterMarkTests; do
             cp "Tests/CellBaseTests/${suite}.swift" "${gate_root}/Tests/DeviceIngressLinuxTests/"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \
