@@ -71,8 +71,12 @@ public enum OwnershipAgreementError: Error, Equatable, Sendable {
 }
 
 public struct OwnershipAgreement: Codable, Equatable, Sendable {
-    public static let rolesRuleID = "roller"
-    public static let governanceRuleID = "styring"
+    /// The rule that decides role issue and revocation. An id, never shown:
+    /// a surface says it through `GroupMessageCode.ruleRoles`.
+    public static let rolesRuleID = "roles"
+    /// The rule that decides owners and policy amendments. An id, never
+    /// shown: a surface says it through `GroupMessageCode.ruleGovernance`.
+    public static let governanceRuleID = "governance"
     /// Evidence kind that records which template built a policy version.
     public static let evidenceKind = "ownershipAgreement"
 

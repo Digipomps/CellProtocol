@@ -332,7 +332,7 @@ extension GroupEntityCell {
             if let rule = Self.rule(for: proposal.actionClass, in: ledger.policy) {
                 let requires = Self.requirementText(ruleID: rule.ruleID, in: ledger.policy, messages)
                 ruleText = messages.sentence(.proposalRule, [
-                    "rule": rule.ruleID,
+                    "rule": messages.ruleName(rule.ruleID),
                     "requires": requires.text,
                     "approved": String(approved),
                 ]) + " " + ruleText

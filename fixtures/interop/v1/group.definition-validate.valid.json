@@ -77,7 +77,7 @@
   "related" : {
     "custodianContext" : "entity:interop-group:custodian",
     "definitionHashBase64" : "5ScTiru4jyheJJ9NmYykr9+bX5djFdD9xSL0K922X44=",
-    "expectedSealHashBase64" : "aQzcRrDFQqcSC2W\/2OoOTLa7CMOzNsCCx6vihAyjkv8=",
+    "expectedSealHashBase64" : "cLqW6Fg2PO+DJsCIuRcNH144Dv63xsIjRAHAmQnGQvk=",
     "foldedDisplayName" : "interop group (test)",
     "groupEndpoint" : "cell:\/\/\/InteropGroup",
     "ownerContext" : "entity:interop-group",

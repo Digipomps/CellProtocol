@@ -57,7 +57,7 @@
   },
   "related" : {
     "definitionHashBase64" : "uYrNGh2Hp4Dq3TO32OX4bMa8TPkx\/bKlZoKb4EB9SWc=",
-    "expectedSealHashBase64" : "aQzcRrDFQqcSC2W\/2OoOTLa7CMOzNsCCx6vihAyjkv8=",
+    "expectedSealHashBase64" : "cLqW6Fg2PO+DJsCIuRcNH144Dv63xsIjRAHAmQnGQvk=",
     "groupEndpoint" : "cell:\/\/\/Group-interop-group",
     "vaultEndpoint" : "cell:\/\/\/GroupVault-interop-group"
   },

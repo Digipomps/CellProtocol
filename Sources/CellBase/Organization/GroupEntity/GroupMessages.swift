@@ -54,6 +54,11 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case proposalTitleCatalogue = "proposal.title.role-catalogue"
     case proposalExpires = "proposal.expires"
     case proposalRule = "proposal.rule"
+    /// Not a sentence: the name a surface gives the roles rule, said as
+    /// `{rule}`. The rule id itself is never shown.
+    case ruleRoles = "rule.roles"
+    /// Not a sentence: the name a surface gives the governance rule.
+    case ruleGovernance = "rule.governance"
 
     /// What a closed catalogue proposal says it applies: the role ids.
     case catalogueSummary = "catalogue.summary"
@@ -182,6 +187,16 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// True for the codes whose text stands between two others.
     public var isSeparator: Bool { self == .detailSeparator || self == .nameSeparator }
 
+    /// The code that names a rule of an ownership agreement, when it is one
+    /// of the two rules the agreement builds.
+    public static func rule(_ ruleID: String) -> GroupMessageCode? {
+        switch ruleID {
+        case OwnershipAgreement.rolesRuleID: return .ruleRoles
+        case OwnershipAgreement.governanceRuleID: return .ruleGovernance
+        default: return nil
+        }
+    }
+
     /// The label code of an ownership agreement template, when it has one.
     public static func template(_ templateID: String) -> GroupMessageCode? {
         GroupMessageCode(rawValue: "agreement.template." + templateID)
@@ -224,6 +239,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .catalogueSummaryOpen: return "Role catalogue: any role"
         case .proposalExpires: return "Expires {date}."
         case .proposalRule: return "Rule \"{rule}\" needs {requires}. {approved} approved."
+        case .ruleRoles: return "roles"
+        case .ruleGovernance: return "governance"
         case .journalCreated: return "Proposal: {summary}"
         case .journalApproved: return "Approved by {actor}: {summary}"
         case .journalRejected: return "Rejected by {actor}: {summary}"
@@ -347,6 +364,12 @@ public struct GroupMessageTable: Equatable, Sendable, Codable {
             return pattern(for: .dateFormat).lowercased()
         }
         return code.neutralEnglish
+    }
+
+    /// What a surface calls the rule `ruleID`: the group's word for one of
+    /// the two agreement rules, or the id of any other rule as it is.
+    public func ruleName(_ ruleID: String) -> String {
+        GroupMessageCode.rule(ruleID).map { sentence($0) } ?? ruleID
     }
 
     /// The sentence for `code`. Each `{name}` the code has is replaced by its
