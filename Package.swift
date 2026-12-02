@@ -14,6 +14,8 @@ let package = Package(
     products: [
         // Products define the executables and libraries a package produces, and make them visible to other packages.
         .library(name: "CellBase", targets: ["CellBase"]),
+        // Test doubles for packages that test against CellBase. Not for production targets.
+        .library(name: "CellBaseTestSupport", targets: ["CellBaseTestSupport"]),
         .library(name: "CellNearby", targets: ["CellNearby"]),
         .library(name: "CombineHelpers", targets: ["CombineHelpers"]),
         .library(name: "CodableHelpers", targets: ["CodableHelpers"]),
@@ -70,6 +72,11 @@ let package = Package(
                 .target(name: "CombineHelpers"),
                 .target(name: "CodableHelpers"),
                 .target(name: "KeyPathResolver"),
+            ]),
+        .target(
+            name: "CellBaseTestSupport",
+            dependencies: [
+                .target(name: "CellBase"),
             ]),
         .target(name: "CellApple",
                 dependencies: [
@@ -159,6 +166,7 @@ let package = Package(
             name: "CellBaseTests",
             dependencies: [
                 "CellBase",
+                .target(name: "CellBaseTestSupport"),
                 .target(name: "CodableHelpers"),
                 .target(name: "HavenPerspectiveSchemas"),
                 .target(name: "PurposeInterestBenchmarkSupport"),
