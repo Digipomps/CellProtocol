@@ -522,6 +522,14 @@ extension GroupEntityHost {
             if case .unbound(let code, _) = await group.binding() {
                 return .refused(code)
             }
+            // What the cell read from its own file answers too: a log that
+            // does not decode, that is another group's, or that the vault or
+            // the catalogue does not bear out refuses the group here, as it
+            // refuses every call to the cell, and not only once a call has
+            // reached it.
+            if case .refused(let code) = group.phase(await group.startedView()) {
+                return .refused(code)
+            }
         }
         let phase = await cell.currentPhase()
         switch phase {

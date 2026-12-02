@@ -67,6 +67,20 @@ final class GroupStorageSwapTests: GroupHostStartTestCase {
         return report
     }
 
+    /// A new process on a group cell file that holds another group's log:
+    /// the report, and the host's status of A before any call has reached
+    /// A's group cell, already say `seal_not_expected`.
+    private func assertReportedBeforeAnyCall(
+        _ groups: TwoGroups,
+        swappedUUID: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        _ = try await assertOnlyARefused(groups, .sealNotExpected, swappedUUID: swappedUUID, file: file, line: line)
+        let status = await host.status(of: groups.a.definition.anchor)
+        XCTAssertEqual(status, .refused(.sealNotExpected), file: file, line: line)
+    }
+
     /// Puts A's own bytes back: a new process serves A again, with what A
     /// held before the swap.
     private func assertPutBackServes(
@@ -185,7 +199,7 @@ final class GroupStorageSwapTests: GroupHostStartTestCase {
         // A's group cell file with B's whole log: an intact chain whose
         // genesis names B's seal.
         try await rewriteStoredLog(of: a.group, to: logOfB)
-        _ = try await startNode(groups.both)
+        try await assertReportedBeforeAnyCall(groups, swappedUUID: a.group.uuid)
         try await assertGroupCellRefused(groups, .sealNotExpected)
         let kept = try await storedGroupCell(uuid: a.group.uuid).persistedLogData
         XCTAssertEqual(kept, logOfB, "the swapped log was rewritten")
@@ -199,7 +213,7 @@ final class GroupStorageSwapTests: GroupHostStartTestCase {
         XCTAssertTrue(foundingOfB.isIntact())
         let afterPutBack = await liveGroup(a.definition)
         try await rewriteStoredLog(of: try XCTUnwrap(afterPutBack), to: try JSONEncoder().encode(foundingOfB))
-        _ = try await startNode(groups.both)
+        try await assertReportedBeforeAnyCall(groups, swappedUUID: a.group.uuid)
         try await assertGroupCellRefused(groups, .sealNotExpected)
         try await assertPutBackServes(groups, uuid: a.group.uuid, original: original)
 
@@ -220,7 +234,7 @@ final class GroupStorageSwapTests: GroupHostStartTestCase {
         let foundGroup = await liveGroup(a.definition)
         let restored = try XCTUnwrap(foundGroup)
         try await rewriteStoredLog(of: restored, to: mixedBytes)
-        _ = try await startNode(groups.both)
+        try await assertReportedBeforeAnyCall(groups, swappedUUID: a.group.uuid)
         try await assertGroupCellRefused(groups, .sealNotExpected)
         try await assertPutBackServes(groups, uuid: a.group.uuid, original: original)
     }
