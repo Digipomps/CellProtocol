@@ -3,24 +3,44 @@
 
 import Foundation
 
-/// An Agreement condition: the requester holds a role of a group the
-/// consumer trusts, and the role is in force and not revoked on a fresh
-/// mirrored status list now.
+/// An Agreement condition: the requester holds a role of a group the node
+/// owner lists as trusted for the condition's trust context, and the role
+/// is in force and not revoked on a fresh mirrored status list now.
 ///
-/// It carries what the consumer trusts: the group's anchor, the issuer DID
-/// that signs for it, the role and, if wanted, the group's credential type.
-/// It reads the credential the requester presents from the requester's own
-/// identity, at `credentialKeypath` (`identity.<path>`), and runs
-/// `GroupCredentialStatusCheck` on it with the context's identity as the
-/// requester. Met only when the check answers `valid`; every other answer,
-/// a keypath that is not the requester's own, and an anchor that is not an
-/// anchor, is `.unresolved`. Unlike `ProvedClaimCondition` it compares the
-/// mirrored list's anchor with the trusted one, and needs no TrustedIssuers
-/// policy.
+/// It carries what the consumer relies on: the group's anchor, the issuer
+/// DID that signs for it, the role, if wanted the group's credential type,
+/// and the trust context (`trustContextID`) the node owner lists the group
+/// for with `trust.list`. It reads the credential the requester presents
+/// from the requester's own identity, at `credentialKeypath`
+/// (`identity.<path>`).
+///
+/// Two checks, both needed:
+/// 1. `GroupCredentialStatusCheck` with the context's identity as the
+///    requester: the group, issuer, subject, role, type, validity and the
+///    mirrored list's anchor and revocations.
+/// 2. Node trust: the node's TrustedIssuers (`cell:///TrustedIssuers` on
+///    the resolver that hosts the target cell) evaluates the credential
+///    for `trustContextID` and answers `trusted`. That holds only while the
+///    node owner lists the group's issuer DID for that context, with the
+///    context's policy. A consumer's own configuration therefore never
+///    makes a group trusted on a node whose owner has not listed it, and a
+///    delisting takes effect at the next evaluation. A target no resolver
+///    hosts, a resolver without TrustedIssuers, and any answer but
+///    `trusted` are `notTrustedByNode`.
+///
+/// Met only when both pass; every other answer, a keypath that is not the
+/// requester's own, an anchor that is not an anchor and a missing trust
+/// context is `.unresolved`. Unlike `ProvedClaimCondition` it also
+/// compares the mirrored list's anchor with the trusted one.
 ///
 /// A template that admits automatically on it admits for as long as the
 /// contract runs. A write that relies on the role checks again right
 /// before it, with `GroupCredentialStatusCheck.performIfValid`.
+///
+/// Encoded in an Agreement as condition type `groupRole`. The design's
+/// first draft listed "no new Agreement condition type" as a non-goal; this
+/// one is kept because it is the per-operation check consumers need, and
+/// it adds no trust of its own: it is bound to the node's TrustedIssuers.
 public struct GroupRoleCondition: Equatable, Codable, Condition {
     public var uuid: String
     public var name: String
@@ -35,6 +55,10 @@ public struct GroupRoleCondition: Equatable, Codable, Condition {
     /// Where the requester's credential is read: `identity.<path>` on the
     /// requester's own identity.
     public var credentialKeypath: String
+    /// The TrustedIssuers context the node owner lists the group for with
+    /// `trust.list`. Required: an Agreement that carries no context does not
+    /// decode.
+    public var trustContextID: String
 
     public init(
         name: String,
@@ -42,7 +66,8 @@ public struct GroupRoleCondition: Equatable, Codable, Condition {
         issuerDID: String,
         role: String,
         credentialType: String? = nil,
-        credentialKeypath: String
+        credentialKeypath: String,
+        trustContextID: String
     ) {
         self.uuid = UUID().uuidString
         self.name = name
@@ -51,15 +76,27 @@ public struct GroupRoleCondition: Equatable, Codable, Condition {
         self.role = role
         self.credentialType = credentialType
         self.credentialKeypath = credentialKeypath
+        self.trustContextID = trustContextID
     }
 
-    /// What the condition requires, or nil when it names no group, issuer,
-    /// role or keypath it can check.
+    /// Why the condition can never be met as written, as a fixed code, or
+    /// nil when it names a group, an issuer, a role, a keypath of the
+    /// requester's own and a trust context. A condition with a fault is no
+    /// authorization: a template does not admit automatically on it.
+    public var fault: GroupRoleConditionFault? {
+        guard (try? GroupAnchor(validating: organizationAnchorID)) != nil else { return .invalidAnchor }
+        guard issuerDID.hasPrefix("did:key:"), issuerDID.count > "did:key:".count else { return .issuerNotDIDKey }
+        guard role.isEmpty == false else { return .roleMissing }
+        guard credentialPath != nil else { return .keypathNotRequesters }
+        guard trustContextID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
+            return .trustContextMissing
+        }
+        return nil
+    }
+
+    /// What the condition requires, or nil when it has a `fault`.
     public var requirement: GroupRoleRequirement? {
-        guard let anchor = try? GroupAnchor(validating: organizationAnchorID),
-              issuerDID.hasPrefix("did:key:"),
-              role.isEmpty == false,
-              credentialPath != nil else {
+        guard fault == nil, let anchor = try? GroupAnchor(validating: organizationAnchorID) else {
             return nil
         }
         let type = credentialType?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -94,9 +131,57 @@ public struct GroupRoleCondition: Equatable, Codable, Condition {
             return GroupCredentialStatus(decision: .subjectMismatch, checkedAt: now)
         }
         let presented = try? await requester.get(keypath: path, requester: requester)
-        return await GroupCredentialStatusCheck.check(
+        let status = await GroupCredentialStatusCheck.check(
             presented, in: context, requirement: requirement, registry: registry, now: now)
+        guard status.isValid, let credential = GroupCredentialStatusCheck.credential(from: presented) else {
+            return status
+        }
+        guard await nodeTrusts(credential, requester: requester, context: context) else {
+            return GroupCredentialStatus(
+                decision: .notTrustedByNode, sequence: status.sequence, age: status.age,
+                credentialID: status.credentialID, checkedAt: status.checkedAt)
+        }
+        return status
+    }
+
+    /// True only when the TrustedIssuers of the node that hosts the target
+    /// cell evaluates `credential` as `trusted` for `trustContextID`, with
+    /// the condition's issuer DID as the issuer.
+    private func nodeTrusts(_ credential: VCClaim, requester: Identity, context: ConnectContext) async -> Bool {
+        let contextID = trustContextID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let target = (try? await context.target) as? GeneralCell,
+              let resolver = target.owningResolver,
+              let found = try? await resolver.cellAtEndpoint(
+                endpoint: TrustedIssuerEvaluationReceipt.verifierEndpoint, requester: requester),
+              let issuers = found as? TrustedIssuerCell,
+              let requesterDID = try? requester.did(),
+              let data = try? JSONEncoder().encode(credential),
+              let candidate = try? JSONDecoder().decode(Object.self, from: data) else {
+            return false
+        }
+        let answer = try? await issuers.set(keypath: "trustedIssuers.evaluate", value: .object([
+            "issuerId": .string(issuerDID),
+            "contextId": .string(contextID),
+            "requesterId": .string(requesterDID),
+            "candidateVc": .object(candidate),
+        ]), requester: requester)
+        guard case .object(let body)? = answer,
+              body["issuerId"] == .string(issuerDID), body["contextId"] == .string(contextID),
+              body["decision"] == .string("trusted") else {
+            return false
+        }
+        return true
     }
 
     public func resolve(context: ConnectContext) async {}
+}
+
+/// Why a `GroupRoleCondition` can never be met as written. The raw values
+/// are the verdicts of the `group.role-condition` interop fixtures.
+public enum GroupRoleConditionFault: String, Equatable, Sendable, CaseIterable {
+    case invalidAnchor = "invalid_anchor"
+    case issuerNotDIDKey = "issuer_not_did_key"
+    case roleMissing = "role_missing"
+    case keypathNotRequesters = "keypath_not_requesters"
+    case trustContextMissing = "trust_context_missing"
 }

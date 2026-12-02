@@ -1728,8 +1728,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             return credentialType.isEmpty == false && claimPath.isEmpty == false
         }
         if let groupRole = condition as? GroupRoleCondition {
-            // It names the group, the issuer, the role and where the
-            // requester's credential is read; one it cannot check is no
+            // It names the group, the issuer, the role, where the
+            // requester's credential is read and the trust context the node
+            // owner lists the group for; one it cannot check is no
             // authorization.
             return groupRole.requirement != nil
         }

@@ -90,7 +90,7 @@ func mirrorOverOwnTransport(
 func roleConditionForTemplate(_ template: Agreement, group: GroupTrustedIssuer) throws {
     try template.addCondition(GroupRoleCondition(
         name: "consumer.staff", anchor: group.anchor, issuerDID: group.issuerDID, role: "staff",
-        credentialKeypath: "identity.credentials.staff"))
+        credentialKeypath: "identity.credentials.staff", trustContextID: "consumer.staff"))
 }
 
 #if ATTEMPT_AUTHORITY_BYPASS

@@ -61,6 +61,11 @@ public enum GroupCredentialStatusDecision: String, Equatable, Sendable, CaseIter
     case roleMismatch
     /// The credential is not of the credential type the consumer requires.
     case credentialTypeMismatch
+    /// Only from `GroupRoleCondition`: the node's TrustedIssuers does not
+    /// trust the group's issuer for the condition's trust context. The node
+    /// owner has not listed it there, has delisted it, or the node has no
+    /// TrustedIssuers the condition can reach.
+    case notTrustedByNode
 }
 
 public struct GroupCredentialStatus: Equatable, Sendable {

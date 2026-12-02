@@ -13,8 +13,13 @@ something because a group gave them a role. Everything here is public API in
 
 - the group's anchor ID (`entity:<slug>`) and its issuer DID (the did:key of
   the group's custodian key), as the node owner listed them with `trust.list`
-  on the group directory;
-- the role the operation needs, and optionally the group's credential type.
+  on the group directory. A host need not derive the DID:
+  `GroupDefinition.issuerDID()` gives it from the definition alone, and
+  `GroupRegistrationReport.Group.issuerDID` names it for every group a start
+  registered and did not refuse;
+- the role the operation needs, and optionally the group's credential type;
+- for an Agreement condition, the TrustedIssuers context the node owner
+  lists the group for.
 
 ```swift
 let group = GroupTrustedIssuer(anchor: try GroupAnchor(validating: anchorID), issuerDID: issuerDID)
@@ -80,6 +85,7 @@ of these holds; each failure has its own decision:
 | `notYetValid` | issued later than now (beyond a 300 s clock allowance) |
 | `unknown` | no mirrored list for the issuer, or older than 600 s |
 | `revoked` | the mirrored list revokes it |
+| `notTrustedByNode` | only from `GroupRoleCondition`: the node's TrustedIssuers does not trust the issuer for the condition's context |
 
 ### Right before the write
 
@@ -124,24 +130,51 @@ waits for it, and is in force for the next check.
 ### Inside an Agreement condition
 
 `GroupRoleCondition` is the condition an Agreement template carries. It
-holds the trusted anchor, issuer DID, role and optional credential type, and
-the keypath under the requester's own identity where the presented
-credential is read:
+holds the trusted anchor, issuer DID, role and optional credential type, the
+keypath under the requester's own identity where the presented credential
+is read, and the TrustedIssuers context the node owner lists the group for:
 
 ```swift
 let condition = GroupRoleCondition(
     name: "house.staff", anchor: group.anchor, issuerDID: group.issuerDID,
     role: "staff", credentialType: groupCredentialType,
-    credentialKeypath: "identity.credentials.house_staff")
+    credentialKeypath: "identity.credentials.house_staff",
+    trustContextID: "house.staff")
 try template.addCondition(condition)
 ```
 
-It runs the same check with the context's identity as the requester, and is
-`.met` only when the answer is `valid`; `status(context:)` gives the reason.
-Unlike `ProvedClaimCondition`, it compares the mirrored list's anchor with
-the trusted one and needs no TrustedIssuers policy. A template with
-`.automaticWhenConditionsMet` admits on it. It is encoded in the Agreement
-as condition type `groupRole`.
+It is `.met` only when both of these pass; `status(context:)` gives the
+reason:
+
+1. the same check as above, with the context's identity as the requester
+   (which also compares the mirrored list's anchor with the trusted one);
+2. the node's trust: the TrustedIssuers of the node whose resolver hosts the
+   target cell (`cell:///TrustedIssuers`) evaluates the presented credential
+   for `trustContextID` and answers `trusted`. That holds only while the node
+   owner lists the group's issuer for that context with `trust.list`, under
+   the policy `trust.list` wrote (credential type, claim path, expected
+   value, revocation check).
+
+The consumer's configuration alone therefore trusts nothing: an unlisted
+group, a group listed only for another context, and a group the node owner
+delisted are refused with `notTrustedByNode`, and so is every evaluation
+when the target cell has no hosting resolver or that resolver has no
+TrustedIssuers (fail closed). The role the condition names must be the one
+the context's policy expects.
+
+A template with `.automaticWhenConditionsMet` admits on it only when the
+condition is checkable: `fault` is nil, that is, an anchor, a did:key issuer,
+a role, a keypath under `identity.` and a non-empty trust context. It is
+encoded in the Agreement as condition type `groupRole`; an Agreement whose
+`groupRole` condition carries no `trustContextID` does not decode. The
+interop fixtures `group.role-condition.*` hold a template that carries one,
+and the faults by code.
+
+The design listed "no new Agreement condition type" as a non-goal. This one
+is kept because it is the per-operation check consumers need, and it adds no
+trust of its own: it admits only a credential the node's TrustedIssuers
+trusts for the context, and on top of that refuses one whose mirrored list
+is another group's.
 
 An admission holds for as long as the contract runs; the re-check right
 before the write is still needed.
