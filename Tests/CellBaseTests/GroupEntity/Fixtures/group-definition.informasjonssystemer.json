@@ -90,6 +90,14 @@
     "new-role.preview-cohort": "{group} bekrefter at {who} er {role} i kullet {cohort}, gyldig til {date}. Beviset kan trekkes tilbake.",
     "new-role.rule": "Regel «{rule}» krever {requires}. Du godkjenner med passkey, og hvelvet signerer.",
     "format.date": "dd.MM.yyyy",
-    "format.day-month": "dd.MM"
+    "format.day-month": "dd.MM",
+    "format.day-month-time": "dd.MM HH:mm",
+    "role.status.active": "aktiv",
+    "role.status.revoked": "trukket",
+    "roles.count.one": "1 aktiv",
+    "roles.count.many": "{count} aktive",
+    "roles.count.with-revoked": "{active}, {count} trukket",
+    "separator.details": " · ",
+    "separator.names": ", "
   }
 }

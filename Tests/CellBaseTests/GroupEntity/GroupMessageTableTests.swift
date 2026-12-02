@@ -42,6 +42,16 @@ final class GroupMessageTableTests: XCTestCase {
         XCTAssertEqual(table.sentence(.journalApproved, ["actor": "Ada", "summary": "Role: student"]), "Approved by Ada: Role: student")
         XCTAssertEqual(table.sentence(.keyNoteSoftware), "Test key: the group key is held in software on this node.")
         XCTAssertEqual(table.sentence(.dateFormat), "yyyy-MM-dd")
+        XCTAssertEqual(table.sentence(.dayMonthTimeFormat), "MM-dd HH:mm")
+        XCTAssertEqual(table.sentence(.roleStatusActive), "active")
+        XCTAssertEqual(table.sentence(.roleStatusRevoked), "revoked")
+        XCTAssertEqual(table.sentence(.rolesCountOne), "1 active")
+        XCTAssertEqual(table.sentence(.rolesCountMany, ["count": "0"]), "0 active")
+        XCTAssertEqual(
+            table.sentence(.rolesCountWithRevoked, ["active": table.sentence(.rolesCountMany, ["count": "2"]), "count": "1"]),
+            "2 active, 1 revoked")
+        XCTAssertEqual(table.sentence(.detailSeparator), " · ")
+        XCTAssertEqual(table.sentence(.nameSeparator), ", ")
 
         // Each ownership agreement template has a label code.
         for template in OwnershipAgreement.templates {
@@ -118,13 +128,74 @@ final class GroupMessageTableTests: XCTestCase {
             XCTAssertEqual(refusal(["requires.count": text]), .unknownPlaceholder(.requiresCount), text)
         }
         XCTAssertNil(refusal(["requires.count": "{count}/{count}"]))
-        XCTAssertNil(refusal(["requires.count": "many"]), "a sentence need not use its placeholders")
+
+        // A sentence says what it is there to say: a group does not word
+        // away who gets which role, which rule decides, or how many.
+        XCTAssertEqual(refusal(["requires.count": "many"]), .missingPlaceholder(.requiresCount))
+        XCTAssertEqual(refusal(["new-role.preview": "Confirm routine renewal."]), .missingPlaceholder(.newRolePreview))
+        XCTAssertEqual(
+            refusal(["new-role.preview": "{group} confirms {who} until {date}."]), .missingPlaceholder(.newRolePreview), "no role")
+        XCTAssertEqual(
+            refusal(["new-role.preview-cohort": "{group}: {who} is {role} until {date}."]),
+            .missingPlaceholder(.newRolePreviewCohort), "no cohort")
+        XCTAssertEqual(refusal(["new-role.rule": "You approve with a passkey."]), .missingPlaceholder(.newRoleRule))
+        XCTAssertEqual(refusal(["proposal.rule": "Rule {rule} needs {requires}."]), .missingPlaceholder(.proposalRule))
+        XCTAssertEqual(refusal(["journal.approved": "Approved: {summary}"]), .missingPlaceholder(.journalApproved))
+        XCTAssertEqual(refusal(["policy.label": "Policy since {date}"]), .missingPlaceholder(.policyLabel))
+        // The group's own name is the one thing a preview may leave out.
+        XCTAssertNil(refusal(["new-role.preview": "We confirm that {who} is {role} until {date}."]))
+        XCTAssertNil(refusal(["new-role.preview-cohort": "We confirm that {who} is {role} in {cohort} until {date}."]))
+        for code in GroupMessageCode.allCases {
+            XCTAssertTrue(code.requiredPlaceholders.isSubset(of: code.placeholders), code.rawValue)
+            let optional = code.placeholders.subtracting(code.requiredPlaceholders)
+            XCTAssertTrue(optional.isEmpty || optional == ["group"], code.rawValue)
+        }
+        XCTAssertEqual(GroupMessageTableError.missingPlaceholder(.requiresCount).reasonCode, "missing_placeholder")
+
+        // A software key is not passed over with a full stop either (G12).
+        for text in [".", "-", "ok", "1234567890 !!!", "Test."] {
+            XCTAssertEqual(refusal(["key.note.software": text]), .sentenceTooShort(.keyNoteSoftware), text)
+        }
+        XCTAssertNil(refusal(["key.note.software": "Test key only."]))
+        XCTAssertNil(refusal(["requires.all": "all"]), "only the key note has a least length")
+        XCTAssertEqual(GroupMessageTableError.sentenceTooShort(.keyNoteSoftware).reasonCode, "sentence_too_short")
+
+        // Length is in code points: marks stacked on one letter count.
+        let stacked = "x" + String(repeating: "\u{0301}", count: GroupMessageTable.maximumSentenceLength)
+        XCTAssertEqual(stacked.count, 1)
+        XCTAssertEqual(refusal(["requires.one": stacked]), .sentenceTooLong(.requiresOne))
+        XCTAssertNil(refusal(["requires.one": String(stacked.unicodeScalars.dropLast().map(Character.init))]))
+
+        // A script that is written with joiners can word its sentences; what
+        // shows nothing, or is newer than every runtime knows, cannot be in one.
+        XCTAssertNil(refusal(["action.role": "\u{0645}\u{06CC}\u{200C}\u{062F}\u{0647}\u{062F}"]))
+        for text in ["\u{200C}first", "after \u{200D}space", "blank\u{3164}", "braille\u{2800}", "soft\u{00AD}hyphen", "new \u{1FADC}"] {
+            XCTAssertEqual(refusal(["requires.one": text]), .unprintableCharacter(.requiresOne), text.debugDescription)
+        }
+
+        // Separators are mostly white space, and short.
+        XCTAssertNil(refusal(["separator.details": " | ", "separator.names": " "]))
+        XCTAssertNil(refusal(["separator.names": "\u{3001}"]))
+        XCTAssertEqual(refusal(["separator.names": ""]), .emptySentence(.nameSeparator))
+        XCTAssertEqual(refusal(["separator.details": " \n "]), .unprintableCharacter(.detailSeparator))
+        XCTAssertEqual(refusal(["separator.details": "{count}"]), .unknownPlaceholder(.detailSeparator))
+        XCTAssertEqual(
+            refusal(["separator.details": String(repeating: "-", count: GroupMessageTable.maximumSeparatorLength + 1)]),
+            .sentenceTooLong(.detailSeparator))
+        XCTAssertEqual(refusal(["separator.details": "a\u{200C}b"]), .unprintableCharacter(.detailSeparator))
 
         // A date pattern is a date pattern.
         XCTAssertNil(refusal(["format.date": "dd.MM.yyyy", "format.day-month": "d/M"]))
-        for text in ["{date}", "HH:mm", "dd.MM 'at' HH", "yyyy", "long"] {
+        for text in ["{date}", "HH:mm", "dd.MM 'at' HH", "yyyy", "long", "dd.MM HH:mm", "d\u{0301}M"] {
             XCTAssertEqual(refusal(["format.date": text]), .invalidDatePattern(.dateFormat), text)
         }
+        // The journal's pattern has a time in it, and only that one has.
+        XCTAssertNil(refusal(["format.day-month-time": "dd.MM HH:mm"]))
+        XCTAssertNil(refusal(["format.day-month-time": "d/M H:mm"]))
+        for text in ["dd.MM", "HH:mm", "dd.MM HH", "dd.MM HH:mm:ss", "dd.MM 'kl' HH:mm", "{date}"] {
+            XCTAssertEqual(refusal(["format.day-month-time": text]), .invalidDatePattern(.dayMonthTimeFormat), text)
+        }
+        XCTAssertEqual(refusal(["format.day-month": "dd.MM HH:mm"]), .invalidDatePattern(.dayMonthFormat))
     }
 
     func testValuesAreNotReadAsPatterns() throws {
