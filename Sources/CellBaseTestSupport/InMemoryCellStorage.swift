@@ -4,13 +4,11 @@
 import Foundation
 @_spi(HAVENRuntime) import CellBase
 
-// What this product holds, and what it does not hold yet.
-//
-// `CellBaseTestSupport` is planned with three parts: this in-memory storage,
-// an accepting verifier, and a test-host initialiser. The storage is here and
-// the test-host initialiser is in `GroupEntityTestHost.swift`. The accepting
-// verifier depends on the group cell, and is added to this product together
-// with it. Its absence is deliberate, not an omission.
+// What this product holds: this in-memory storage; the group entity's test
+// host and the accepting fresh-authentication verifier
+// (`GroupEntityTestHost.swift`); and the group test rig, isolated resolvers
+// on one storage with restart and timeout helpers
+// (`IsolatedGroupTestNode.swift`).
 
 /// A `CellStorage` that keeps the stored bytes of every cell in memory, for
 /// tests only.

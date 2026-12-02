@@ -478,8 +478,14 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
 
     /// The identity vault every host of the test is built on.
     var vault: GroupTestIdentityVault!
-    var clock: GroupTestClock!
-    var storage: InMemoryCellStorage!
+    /// The rig from `CellBaseTestSupport`: storage, clock and node owner of
+    /// the test's node, and the resolver and host of its current process.
+    var node: IsolatedGroupTestNode!
+    var clock: GroupTestClock! { node?.clock }
+    var storage: InMemoryCellStorage! {
+        get { node?.storage }
+        set { node.storage = newValue }
+    }
     /// What the current process's resolver writes through.
     var front: GroupTestStorageFront!
     var shelf: GroupTestLedgerShelf!
@@ -525,10 +531,13 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         await CredentialStatusRegistry.shared.clear()
 
         vault = GroupTestIdentityVault(wrapping: identityVault)
-        clock = GroupTestClock(FixtureGroup.duringGenesis)
-        storage = InMemoryCellStorage()
         shelf = GroupTestLedgerShelf()
         nodeOwner = try await identity("node-owner")
+        node = IsolatedGroupTestNode(
+            identityVault: vault,
+            nodeOwner: nodeOwner,
+            clock: GroupTestClock(FixtureGroup.duringGenesis),
+            storage: InMemoryCellStorage())
         heartbeat = GroupEntityHost.heartbeatInterval
         custodyFailure = nil
         custodySealedCalls = 0
@@ -545,6 +554,8 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
         host = nil
         resolver = nil
         custody = nil
+        node?.removeAnchorDirectory()
+        node = nil
         vault = nil
         CellBase.defaultIdentityVault = previousVault
         CellBase.defaultCellResolver = previousResolver
@@ -595,11 +606,15 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
 
     /// A resolver that shares nothing in memory with any other, on `storage`.
     func makeResolver(on storage: InMemoryCellStorage) -> CellResolver {
-        let next = CellResolver.makeIsolatedForTesting()
+        IsolatedGroupTestNode.makeIsolatedResolver(on: makeFront(storage))
+    }
+
+    /// What the next process's resolver writes through: the rig's storage
+    /// behind a front this test can make drop or fail.
+    func makeFront(_ storage: InMemoryCellStorage) -> CellStorage {
         let front = GroupTestStorageFront(storage)
-        next.tcUtility = TypedCellUtility(storage: front)
         self.front = front
-        return next
+        return front
     }
 
     /// The node ledger as the shelf holds it, opened for writing. An empty
@@ -641,20 +656,17 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
     /// attached to it, with the node ledger open unless `withLedger` is false.
     @discardableResult
     func boot(withLedger: Bool = true) async throws -> GroupEntityHost {
-        let next = makeResolver(on: storage)
         let custody = GroupTestCustody(vault: vault)
         if let custodyFailure {
             custody.fail(with: custodyFailure.error, afterCalls: custodyFailure.afterCalls)
         }
         custody.claimNonExportable(forCalls: custodySealedCalls)
-        let made = try await GroupEntityHost(
-            testing: next,
-            identityVault: vault,
-            nodeOwner: nodeOwner,
+        let made = try await node.restart(
             adapters: makeAdapters(custody: custody),
-            clock: clock,
-            heartbeat: heartbeat
+            heartbeat: heartbeat,
+            front: { [unowned self] in self.makeFront($0) }
         )
+        let next = try XCTUnwrap(node.resolver)
         book = nil
         if withLedger {
             let opened = try await openLedger()
