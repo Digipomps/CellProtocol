@@ -180,6 +180,33 @@ extension GroupEntityCellTests {
         XCTAssertEqual(rows(ledger[OrganizationVaultCell.LedgerField.journal]).count, 3)
     }
 
+    func testAViewReadOutsideTheGateBeforeASignDoesNotRefuseTheGroup() async throws {
+        let stage = try await makeGroupStage()
+        let (group, founder) = (stage.group, stage.founder)
+        let ada = await identity("student:ada", displayName: "Ada")
+
+        // A caller of an open key reads the vault outside the gate. Its
+        // ledger does not hold what is signed next.
+        let stale = await group.vaultView(await group.binding())
+        XCTAssertEqual(stale.ledger?.journal.count, 1)
+
+        // An owner's mutation signs a role meanwhile.
+        let created = try await createProposal(try roleRequest(subject: ada), in: group, as: founder)
+        let decided = try await decide(created, in: group, as: founder)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+
+        // The caller saw the vault's store failed and asked it for its
+        // ledger, which brings the log to be held against the journal again.
+        group.write { $0.started = false }
+        let view = await group.started(after: stale)
+        XCTAssertEqual(view.ledger?.journal.count, 2, "the log was held against the ledger read outside the gate")
+
+        // The log is held against the journal as it is now: nothing is behind.
+        let state = try await groupState(group, as: founder)
+        XCTAssertEqual(state[GroupState.phase], .string("ready"))
+        XCTAssertNil(group.read { $0.localRefusal })
+    }
+
     // MARK: The group's own identities are not owners
 
     func testGroupIdentitiesCannotBeMadeOwners() async throws {
