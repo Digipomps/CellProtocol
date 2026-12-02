@@ -124,7 +124,9 @@ What `canonicalBase64` holds, and what its SHA-256 is, depends on `type`:
 | `GroupApprovalChallengeInput` | proposal hash, decision, approver uuid and nonce | `"haven.group.approval.v2\n"` then the four fields, each as a four-byte big-endian length and its bytes | the challenge the passkey answers |
 | `GroupProposalEvent` | one event of a group's own log | `"haven.group.proposal-event.v1\n"` + the canonical event | the event hash |
 | `GroupDisplayName` | `{"displayName":..}` | the folded name as UTF-8 | not used |
-| `GroupContract` | keys, grants, refusal codes, sentence codes and placeholders of the two cells | the same | not used |
+| `GroupContract` | keys, grants, refusal codes, sentence codes and placeholders of the two cells, and the node directory's keys and template | the same | not used |
+| `GroupRoleAgreementTemplate` | an Agreement template whose one condition is `{"type":"groupRole","condition":{..}}` | the template decoded and encoded again, sorted keys | not used; `expect.verdict` is `valid` |
+| `GroupRoleAgreementTemplateRefused` | the same template with one field of the condition changed | the input, unchanged | not used; `expect.verdict` is a fault code or `undecodable` |
 
 Rules another implementation must match:
 
@@ -248,7 +250,30 @@ Rules another implementation must match. The constants are in
   the ledger holds another record at that sequence, else `valid`. The ledger a
   receipt is held against has itself verified.
 
-The directory cell's part of `group.contract` comes with that cell.
+### The node directory and the role condition
+
+`group.contract` holds, under `directory`, the node directory cell
+(`cell:///Groups`, label `groups`): every key with `method`, `permission`
+and `access` (`open` before any Agreement; `agreement` through the
+template; `agreementWhileCreationOpen` granted only while creation is not
+closed; `nodeOwner` on the node owner's own proof, never granted), the
+template's one condition (a `lookup` on `target.admission.admitted`), and
+under `admission` the admission policy and the template's grants
+(`<keypath>:<permission>`, sorted) for each creation policy.
+
+A `groupRole` condition has the fields `uuid`, `name`,
+`organizationAnchorID`, `issuerDID`, `role`, `credentialType` (may be left
+out), `credentialKeypath` and `trustContextID`; every one but
+`credentialType` is required, or the Agreement does not decode
+(`undecodable`). It is checkable only when, in this order: the anchor is an
+anchor (`invalid_anchor`), the issuer is a `did:key:` (`issuer_not_did_key`),
+the role is not empty (`role_missing`), the keypath starts with `identity.`
+and names something after it (`keypath_not_requesters`), and the trust
+context is not empty after trimming white space (`trust_context_missing`).
+The verdict is the first fault, else `valid`. A runtime that evaluates the
+condition meets it only when the presented role is good on the group's
+mirrored status list and the node's TrustedIssuers trusts the issuer for
+`trustContextID`.
 
 ## Regenerating
 

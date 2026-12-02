@@ -22,10 +22,16 @@
 //    GroupProposalEvent           tag + canonical event; the SHA-256 is the event hash
 //    GroupDisplayName             the folded name as UTF-8
 //    GroupContract                the contract as sorted-key JSON
+//    GroupRoleAgreementTemplate, GroupRoleAgreementTemplateRefused
+//                                 an Agreement template carrying a `groupRole`
+//                                 condition, as sorted-key JSON; the verdict is
+//                                 `valid`, a GroupRoleConditionFault code, or
+//                                 `undecodable`
 //  The ledger types are in InteropFixturesV1GroupLedgerCases.swift.
 //
 
 import Foundation
+import XCTest
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -106,7 +112,96 @@ extension InteropFixturesV1Tests {
         }
     }
 
-    /// The keys, grants and codes of the two cells. Nothing here names a group.
+    /// The node directory's keys, who may call each, and its template under
+    /// each creation policy. `access`: `open` before any Agreement,
+    /// `agreement` through the template's grants, `agreementWhileCreationOpen`
+    /// granted only while creation is not closed, `nodeOwner` on the node
+    /// owner's own proof and never granted. GroupDirectoryTests holds the
+    /// live directory to it.
+    static func groupDirectoryContractObject() -> [String: Any] {
+        func row(_ method: String, _ permission: String, _ access: String) -> [String: Any] {
+            ["method": method, "permission": permission, "access": access]
+        }
+        var keys: [String: Any] = [:]
+        for key in GroupDirectoryContract.openKeys { keys[key] = row("get", "r---", "open") }
+        for key in GroupDirectoryContract.readKeys { keys[key] = row("get", "r---", "agreement") }
+        for key in GroupDirectoryContract.writeKeys { keys[key] = row("set", "-w--", "agreement") }
+        for key in GroupDirectoryContract.creationKeys { keys[key] = row("set", "-w--", "agreementWhileCreationOpen") }
+        for key in GroupDirectoryContract.nodeOwnerReads { keys[key] = row("get", "r---", "nodeOwner") }
+        for key in GroupDirectoryContract.nodeOwnerWrites {
+            keys[key] = row("set", GroupDirectoryCell.nodeOwnerMutationAccess, "nodeOwner")
+        }
+        var admission: [String: Any] = [:]
+        for (name, policy) in groupDirectoryCreationPolicies {
+            admission[name] = [
+                "policy": GroupDirectoryCell.admissionPolicy(creation: policy).rawValue,
+                "grants": GroupDirectoryCell.templateGrants(creation: policy)
+                    .map { "\($0.keypath):\($0.permission.permissionString)" }.sorted(),
+            ] as [String: Any]
+        }
+        return [
+            "label": GroupDirectoryContract.label,
+            "cellName": GroupNames.directoryCellName,
+            "keys": keys,
+            "admissionCondition": [
+                "type": "lookup",
+                "keypath": GroupDirectoryCell.admissionCondition.keypath,
+                "expectedValue": true,
+            ] as [String: Any],
+            "admission": admission,
+        ]
+    }
+
+    /// The creation policies the directory's contract is stated for, by the
+    /// name the contract gives each.
+    static let groupDirectoryCreationPolicies: [(String, GroupCreationPolicy)] = [
+        ("closed", .closed),
+        ("nodeOwnerApproval", .nodeOwnerApproval(maxGroupsPerCreator: 5)),
+        ("credential", .credential(type: "CreatorCredential", trustContext: "group-creators", maxGroupsPerCreator: 5)),
+    ]
+
+    /// An Agreement template a consumer publishes: one `groupRole`
+    /// condition on the interop group's role `staff`, read from the
+    /// requester's own identity, for the node owner's trust context
+    /// `house.staff`. Every uuid is fixed.
+    static func groupRoleTemplateObject(definition: GroupDefinition) throws -> [String: Any] {
+        let owner = try JSONDecoder().decode(Identity.self, from: try groupJSON([
+            "uuid": "0D9A0000-0000-4000-8000-0000000C0A51", "displayName": "consumer",
+        ]))
+        let template = Agreement(owner: owner)
+        template.uuid = "0D9A0000-0000-4000-8000-0000000C0A52"
+        template.name = "House staff"
+        template.signatories = []
+        template.duration = 3600
+        var grant = Grant("Change the staff list", keypath: "staff.change", permission: "-w--")
+        grant.uuid = "0D9A0000-0000-4000-8000-0000000C0A53"
+        grant.permission.uuid = "0D9A0000-0000-4000-8000-0000000C0A54"
+        var condition = GroupRoleCondition(
+            name: "house.staff", anchor: definition.anchor, issuerDID: try definition.issuerDID(),
+            role: "staff", credentialType: definition.credentialType,
+            credentialKeypath: "identity.claims.house_staff", trustContextID: "house.staff")
+        condition.uuid = "0D9A0000-0000-4000-8000-0000000C0A55"
+        template.conditions = [condition]
+        template.grants = [grant]
+        return try groupObject(try JSONEncoder().encode(template))
+    }
+
+    /// What a runtime makes of an Agreement template with `groupRole`
+    /// conditions: `undecodable` when it does not decode as an Agreement
+    /// whose conditions are all `groupRole`, the first condition's fault
+    /// code, or `valid`.
+    static func groupRoleTemplateVerdict(_ data: Data) -> String {
+        guard let template = try? JSONDecoder().decode(Agreement.self, from: data),
+              template.conditions.isEmpty == false else {
+            return "undecodable"
+        }
+        let conditions = template.conditions.compactMap { $0 as? GroupRoleCondition }
+        guard conditions.count == template.conditions.count else { return "undecodable" }
+        return conditions.compactMap(\.fault).first?.rawValue ?? "valid"
+    }
+
+    /// The keys, grants and codes of the three cells. Nothing here names a
+    /// group.
     static func groupContractObject() -> [String: Any] {
         [
             "group": [
@@ -177,6 +272,7 @@ extension InteropFixturesV1Tests {
             ] as [String: Any],
             "proposalEventKinds": GroupProposalEventKind.all.sorted(),
             "ledger": groupLedgerContractObject(),
+            "directory": groupDirectoryContractObject(),
         ]
     }
 
@@ -406,10 +502,59 @@ extension InteropFixturesV1Tests {
         // The node ledger.
         cases.append(contentsOf: try groupLedgerCases(definition: definition))
 
+        // The group role condition in an Agreement template.
+        let roleTemplate = try groupRoleTemplateObject(definition: definition)
+        let roleTemplateData = try groupJSON(roleTemplate)
+        cases.append(groupCase("group.role-condition.valid", type: "GroupRoleAgreementTemplate",
+            description: "An Agreement template with one condition of type groupRole: the group's anchor and issuer DID, the role staff, the group's credential type, the requester's own keypath and the trust context house.staff. A runtime decodes it and finds the condition checkable; it is met only while the node owner lists the issuer for house.staff in TrustedIssuers.",
+            encoded: roleTemplateData, canonical: roleTemplateData,
+            verdict: groupRoleTemplateVerdict(roleTemplateData),
+            related: [
+                "conditionType": ConditionType.groupRole.rawValue,
+                "issuerDID": try definition.issuerDID(),
+                "trustContextID": "house.staff",
+            ]))
+        let roleRefused: [(String, String, (inout [String: Any]) -> Void)] = [
+            ("invalid-anchor", "An anchor id that is not an anchor.",
+             { $0["organizationAnchorID"] = "Interop Group" }),
+            ("issuer-not-did-key", "An issuer that is not a did:key.",
+             { $0["issuerDID"] = "did:web:interop.example" }),
+            ("role-missing", "An empty role.",
+             { $0["role"] = "" }),
+            ("keypath-not-requesters", "A credential read from the target, not from the requester's own identity.",
+             { $0["credentialKeypath"] = "target.claims.house_staff" }),
+            ("trust-context-missing", "An empty trust context: no node owner's listing can apply.",
+             { $0["trustContextID"] = "" }),
+            ("trust-context-absent", "No trust context at all. The condition does not decode, and neither does the template.",
+             { $0["trustContextID"] = nil }),
+        ]
+        func withRoleCondition(_ change: (inout [String: Any]) -> Void) throws -> Data {
+            var template = roleTemplate
+            var conditions = try XCTUnwrap(template["conditions"] as? [[String: Any]])
+            var condition = try XCTUnwrap(conditions[0]["condition"] as? [String: Any])
+            change(&condition)
+            conditions[0]["condition"] = condition
+            template["conditions"] = conditions
+            return try groupJSON(template)
+        }
+        for (name, text, change) in roleRefused {
+            let data = try withRoleCondition(change)
+            cases.append(groupCase("group.role-condition.\(name)", type: "GroupRoleAgreementTemplateRefused",
+                description: text, encoded: data, canonical: data, verdict: groupRoleTemplateVerdict(data)))
+        }
+        var unknownType = roleTemplate
+        var typed = try XCTUnwrap(unknownType["conditions"] as? [[String: Any]])
+        typed[0]["type"] = "groupRoles"
+        unknownType["conditions"] = typed
+        let unknownTypeData = try groupJSON(unknownType)
+        cases.append(groupCase("group.role-condition.unknown-type", type: "GroupRoleAgreementTemplateRefused",
+            description: "A condition type no runtime knows. The template does not decode.",
+            encoded: unknownTypeData, canonical: unknownTypeData, verdict: groupRoleTemplateVerdict(unknownTypeData)))
+
         // The contract.
         let contract = try groupJSON(groupContractObject())
         cases.append(groupCase("group.contract", type: "GroupContract",
-            description: "Keys, grants, refusal codes, sentence codes and their placeholders for the group cell and the vault cell. Cell names are not part of it: they come from each group's definition.",
+            description: "Keys, grants, refusal codes, sentence codes and their placeholders for the group cell and the vault cell, and the node directory's keys, who may call each and its Agreement template under each creation policy. A group's cell names are not part of it: they come from each group's definition. The directory's name is fixed.",
             encoded: contract, canonical: contract, verdict: "valid"))
 
         return cases
@@ -461,6 +606,17 @@ extension InteropFixturesV1Tests {
         case "GroupDisplayName":
             let input = try JSONDecoder().decode([String: String].self, from: encoded)
             return Data(GroupNameFolding.fold(input["displayName"] ?? "").utf8)
+        case "GroupRoleAgreementTemplate":
+            // Decoded as an Agreement and encoded again: the same bytes.
+            guard groupRoleTemplateVerdict(encoded) == "valid" else {
+                throw NSError(domain: "InteropFixturesV1", code: 3, userInfo: [NSLocalizedDescriptionKey: "a valid role template is refused"])
+            }
+            return try groupJSON(try groupObject(try JSONEncoder().encode(try JSONDecoder().decode(Agreement.self, from: encoded))))
+        case "GroupRoleAgreementTemplateRefused":
+            guard groupRoleTemplateVerdict(encoded) != "valid" else {
+                throw NSError(domain: "InteropFixturesV1", code: 3, userInfo: [NSLocalizedDescriptionKey: "a refused role template is valid"])
+            }
+            return encoded
         case "GroupContract":
             // Not from the file: what the code says now.
             return try groupJSON(groupContractObject())
