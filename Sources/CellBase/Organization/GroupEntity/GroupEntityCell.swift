@@ -831,8 +831,10 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         case .ready:
             guard let ledger = view.ledger else { return }
             reconcile(with: ledger, bound)
-            if let catalogue = read({ $0.catalogue }),
-               Self.verify(catalogue, ledger: ledger, definition: bound.definition) == false {
+            let (log, stored) = read { ($0.log, $0.catalogue) }
+            let catalogueHolds = Self.catalogueMatchesLog(stored, log: log, anchorID: bound.definition.anchor.id)
+                && stored.map { Self.verify($0, ledger: ledger, definition: bound.definition) } ?? true
+            if catalogueHolds == false {
                 write {
                     if $0.localRefusal == nil {
                         $0.localRefusal = .catalogueInvalid

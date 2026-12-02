@@ -244,6 +244,29 @@ extension GroupEntityCell {
         return next.records[index]
     }
 
+    /// True when the stored catalogue is the last one the log says was
+    /// applied. Both are written in one store, so a log whose newest applied
+    /// catalogue decision is not the stored one, or a stored catalogue the
+    /// log never applied, means one of them was removed or put back.
+    static func catalogueMatchesLog(_ state: GroupCatalogueState?, log: GroupProposalLog, anchorID: String) -> Bool {
+        var newest: (version: Int, proposal: OrganizationActionProposal)?
+        for record in log.records where record.status == .signed && isCatalogue(record.proposal, anchorID: anchorID) {
+            guard let payload = try? JSONDecoder().decode(GroupCataloguePayload.self, from: record.payloadJSON) else {
+                return false
+            }
+            if payload.version > (newest?.version ?? 0) {
+                newest = (payload.version, record.proposal)
+            }
+        }
+        guard let newest else { return state == nil }
+        guard let state, state.version == newest.version,
+              let held = try? state.bundle.proposal.proposalHash(),
+              let applied = try? newest.proposal.proposalHash() else {
+            return false
+        }
+        return held == applied
+    }
+
     /// True when a stored catalogue decision holds: its payload is this
     /// group's, its proposal names it, its approvals meet a rule of a policy
     /// this group has had, at the time it was applied.
