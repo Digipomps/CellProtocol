@@ -134,6 +134,7 @@ final class GroupNamingTests: XCTestCase {
             ("ΟΔΟΣ", "οδοσ"),                                                         // final sigma
             ("οδος", "οδοσ"),
             ("①②", "12"),
+            ("\u{2121} \u{3392}", "tel mhz"),                                         // compatibility forms that hold capitals
             ("", ""),
             (" \t\n", ""),
         ]
