@@ -140,6 +140,10 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         static let members = "members"
         static let journal = "journal"
         static let statusListJSON = "statusListJSON"
+        /// The custodian's signed statement that the list is current
+        /// (`GroupStatusFreshness`), as JSON bytes. Absent when the
+        /// custodian could not sign one.
+        static let statusFreshnessJSON = "statusFreshnessJSON"
         static let statusSequence = "statusSequence"
         static let revokedCredentialIDs = "revokedCredentialIDs"
         static let credentials = "credentials"
@@ -286,6 +290,9 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         /// group to create.
         var hasHeldVault = false
         var heartbeat: Task<Void, Never>?
+        /// The last statement that the status list is current, signed by the
+        /// custodian. Not stored: a restart signs a new one.
+        var freshness: GroupStatusFreshness?
         /// Sends on the cell's own feed. Made while the bindings are
         /// installed; it takes no caller's authority.
         var emit: ((FlowElement) -> Void)?
@@ -1355,6 +1362,41 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         _ = await offerStatusList(of: vault)
     }
 
+    // MARK: Freshness
+
+    /// The custodian's statement that `list` is current, signed at most
+    /// `GroupStatusFreshness.reissueInterval` before `now` on the host's
+    /// clock. A new one is signed for a new list, when the one held is
+    /// older than that, or when the clock is behind the one held. Nil when
+    /// the custodian cannot sign: a mirror elsewhere then takes nothing, and
+    /// its checks turn `unknown` once its last list is too old.
+    private func currentFreshness(of list: OrganizationRoleStatusList, now: Date) async -> GroupStatusFreshness? {
+        if let held = read({ $0.freshness }), held.isAbout(list), let instant = held.attestedInstant,
+           instant <= now, now.timeIntervalSince(instant) < GroupStatusFreshness.reissueInterval {
+            return held
+        }
+        guard let custodian = read({ $0.custodian }),
+              var statement = try? GroupStatusFreshness(current: list, at: now),
+              let payload = try? statement.canonicalPayloadData(),
+              let signature = try? await custodian.sign(payload) else {
+            return nil
+        }
+        statement.signature = signature
+        // Signed by the custodian of the list's own issuer DID, or not given.
+        guard statement.signatureIsValid() else { return nil }
+        write { runtime in
+            // A statement signed meanwhile for a newer list or a later
+            // instant is kept.
+            if let other = runtime.freshness,
+               other.sequence > list.sequence
+                || (other.sequence == list.sequence && (other.attestedInstant ?? .distantPast) > now) {
+                return
+            }
+            runtime.freshness = statement
+        }
+        return statement
+    }
+
     // MARK: ledger
 
     private static var ledgerSchema: ValueType {
@@ -1365,6 +1407,8 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             $0[LedgerField.members] = ExploreContract.schema(type: "list")
             $0[LedgerField.journal] = ExploreContract.schema(type: "list", description: "One entry per signature the vault has made.")
             $0[LedgerField.statusListJSON] = ExploreContract.schema(type: "data", description: "The signed status list, as JSON bytes.")
+            $0[LedgerField.statusFreshnessJSON] = ExploreContract.schema(
+                type: "data", description: "The custodian's signed statement that the list is current, as JSON bytes.")
             $0[LedgerField.statusSequence] = ExploreContract.schema(type: "integer")
             $0[LedgerField.revokedCredentialIDs] = ExploreContract.schema(type: "list")
             $0[LedgerField.credentials] = ExploreContract.schema(type: "list", description: "Every issued credential, signed, as JSON bytes.")
@@ -1422,6 +1466,8 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         let policyJSON = try Self.jsonData(policy)
         let policyHash = try policy.policyHash()
         let statusListJSON = try Self.jsonData(list)
+        let freshness = await currentFreshness(of: list, now: try requireBound(binding).context.now)
+        let freshnessJSON = try freshness.map { try Self.jsonData($0) }
         return .object(GroupEntitySchema.object {
             $0[LedgerField.policyJSON] = .data(policyJSON)
             $0[LedgerField.policyVersion] = .integer(policy.version)
@@ -1429,6 +1475,9 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             $0[LedgerField.members] = .list(members)
             $0[LedgerField.journal] = .list(journal)
             $0[LedgerField.statusListJSON] = .data(statusListJSON)
+            if let freshnessJSON {
+                $0[LedgerField.statusFreshnessJSON] = .data(freshnessJSON)
+            }
             $0[LedgerField.statusSequence] = .integer(list.sequence)
             $0[LedgerField.revokedCredentialIDs] = .list(list.revokedCredentialIDs.map(ValueType.string))
             $0[LedgerField.credentials] = .list(credentials)

@@ -159,19 +159,9 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let mode = "mode"
     }
 
-    /// Fields of `status.list`.
-    enum StatusListField {
-        /// The signed list, as JSON bytes. The only field a mirror relies
-        /// on; the others repeat what it says, for a reader that only looks.
-        static let statusListJSON = "statusListJSON"
-        static let issuerDID = "issuerDID"
-        static let organizationAnchorID = "organizationAnchorID"
-        static let sequence = "sequence"
-        /// How often the group's node offers the list to its own mirror
-        /// again, in whole seconds. A mirror elsewhere fetches at least as
-        /// often as its own window needs (`GroupStatusMirror`).
-        static let heartbeatSeconds = "heartbeatSeconds"
-    }
+    /// Fields of `status.list`: `GroupStatusListAnswer.Field`, public for
+    /// consumers that fetch the answer over their own transport.
+    typealias StatusListField = GroupStatusListAnswer.Field
 
     /// Fields of `credentials.mine`.
     enum CredentialField {
@@ -345,6 +335,9 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         /// The signed status list, as the vault holds it, and its bytes.
         var statusList: OrganizationRoleStatusList
         var statusListJSON: Data
+        /// The vault's signed statement that the list is current, as JSON
+        /// bytes, when it gave one.
+        var statusFreshnessJSON: Data?
     }
 
     struct Runtime {
@@ -823,7 +816,11 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
             revoked: revoked,
             credentials: credentials,
             statusList: statusList,
-            statusListJSON: statusListJSON
+            statusListJSON: statusListJSON,
+            statusFreshnessJSON: {
+                if case .data(let bytes)? = object[Field.statusFreshnessJSON] { return bytes }
+                return nil
+            }()
         )
     }
 

@@ -477,7 +477,8 @@ extension GroupEntityCell {
     ///
     /// A requester who is not an owner and holds nothing from the group
     /// gets that same answer when the group is ready: the answer tells a
-    /// stranger nothing about the group, not even whether it is ready.
+    /// stranger nothing about the group or its holders. Whether the group is
+    /// ready is public anyway, through the open `status.list`.
     func credentialsMine(_ presented: IdentityPublicKeyDescriptor) async throws -> ValueType {
         let view = await startedView()
         let phase = self.phase(view)
@@ -509,7 +510,9 @@ extension GroupEntityCell {
     static var statusListSchema: ValueType {
         ExploreContract.objectSchema(properties: GroupEntitySchema.object {
             $0[StatusListField.statusListJSON] = ExploreContract.schema(
-                type: "data", description: "The signed status list, as JSON bytes. A mirror relies on these alone.")
+                type: "data", description: "The signed status list, as JSON bytes. A mirror relies on these and the statement beside them alone.")
+            $0[StatusListField.freshnessJSON] = ExploreContract.schema(
+                type: "data", description: "The group's signed statement that the list is current, and since when, as JSON bytes.")
             $0[StatusListField.issuerDID] = ExploreContract.schema(type: "string")
             $0[StatusListField.organizationAnchorID] = ExploreContract.schema(type: "string")
             $0[StatusListField.sequence] = ExploreContract.schema(type: "integer")
@@ -517,6 +520,7 @@ extension GroupEntityCell {
                 type: "integer", description: "How often the group's own node offers the list again, in seconds.")
         }, requiredKeys: [
             StatusListField.statusListJSON,
+            StatusListField.freshnessJSON,
             StatusListField.issuerDID,
             StatusListField.organizationAnchorID,
             StatusListField.sequence,
@@ -530,9 +534,16 @@ extension GroupEntityCell {
     /// a stop halts the group's actions, it does not revoke its roles.
     ///
     /// The list is served only when it is the group's own: signed by the
-    /// definition's custodian key, for the group's anchor. While there is
-    /// no such list, an owner is told why and everyone else gets the one
-    /// answer a group that is not ready gives.
+    /// definition's custodian key, for the group's anchor, with the
+    /// custodian's signed statement that it is the current list
+    /// (`GroupStatusFreshness`). While there is no such list, an owner is
+    /// told why and everyone else gets the one answer a group that is not
+    /// ready gives.
+    ///
+    /// The key is open, as the design has it (§8), so whether the group is
+    /// ready is public here: a group that is ready has a list, and the list
+    /// says how many revocations it has made, by sequence and opaque ids.
+    /// `credentials.mine` does not tell a stranger more than this key does.
     func statusListValue(_ presented: IdentityPublicKeyDescriptor) async throws -> ValueType {
         let view = await startedView()
         let phase = self.phase(view)
@@ -544,12 +555,17 @@ extension GroupEntityCell {
         guard let issuerDID = try? IdentityLinkProtocolService.did(for: bound.definition.custodianKey),
               list.issuerDID == issuerDID,
               list.organizationAnchorID == bound.definition.anchor.id,
-              list.signatureIsValid() else {
+              list.signatureIsValid(),
+              let freshnessJSON = ledger.statusFreshnessJSON,
+              let freshness = try? JSONDecoder().decode(GroupStatusFreshness.self, from: freshnessJSON),
+              freshness.isAbout(list),
+              freshness.signatureIsValid() else {
             throw owner ? GroupEntityCellError.notReady(.statusListInvalid) : GroupEntityCellError.notReady(nil)
         }
         let heartbeat = Int(bound.context.heartbeatInterval.rounded(.up))
         return .object(GroupEntitySchema.object {
             $0[StatusListField.statusListJSON] = .data(ledger.statusListJSON)
+            $0[StatusListField.freshnessJSON] = .data(freshnessJSON)
             $0[StatusListField.issuerDID] = .string(list.issuerDID)
             $0[StatusListField.organizationAnchorID] = .string(list.organizationAnchorID)
             $0[StatusListField.sequence] = .integer(list.sequence)
