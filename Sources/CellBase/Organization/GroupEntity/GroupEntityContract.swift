@@ -79,6 +79,19 @@ public enum GroupEntityContract {
     /// Answered before an Agreement exists.
     public static let openKeys: [String] = [admission, describeIdentity, credentialsMine, statusList]
     /// Granted `r---` by the template.
+    ///
+    /// No `receipt` key. The design's §8 lists one, read, for ledger-tier
+    /// groups; it is left out on purpose, and the node directory is the
+    /// single source of a founding receipt: a founder reads it in their own
+    /// row of `groups.mine` on `cell:///Groups` and holds it against the
+    /// live ledger with `groups.verify` there. A receipt is the node owner's
+    /// signature over the node ledger, and the directory is the node owner's
+    /// cell and the ledger's one writer. Served by the group cell, which the
+    /// group's own cell owner owns, it would need a second path that signs
+    /// as the node owner, and it would come from the very cell whose ledger
+    /// record it is meant to check. A caller who asks the group cell for
+    /// `receipt` is refused as for any key the cell does not have (contract
+    /// fixture `group.unknown-key.get-receipt`).
     public static let readKeys: [String] = [state, log, genesisSeal]
     /// Granted `-w--` by the template.
     public static let writeKeys: [String] = [
