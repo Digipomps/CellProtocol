@@ -267,6 +267,40 @@ final class OrganizationVaultCellTests: GroupVaultCellTestCase {
         let restarted = try await restartVault(staging)
         state = try await vaultState(restarted, as: owner)
         XCTAssertEqual(state[Field.phase], .string("ready"))
+
+        // The rule is the test host's own: custody that says its keys
+        // cannot be exported does not get such a group past it.
+        custodySealedCalls = 100
+        try await assertRestartThrows(.softwareKeyNotAllowed, strict)
+        custodySealedCalls = 0
+    }
+
+    /// A group that requires a key that cannot be exported, on a host made
+    /// the production way, with a key store that said so when the host
+    /// asked and turns out to hold a software key when the cell starts: the
+    /// vault is refused, and the reader is told the key is a software key.
+    func testAKeyThatTurnsOutToBeASoftwareKeyIsRefusedAndLabelled() async throws {
+        let parties = try await makeParties()
+        let owner = parties.cellOwner
+        let strict = try makeDefinition(parties, keyCustody: .nonExportableRequired)
+        let seal = try await sealJSON(strict, signedBy: parties.founders)
+
+        let bare = makeResolver(on: storage)
+        let custody = GroupTestCustody(vault: vault)
+        custody.claimNonExportable(forCalls: 1)
+        let production = try await GroupEntityHost(
+            resolver: bare, identityVault: vault, nodeOwner: nodeOwner, adapters: makeAdapters(custody: custody))
+        let registration = try await production.registerVault(strict, plan: .create)
+        let cell = try XCTUnwrap(registration.cell)
+        XCTAssertEqual(custody.custodianCalls, 1, "the host's lookup was answered; the cell's was refused before it")
+
+        let state = try await vaultState(cell, as: owner)
+        XCTAssertEqual(state[Field.phase], .string("refused"))
+        XCTAssertEqual(state[Field.refusal], .string(GroupEntityRefusal.softwareKeyNotAllowed.rawValue))
+        XCTAssertEqual(state[Field.keyIsExportable], .bool(true), "the reader is told the key is a software key")
+        XCTAssertEqual(Set(state.keys), Field.refusedFields)
+        await assertGenesisRefused(cell, genesisPayload(seal), as: owner, .notReady(.softwareKeyNotAllowed))
+        XCTAssertNil(cell.persistedSnapshotData)
     }
 
     func testStartSequenceRefusesWithAFixedCodeBeforeAnySnapshotIsRead() async throws {
