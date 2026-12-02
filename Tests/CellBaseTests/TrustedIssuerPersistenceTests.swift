@@ -4,6 +4,42 @@
 import XCTest
 @testable import CellBase
 
+/// Keeps the coded cells in memory so the suite runs wherever CellBase does,
+/// without a platform file store.
+private final class InMemoryTypedCellStorage: CellStorage, @unchecked Sendable {
+    enum StorageError: Error {
+        case missing
+        case notAnEmitCell
+    }
+
+    private let lock = NSLock()
+    private var dataByUUID: [String: Data] = [:]
+
+    func loadEmitCell(with uuid: String, decoder: CellJSONCoder) throws -> Emit {
+        lock.lock()
+        let data = dataByUUID[uuid]
+        lock.unlock()
+        guard let data else {
+            throw StorageError.missing
+        }
+        guard let cell = try decoder.decodeEmitCell(from: data) else {
+            throw StorageError.notAnEmitCell
+        }
+        return cell
+    }
+
+    func loadEmitCell(at path: String, decoder: CellJSONCoder) throws -> Emit {
+        try loadEmitCell(with: path, decoder: decoder)
+    }
+
+    func storeCell(cellName: String, cell: Codable, uuid: String) throws {
+        let data = try CellJSONCoder.encodeCell(cellClassName: cellName, cell: cell)
+        lock.lock()
+        dataByUUID[uuid] = data
+        lock.unlock()
+    }
+}
+
 /// `trustedIssuers.issuer.addContext` merges instead of replacing, and every
 /// accepted registry mutation reaches storage without waiting for eviction.
 final class TrustedIssuerPersistenceTests: XCTestCase {
@@ -14,11 +50,8 @@ final class TrustedIssuerPersistenceTests: XCTestCase {
     private var previousResolver: CellResolverProtocol?
     private var previousDebugFlag = false
     private var previousExploreMode: CellBase.ExploreContractEnforcementMode = .permissive
-    private var previousDocumentRoot: String?
     private var previousTypedUtility: TypedCellProtocol?
     private var previousResolverTypedUtility: TypedCellUtility?
-    private var previousHome: String?
-    private var temporaryRoots: [URL] = []
 
     override func setUp() {
         super.setUp()
@@ -26,10 +59,8 @@ final class TrustedIssuerPersistenceTests: XCTestCase {
         previousResolver = CellBase.defaultCellResolver
         previousDebugFlag = CellBase.debugValidateAccessForEverything
         previousExploreMode = CellBase.exploreContractEnforcementMode
-        previousDocumentRoot = CellBase.documentRootPath
         previousTypedUtility = CellBase.typedCellUtility
         previousResolverTypedUtility = CellResolver.sharedInstance.tcUtility
-        previousHome = ProcessInfo.processInfo.environment["HOME"]
 
         CellBase.debugValidateAccessForEverything = false
         CellBase.exploreContractEnforcementMode = .strict
@@ -40,18 +71,8 @@ final class TrustedIssuerPersistenceTests: XCTestCase {
         CellBase.defaultCellResolver = previousResolver
         CellBase.debugValidateAccessForEverything = previousDebugFlag
         CellBase.exploreContractEnforcementMode = previousExploreMode
-        CellBase.documentRootPath = previousDocumentRoot
         CellBase.typedCellUtility = previousTypedUtility
         CellResolver.sharedInstance.tcUtility = previousResolverTypedUtility
-        if let previousHome {
-            setenv("HOME", previousHome, 1)
-        } else {
-            unsetenv("HOME")
-        }
-        for root in temporaryRoots {
-            try? FileManager.default.removeItem(at: root)
-        }
-        temporaryRoots = []
         super.tearDown()
     }
 
@@ -218,7 +239,7 @@ final class TrustedIssuerPersistenceTests: XCTestCase {
     }
 
     func testAcceptedMutationsArePersistedWithoutWaitingForEviction() async throws {
-        let utility = try useTemporaryStorage()
+        let utility = try useInMemoryStorage()
         let vault = MockIdentityVault()
         CellBase.defaultIdentityVault = vault
         CellBase.defaultCellResolver = CellResolver.sharedInstance
@@ -296,7 +317,7 @@ final class TrustedIssuerPersistenceTests: XCTestCase {
     }
 
     func testEphemeralCellDoesNotWriteToStorage() async throws {
-        let utility = try useTemporaryStorage()
+        let utility = try useInMemoryStorage()
         let vault = MockIdentityVault()
         CellBase.defaultIdentityVault = vault
         CellBase.defaultCellResolver = CellResolver.sharedInstance
@@ -357,14 +378,8 @@ final class TrustedIssuerPersistenceTests: XCTestCase {
         return [:]
     }
 
-    private func useTemporaryStorage() throws -> TypedCellUtility {
-        let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cellprotocol-trusted-issuer-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        temporaryRoots.append(tempRoot)
-        setenv("HOME", tempRoot.path, 1)
-        CellBase.documentRootPath = tempRoot.appendingPathComponent("CellsContainer").path
-        let utility = TypedCellUtility(storage: FileSystemCellStorage())
+    private func useInMemoryStorage() throws -> TypedCellUtility {
+        let utility = TypedCellUtility(storage: InMemoryTypedCellStorage())
         try utility.register(name: "TrustedIssuerCell", type: TrustedIssuerCell.self)
         CellBase.typedCellUtility = utility
         CellResolver.sharedInstance.tcUtility = utility
