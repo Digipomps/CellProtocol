@@ -108,9 +108,9 @@ jobs:
             BridgeDiagnosticPrivacyTests BridgeSigningBackpressureTests BridgeSigningBackpressureCodecTests IdentityLinkGenesisClassificationTests \
             FlowElementPusherSecurityTests EntityRelationRecordV1Tests CellOwningResolverTests \
             EntityRelationAdmissionSecurityTests CellStoragePathPolicyTests VaultCellTests VaultIdeaRetentionTests VerifiedPersistTests \
-            SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases ValueTypeEquatableTests EntityAuthorityReplicaStoreTests FlowPlacementTests \
+            SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases InteropFixturesV1MembershipCases ValueTypeEquatableTests EntityAuthorityReplicaStoreTests FlowPlacementTests \
             FlowPlacementRunnerTests IdentityLinkClientTests \
-            GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests \
+            GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests GroupMembershipTests \
             PersistedCellTypeRegistrationTests TrustedIssuerCellTests TrustedIssuerPersistenceTests \
             CredentialStatusHighWaterMarkTests InMemoryCellStorageTests InteropFixturesV1GroupCases \
             InteropFixturesV1GroupLedgerCases; do

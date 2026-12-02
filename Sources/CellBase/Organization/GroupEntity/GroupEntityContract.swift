@@ -220,7 +220,10 @@ public enum GroupEntityRefusal: String, Codable, Sendable, CaseIterable {
              .credentialAlreadyIssued,
              .credentialNotForThisVault,
              .signingInProgress,
-             .stateNotStored:
+             .stateNotStored,
+             .membershipNeedsMembershipAdmit,
+             .notAMembershipCredential,
+             .approverIsSubject:
             return .restoreFailed
         }
     }
@@ -246,7 +249,8 @@ public enum GroupEntityRefusal: String, Codable, Sendable, CaseIterable {
             return .statusListInvalid
         case .credentialNotSignedByCustodian,
              .credentialsDoNotMatchJournal,
-             .credentialUnderUnknownPolicy:
+             .credentialUnderUnknownPolicy,
+             .membershipNotBackedByApprovals:
             return .credentialsInvalid
         }
     }

@@ -59,6 +59,9 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case ruleRoles = "rule.roles"
     /// Not a sentence: the name a surface gives the governance rule.
     case ruleGovernance = "rule.governance"
+    /// Not a sentence: the name a surface gives the membership rule, in a
+    /// policy that admits members.
+    case ruleMembership = "rule.membership"
 
     /// What a closed catalogue proposal says it applies: the role ids.
     case catalogueSummary = "catalogue.summary"
@@ -188,11 +191,12 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     public var isSeparator: Bool { self == .detailSeparator || self == .nameSeparator }
 
     /// The code that names a rule of an ownership agreement, when it is one
-    /// of the two rules the agreement builds.
+    /// of the rules the agreement builds.
     public static func rule(_ ruleID: String) -> GroupMessageCode? {
         switch ruleID {
         case OwnershipAgreement.rolesRuleID: return .ruleRoles
         case OwnershipAgreement.governanceRuleID: return .ruleGovernance
+        case OwnershipAgreement.membershipRuleID: return .ruleMembership
         default: return nil
         }
     }
@@ -241,6 +245,7 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .proposalRule: return "Rule \"{rule}\" needs {requires}. {approved} approved."
         case .ruleRoles: return "roles"
         case .ruleGovernance: return "governance"
+        case .ruleMembership: return "membership"
         case .journalCreated: return "Proposal: {summary}"
         case .journalApproved: return "Approved by {actor}: {summary}"
         case .journalRejected: return "Rejected by {actor}: {summary}"

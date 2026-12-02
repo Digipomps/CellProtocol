@@ -84,6 +84,7 @@
     "proposal.rule": "Regel «{rule}» krever {requires}. {approved} har godkjent.",
     "rule.roles": "roller",
     "rule.governance": "styring",
+    "rule.membership": "medlemskap",
     "journal.created": "Forslag: {summary}",
     "journal.approved": "Godkjent av {actor}: {summary}",
     "journal.rejected": "Avvist av {actor}: {summary}",

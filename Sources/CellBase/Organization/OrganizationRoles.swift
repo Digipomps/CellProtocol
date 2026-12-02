@@ -24,6 +24,41 @@ public enum OrganizationRoleCredential {
         public static let cohort = "cohort"
         public static let validUntil = "validUntil"
         public static let policyHash = "policyHash"
+        /// Only on membership credentials: how the group admitted the member.
+        public static let admittedVia = "admittedVia"
+    }
+
+    // purpose://candidate.medlemsbevis-gruppe.credential
+    //
+    // A membership credential is a role credential with role `member` and the
+    // field `admittedVia`. Only membership credentials carry `admittedVia`, so
+    // an Agreement condition on `credentialSubject.admittedVia` can only be met
+    // by a member. The credential never carries the national-ID pseudonym.
+
+    /// The role a membership credential carries.
+    public static let memberRole = "member"
+
+    /// How a member was admitted. The value is what the credential carries.
+    public enum AdmissionRoute: String, Codable, CaseIterable, Sendable {
+        /// A moderator (or the owners) judged the request. No uniqueness check.
+        case moderator = "moderator"
+        /// The member proved a Norwegian national identity number (fødselsnummer
+        /// or D-nummer) through an eID the group trusts; one membership per number.
+        case nationalIDNorway = "national-id:NO"
+
+        /// What the owner or moderator is shown.
+        public var displayText: String {
+            switch self {
+            case .moderator: return "godtatt av moderator"
+            case .nationalIDNorway: return "godtatt med eID (norsk nummer)"
+            }
+        }
+    }
+
+    public enum CredentialError: Error, Equatable, Sendable {
+        /// `admittedVia` belongs to membership credentials only, and every
+        /// membership credential has one.
+        case admittedViaOnlyOnMembership
     }
 
     /// The unsigned credential the owners approve. Its hash is the proposal's
@@ -37,8 +72,10 @@ public enum OrganizationRoleCredential {
         cohort: String?,
         validUntil: String,
         policyHash: Data,
-        issuedAt: Date
+        issuedAt: Date,
+        admittedVia: AdmissionRoute? = nil
     ) throws -> VCClaim {
+        guard (role == memberRole) == (admittedVia != nil) else { throw CredentialError.admittedViaOnlyOnMembership }
         let issuer = IdentityLinkProtocolService.identity(from: custodian)
         let holder = IdentityLinkProtocolService.identity(from: subject)
         var subjectObject: Object = [
@@ -48,6 +85,7 @@ public enum OrganizationRoleCredential {
             Field.policyHash: .string(policyHash.base64EncodedString()),
         ]
         if let cohort { subjectObject[Field.cohort] = .string(cohort) }
+        if let admittedVia { subjectObject[Field.admittedVia] = .string(admittedVia.rawValue) }
         var claim = VCClaim(issuerIdentity: issuer, subjectIdentity: holder, credentialSubject: subjectObject)
         claim.type = ["VerifiableCredential", genericType, credentialType]
         // Whole seconds: the wire format is RFC 3339 without fractions, so the
@@ -68,7 +106,26 @@ public enum OrganizationRoleCredential {
         let holder = subject["id"].flatMap(stringValue) ?? "?"
         var text = "\(displayName) gir rollen «\(role)» til \(holder)"
         if let cohort = subject[Field.cohort].flatMap(stringValue) { text += " i kullet \(cohort)" }
+        if let via = subject[Field.admittedVia].flatMap(stringValue) {
+            text += " (\(AdmissionRoute(rawValue: via)?.displayText ?? via))"
+        }
         return text + ", gyldig til \(until)."
+    }
+
+    /// The role a credential carries, if any.
+    public static func role(of claim: VCClaim) -> String? {
+        claim.credentialSubject[Field.role].flatMap(stringValue)
+    }
+
+    /// True for a credential with role `member`.
+    public static func isMembership(_ claim: VCClaim) -> Bool {
+        role(of: claim) == memberRole
+    }
+
+    /// The credential's subject (its holder) as the identity string the
+    /// credential carries.
+    public static func subjectID(of claim: VCClaim) -> String? {
+        claim.credentialSubject["id"].flatMap(stringValue)
     }
 
     static func stringValue(_ value: ValueType) -> String? {
