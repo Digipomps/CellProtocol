@@ -70,9 +70,12 @@ public extension GroupEntityHost {
 /// expects, for any approver, with no key and no ceremony. It is therefore
 /// no stronger than its caller; it only exists in this product.
 ///
-/// The challenge is still compared: an approval for another proposal,
-/// decision or approver, or with a nonce the group cell did not issue or
-/// has already taken, is refused as it would be on a real host.
+/// What makes an approval single-use and bound to one proposal, decision
+/// and approver is the group cell's, not this verifier's: the cell redeems
+/// its outstanding nonce against the evidence's challenge before it asks
+/// any verifier, so a challenge it did not issue, or has already taken, is
+/// refused as it would be on a real host. The verifier itself only takes
+/// its own method and the challenge it is handed.
 public struct AcceptingFreshAuthVerifier: GroupApprovalFreshAuthVerifying {
     /// The evidence method this verifier takes, and the only one.
     public static let method = "test"
