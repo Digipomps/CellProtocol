@@ -219,39 +219,102 @@ public class CellResolver: CellResolverProtocol {
         startLifecycleSweepLoop()
     }
 
-    /// Weak carrier for the resolver that is constructing or decoding a Cell
-    /// in the current task. Weak so a task that outlives the construction
-    /// never keeps the resolver alive.
-    private final class ConstructingResolverReference: @unchecked Sendable {
-        weak var resolver: CellResolver?
+    /// One construction of one Cell from a resolve. The Cell under
+    /// construction claims the resolver in its initialiser; nothing else can.
+    /// A claim is taken at most once, only by a Cell of exactly the resolve's
+    /// type, and only until the construction returns, so child Cells and
+    /// tasks that inherit the task-local value are never bound by it. The
+    /// resolver is held weakly so an inherited value never keeps it alive.
+    private final class CellConstructionClaim: @unchecked Sendable {
+        private let lock = NSLock()
+        private weak var resolver: CellResolver?
+        private let cellType: ObjectIdentifier
+        private weak var claimant: GeneralCell?
+        private var isOpen = true
 
-        init(_ resolver: CellResolver) {
+        init(resolver: CellResolver, cellType: Any.Type) {
             self.resolver = resolver
+            self.cellType = ObjectIdentifier(cellType)
+        }
+
+        func claim(for cell: GeneralCell) -> CellResolver? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard isOpen, ObjectIdentifier(type(of: cell)) == cellType else {
+                return nil
+            }
+            isOpen = false
+            claimant = cell
+            return resolver
+        }
+
+        /// Ends the construction and returns the Cell that took the claim.
+        func close() -> GeneralCell? {
+            lock.lock()
+            defer { lock.unlock() }
+            isOpen = false
+            return claimant
         }
     }
 
-    @TaskLocal private static var constructingResolverReference: ConstructingResolverReference?
+    @TaskLocal private static var cellConstructionClaim: CellConstructionClaim?
 
-    /// The resolver whose construction or load is running in the current
-    /// task. `GeneralCell` reads it in its initialisers, so a subclass that
-    /// installs its runtime bindings from its own initialiser already has
-    /// `owningResolver`.
-    static var resolverConstructingCell: CellResolver? {
-        constructingResolverReference?.resolver
+    /// The resolver that is constructing `cell` in the current task, if
+    /// `cell` is the Cell that construction is for. `GeneralCell` calls it in
+    /// its initialisers, so a subclass that makes itself runtime ready from
+    /// its own initialiser already has `owningResolver`.
+    static func claimConstructingResolver(for cell: GeneralCell) -> CellResolver? {
+        cellConstructionClaim?.claim(for: cell)
     }
 
-    private func constructingCell<T>(_ construct: () async throws -> T) async rethrows -> T {
-        try await Self.$constructingResolverReference.withValue(
-            ConstructingResolverReference(self),
-            operation: construct
-        )
+    private func constructingCell(
+        of cellType: OwnerInstantiable.Type,
+        _ construct: () async throws -> OwnerInstantiable
+    ) async rethrows -> OwnerInstantiable {
+        let claim = CellConstructionClaim(resolver: self, cellType: cellType)
+        let instance: OwnerInstantiable
+        do {
+            instance = try await Self.$cellConstructionClaim.withValue(claim, operation: construct)
+        } catch {
+            claim.close()?.releaseOwningResolver(self)
+            throw error
+        }
+        // A Cell of the same type built inside the initialiser before
+        // `super.init` takes the claim first. It is not the Cell this
+        // resolver created.
+        if let claimant = claim.close(), claimant !== (instance as AnyObject) {
+            claimant.releaseOwningResolver(self)
+        }
+        return instance
     }
 
-    private func decodingCell<T>(_ decode: () throws -> T) rethrows -> T {
-        try Self.$constructingResolverReference.withValue(
-            ConstructingResolverReference(self),
-            operation: decode
-        )
+    /// Whether this resolver's instance table holds exactly this instance.
+    private func holdsCellInstance(_ cell: Emit) async -> Bool {
+        await auditor.loadCellInstance(forUUID: cell.uuid) === cell
+    }
+
+    /// Drops this resolver's binding on `cell` unless it still holds it.
+    private func releaseOwningResolverUnlessHeld(_ cell: Emit) async {
+        guard let generalCell = cell as? GeneralCell,
+              await holdsCellInstance(cell) == false else {
+            return
+        }
+        generalCell.releaseOwningResolver(self)
+    }
+
+    /// Runs one registration of a prepared Cell. If the registration fails
+    /// and the Cell was not held before, the resolver gives the Cell up: a
+    /// failed registration never leaves the Cell naming this resolver.
+    private func registering(_ cell: Emit, _ register: () async throws -> Void) async throws {
+        let wasHeld = await holdsCellInstance(cell)
+        do {
+            try await register()
+        } catch {
+            if wasHeld == false {
+                (cell as? GeneralCell)?.releaseOwningResolver(self)
+            }
+            throw error
+        }
     }
 
 #if DEBUG
@@ -361,7 +424,11 @@ public class CellResolver: CellResolverProtocol {
         }
         await authority.setHardDeleteObserver { [weak self] receipt in
             guard let self else { return }
+            let deleted = await self.auditor.loadCellInstance(forUUID: receipt.resourceID)
             await self.auditor.evictCellInstance(uuid: receipt.resourceID)
+            if let deleted {
+                await self.releaseOwningResolverUnlessHeld(deleted)
+            }
             await self.lifecycleTracker.untrackCell(uuid: receipt.resourceID)
             await self.lifecycleTracker.untrackPersistedCell(uuid: receipt.resourceID)
         }
@@ -696,6 +763,9 @@ public class CellResolver: CellResolverProtocol {
             )
         }
         await auditor.evictCellInstance(uuid: record.uuid)
+        if let cell {
+            await releaseOwningResolverUnlessHeld(cell)
+        }
         await lifecycleTracker.untrackCell(uuid: record.uuid)
         if record.persistancy == .persistant {
             await lifecycleTracker.touchPersistedCell(uuid: record.uuid)
@@ -736,7 +806,7 @@ public class CellResolver: CellResolverProtocol {
         fallbackOwnerIdentityUUID: String? = nil
     ) async -> Bool {
         do {
-            _ = try await prepareCellForRuntime(cell)
+            try await ensureCellRuntimeReady(cell)
         } catch {
             CellBase.diagnosticLog(
                 "Refused to persist Cell \(cell.uuid) before runtime readiness: \(error)",
@@ -2026,6 +2096,7 @@ public class CellResolver: CellResolverProtocol {
             if let cell = await loadCellFromMemory(name:reference) {
                 if await shouldRefreshSharedCell(cell, for: resolve) {
                     await auditor.unregisterSharedReference(endpoint: reference)
+                    await releaseOwningResolverUnlessHeld(cell)
                 } else {
                     await applyLifecycleTrackingIfNeeded(
                         cell: cell,
@@ -2042,6 +2113,7 @@ public class CellResolver: CellResolverProtocol {
                 if await shouldRefreshSharedCell(cell, for: resolve) {
                     _ = deletePersistedCellData(uuid: cell.uuid)
                     await auditor.unregisterSharedReference(endpoint: reference)
+                    await releaseOwningResolverUnlessHeld(cell)
                 } else {
                     CellBase.diagnosticLog("Loaded persisted cell named \(reference)", domain: .resolver)
                     await applyLifecycleTrackingIfNeeded(
@@ -2101,6 +2173,7 @@ public class CellResolver: CellResolverProtocol {
                             name: reference,
                             identity: identity
                         )
+                        await releaseOwningResolverUnlessHeld(cell)
                     case .authorityUnproven:
                         throw CellSetupError.ownerAuthorityUnavailable
                     }
@@ -2224,7 +2297,7 @@ public class CellResolver: CellResolverProtocol {
         }
 
         _ = try await prepareCellForRuntime(emitCell)
-        try await auditor.registerReference(emitCell)
+        try await registering(emitCell) { try await auditor.registerReference(emitCell) }
         await lifecycleTracker.touchPersistedCell(uuid: uuid)
         return emitCell
     }
@@ -2253,14 +2326,14 @@ public class CellResolver: CellResolverProtocol {
             throw CellResolverError.cellNotFound
         }
         await ensurePersistedCellMasterKeyLoaded()
-        let instance = try await constructingCell { try await resolve.new(requester: requester) }
+        let instance = try await constructingCell(of: resolve.cellType) { try await resolve.new(requester: requester) }
         
         guard let emitCell = instance as? Emit else {
             print("Error cell not found for: \(reference) at create cell(2)")
             throw CellResolverError.cellNotFound
         }
         _ = try await prepareCellForRuntime(emitCell)
-        try await auditor.registerReference(emitCell)
+        try await registering(emitCell) { try await auditor.registerReference(emitCell) }
         return emitCell
     }
     
@@ -2270,7 +2343,7 @@ public class CellResolver: CellResolverProtocol {
             throw CellResolverError.cellNotFound
         }
         await ensurePersistedCellMasterKeyLoaded()
-        let instance = try await constructingCell { try await resolve.new() }
+        let instance = try await constructingCell(of: resolve.cellType) { try await resolve.new() }
         guard let cell = instance as? Emit else {
             print("Error cell not found for: \(reference) at create and register cell(2)")
             throw CellResolverError.cellNotFound
@@ -2279,7 +2352,7 @@ public class CellResolver: CellResolverProtocol {
         cell.persistancy = resolve.cellPersistancy
         _ = try await prepareCellForRuntime(cell)
         do {
-            try await auditor.registerReference(cell, endpoint: reference)
+            try await registering(cell) { try await auditor.registerReference(cell, endpoint: reference) }
         } catch ResolverAuditor.AuditorError.registerAtAlreadyTakenEndpoint {
             // Another concurrent requester's first resolve of this named cell
             // won the race to register it between our lookup and our own
@@ -2327,7 +2400,7 @@ public class CellResolver: CellResolverProtocol {
             throw CellSetupError.ownerAuthorityUnavailable
         }
         await ensurePersistedCellMasterKeyLoaded()
-        let instance = try await constructingCell { try await resolve.new(requester: identity) }
+        let instance = try await constructingCell(of: resolve.cellType) { try await resolve.new(requester: identity) }
         guard let cell = instance as? Emit else {
             print("Error cell not found for: \(endpoint) at create and register personal cell (2)")
             throw CellResolverError.cellNotFound
@@ -2336,7 +2409,9 @@ public class CellResolver: CellResolverProtocol {
         cell.persistancy = resolve.cellPersistancy
         _ = try await prepareCellForRuntime(cell)
         do {
-            try await auditor.registerPersonalReference(cell, endpoint: endpoint, identity: identity)
+            try await registering(cell) {
+                try await auditor.registerPersonalReference(cell, endpoint: endpoint, identity: identity)
+            }
         } catch ResolverAuditor.AuditorError.registerAtAlreadyTakenEndpoint {
             guard let registered = await auditor.loadIdentityCellInstance(
                 name: endpoint,
@@ -2765,13 +2840,15 @@ public class CellResolver: CellResolverProtocol {
         _ = try await prepareCellForRuntime(emitCell)
         switch scope {
         case .template:
-            try await auditor.registerReference(emitCell, endpoint: name)
+            try await registering(emitCell) { try await auditor.registerReference(emitCell, endpoint: name) }
             
         case .scaffoldUnique:
-            try? await auditor.registerReference(emitCell, endpoint: name)
+            try? await registering(emitCell) { try await auditor.registerReference(emitCell, endpoint: name) }
             
         case .identityUnique:
-            try await auditor.registerPersonalReference(emitCell, endpoint: name, identity: identity)
+            try await registering(emitCell) {
+                try await auditor.registerPersonalReference(emitCell, endpoint: name, identity: identity)
+            }
         }
         let resolve = await auditor.loadNamedResolve(name)
         await applyLifecycleTrackingIfNeeded(
@@ -2796,7 +2873,11 @@ public class CellResolver: CellResolverProtocol {
     
     public func unregisterEmitCell(uuid: String) async {
         evictRemoteBridges(for: uuid)
+        let unregistered = await auditor.loadCellInstance(forUUID: uuid)
         await auditor.unregisterReference(uuid: uuid)
+        if let unregistered {
+            await releaseOwningResolverUnlessHeld(unregistered)
+        }
         await lifecycleTracker.untrackCell(uuid: uuid)
         await syncRuntimeShadowUnloadIfNeeded(uuid: uuid, persistedSnapshotAvailable: true)
     }
@@ -2858,7 +2939,7 @@ public class CellResolver: CellResolverProtocol {
         guard let typedCellUtility = CellBase.typedCellUtility ?? tcUtility else {
             return .unavailable
         }
-        return decodingCell { typedCellUtility.loadTypedEmitCellResult(with: uuid) }
+        return typedCellUtility.loadTypedEmitCellResult(with: uuid)
     }
 
     /// Restores one persistent scaffold-unique Cell from an owner-bound host
@@ -2948,7 +3029,9 @@ public class CellResolver: CellResolverProtocol {
             return .rejected(.runtimePreparationFailed)
         }
         do {
-            try await auditor.registerPersistedNamedReference(emitCell, endpoint: endpoint)
+            try await registering(emitCell) {
+                try await auditor.registerPersistedNamedReference(emitCell, endpoint: endpoint)
+            }
         } catch {
             return .rejected(.endpointConflict)
         }
@@ -2996,7 +3079,7 @@ public class CellResolver: CellResolverProtocol {
             }
         }
         _ = try await prepareCellForRuntime(emitCell)
-        try await auditor.registerReference(emitCell, endpoint: reference)
+        try await registering(emitCell) { try await auditor.registerReference(emitCell, endpoint: reference) }
         let endpoint = isUUID(reference) ? await auditor.cellname(for: uuid) : reference
         if let endpoint,
            let policy = (await auditor.loadNamedResolve(endpoint))?.lifecyclePolicy,
@@ -3138,7 +3221,7 @@ public class CellResolver: CellResolverProtocol {
             throw CellSetupError.ownerAuthorityUnavailable
         }
         _ = try await prepareCellForRuntime(emitCell)
-        try await auditor.registerReference(emitCell, endpoint: uuid)
+        try await registering(emitCell) { try await auditor.registerReference(emitCell, endpoint: uuid) }
         if let policy = (await auditor.loadNamedResolve(name))?.lifecyclePolicy,
            let persistedTTL = policy.persistedDataTTL,
            persistedTTL > 0 {
@@ -3156,11 +3239,28 @@ public class CellResolver: CellResolverProtocol {
         // A Cell knows its resolver before any runtime binding is installed.
         // The first live resolver keeps the Cell: registering an instance
         // another resolver already owns does not move it.
-        (cell as? GeneralCell)?.adoptOwningResolver(self)
+        if let generalCell = cell as? GeneralCell,
+           generalCell.adoptOwningResolver(self) == false {
+            CellBase.diagnosticLog(
+                "Cell \(cell.uuid) stays with the resolver that already hosts it",
+                domain: .resolver
+            )
+        }
+        do {
+            try await ensureCellRuntimeReady(cell)
+        } catch {
+            await releaseOwningResolverUnlessHeld(cell)
+            throw error
+        }
+        return cell
+    }
+
+    /// Runtime readiness alone. It does not make this resolver the Cell's
+    /// owning resolver: persisting a Cell is not hosting it.
+    private func ensureCellRuntimeReady(_ cell: Emit) async throws {
         if let runtimeReadyCell = cell as? CellRuntimeReady {
             try await runtimeReadyCell.ensureRuntimeReady()
         }
-        return cell
     }
 
     public func registerRemoteCellHost(_ host: String, route: RemoteCellHostRoute = RemoteCellHostRoute()) {
