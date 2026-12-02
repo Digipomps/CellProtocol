@@ -11,6 +11,8 @@ import CellBaseTestSupport
 //   registered by the host, open keys        testTheHostRegistersTheDirectoryAndItDescribesTheRequester
 //   declare, found, restart                  testTheNodeOwnerDeclaresAGroupWithoutARestart
 //   prepare makes keys only when free        testPrepareRefusesTakenNamesBeforeAnyKeyIsMade
+//   a mistyped definition makes no key       testPrepareChecksTheWholeDefinitionBeforeAnyKeyIsMade
+//   the node owner's links elsewhere stay    testALinkedIdentityOfTheNodeOwnerIsRefusedHereOnly
 //   genesis window                           testTheNodeOwnerOpensAGenesisWindowOnlyBeforeCells
 //   stop and resume in the ledger            testStopAndResumeThroughTheDirectoryAreLedgerRecords
 //   node owner only, on every write key      testNobodyButTheNodeOwnerWritesThroughTheDirectory
@@ -103,7 +105,15 @@ final class GroupDirectoryTests: GroupDirectoryTestCase {
         XCTAssertEqual(again.first?[DirectoryField.status], .string("ready"))
         let awaited5 = try await verdict(receipt, as: founder)
         XCTAssertEqual(awaited5, "valid", "the receipt from before the restart")
-        XCTAssertEqual(try self.receipt(in: try XCTUnwrap(again.first)), receipt, "the same receipt is minted again")
+        // The same founding again: seal, record, sequence and head hash. The
+        // signature bytes are not compared, as a P-256 key and Curve25519 on
+        // Apple platforms sign with fresh randomness.
+        let reminted = try self.receipt(in: try XCTUnwrap(again.first))
+        XCTAssertEqual(reminted.seal, receipt.seal, "the same seal is minted again")
+        XCTAssertEqual(reminted.record, receipt.record, "the same record is minted again")
+        XCTAssertEqual(reminted.head.sequence, receipt.head.sequence)
+        XCTAssertEqual(reminted.head.headHash, receipt.head.headHash)
+        XCTAssertTrue(reminted.isIssued(by: try descriptor(nodeOwner)))
 
         // Declaring the same definition again changes nothing.
         let count = try ledgerView().records.count
@@ -243,6 +253,11 @@ final class GroupDirectoryTests: GroupDirectoryTestCase {
             ("the group's custodian", stage.parties.custodian),
         ]
         let newFounder = try await identity("founder:would-be")
+        // A definition the node owner prepared and would declare: refused to
+        // anyone else for who they are, not for what they send.
+        let pending = try await host.prepareDeclared(GroupDeclarationRequest(
+            slug: "pending-group", displayName: "Pending group",
+            ownershipTemplateID: OwnershipAgreement.oneAlone.templateID, founders: [try descriptor(newFounder)]))
         let payloads: [String: Object] = [
             GroupDirectoryContract.declarePrepare: [
                 DirectoryField.slug: .string("would-be"),
@@ -251,7 +266,7 @@ final class GroupDirectoryTests: GroupDirectoryTestCase {
                 DirectoryField.founders: .list([GroupEntityCell.descriptorValue(try descriptor(newFounder))]),
             ],
             GroupDirectoryContract.declareConfirm: [
-                DirectoryField.definitionJSON: .data(try stage.definition.with(trust: .nodeLedger).canonicalFileData()),
+                DirectoryField.definitionJSON: .data(try pending.canonicalFileData()),
             ],
             GroupDirectoryContract.genesisOpen: [DirectoryField.anchorID: .string(anchor.id)],
             GroupDirectoryContract.operateStop: [
@@ -273,7 +288,8 @@ final class GroupDirectoryTests: GroupDirectoryTestCase {
                 let refusal = await directoryRefusal {
                     try await self.directorySet(key, try XCTUnwrap(payloads[key]), as: requester)
                 }
-                XCTAssertNotNil(refusal, "\(who) wrote \(key)")
+                XCTAssertTrue(Self.accessRefusals.contains(refusal ?? "went through"),
+                              "\(who) at \(key): \(refusal ?? "went through")")
             }
             let read = await directoryRefusal { try await self.directoryGet(GroupDirectoryContract.operateState, as: requester) }
             XCTAssertNotNil(read, "\(who) read operate.state")
@@ -292,9 +308,122 @@ final class GroupDirectoryTests: GroupDirectoryTestCase {
         let trusted = try await TrustedIssuerReading(resolver: resolver, owner: nodeOwner).policies()
         XCTAssertEqual(trusted, [], "a refused trust.list reached TrustedIssuers")
 
-        // The node owner's own call goes through.
+        // The node owner's own calls with the same payloads go through.
+        let confirmed = try await directorySet(
+            GroupDirectoryContract.declareConfirm, try XCTUnwrap(payloads[GroupDirectoryContract.declareConfirm]), as: nodeOwner)
+        XCTAssertEqual(confirmed[DirectoryField.status], .string("awaiting_genesis"))
         let stopped = try await directorySet(GroupDirectoryContract.operateStop, try XCTUnwrap(payloads[GroupDirectoryContract.operateStop]), as: nodeOwner)
         XCTAssertEqual(stopped[DirectoryField.stopped], .bool(true))
+    }
+
+    /// What a write refused for who asks answers: the resolver's refusal of
+    /// the `-w-s` access, or the directory's own node-owner check.
+    static let accessRefusals: Set<String> = ["agreement_or_proof_required", "node_owner_required"]
+
+    func testPrepareChecksTheWholeDefinitionBeforeAnyKeyIsMade() async throws {
+        try await startNode([])
+        let founder = try await identity("founder:typo")
+        let second = try await identity("founder:second")
+        func prepare(_ change: (inout Object) -> Void) async -> String? {
+            var payload: Object = [
+                DirectoryField.slug: .string("chess-club"),
+                DirectoryField.displayName: .string("Chess club"),
+                DirectoryField.ownershipTemplateID: .string(OwnershipAgreement.oneAlone.templateID),
+                DirectoryField.founders: .list([GroupEntityCell.descriptorValue(try! self.descriptor(founder))]),
+            ]
+            change(&payload)
+            return await directoryRefusal {
+                try await self.directorySet(GroupDirectoryContract.declarePrepare, payload, as: self.nodeOwner)
+            }
+        }
+        let before = vault.createdContexts
+        let founderValue = GroupEntityCell.descriptorValue(try descriptor(founder))
+        let mistakes: [(String, (inout Object) -> Void)] = [
+            ("a time zone no runtime has", { $0[DirectoryField.timeZoneID] = .string("Europe/Olso") }),
+            ("a credential type with a space", { $0[DirectoryField.credentialType] = .string("Group Role") }),
+            ("a display name over the limit", {
+                $0[DirectoryField.displayName] = .string(String(repeating: "c", count: GroupDefinition.maximumDisplayNameLength + 1))
+            }),
+            ("one founder twice", { $0[DirectoryField.founders] = .list([founderValue, founderValue]) }),
+            ("a quorum one founder cannot meet", {
+                $0[DirectoryField.ownershipTemplateID] = .string(OwnershipAgreement.twoOfThree.templateID)
+            }),
+            ("an unknown template", { $0[DirectoryField.ownershipTemplateID] = .string("three-of-five") }),
+        ]
+        for (what, change) in mistakes {
+            let refusal = await prepare(change)
+            XCTAssertEqual(refusal, "invalid_definition", what)
+            XCTAssertEqual(vault.createdContexts, before, "\(what) made an identity")
+        }
+        XCTAssertEqual(try ledgerView().records.count, 0, "a refused prepare wrote to the ledger")
+
+        // Corrected, the same slug is free and gets its keys.
+        let corrected = await prepare {
+            $0[DirectoryField.timeZoneID] = .string("Europe/Oslo")
+            $0[DirectoryField.founders] = .list([founderValue, GroupEntityCell.descriptorValue(try! self.descriptor(second))])
+            $0[DirectoryField.ownershipTemplateID] = .string(OwnershipAgreement.twoOfThree.templateID)
+        }
+        XCTAssertNil(corrected)
+        let anchor = try GroupAnchor(slug: "chess-club")
+        XCTAssertEqual(Set(vault.createdContexts).subtracting(before), [anchor.ownerContext, anchor.custodianContext])
+    }
+
+    /// The directory refuses an identity linked to the node owner on every
+    /// write key, without marking the node owner as an organization in the
+    /// process-wide link registry: the node owner's other cells still take
+    /// the link.
+    func testALinkedIdentityOfTheNodeOwnerIsRefusedHereOnly() async throws {
+        linkedOwnerUUIDs.append(nodeOwner.uuid)
+        await IdentityLinkRegistry.shared.clear(ownerUUID: nodeOwner.uuid)
+        let stage = try await startStage()
+        let anchor = stage.definition.anchor
+        let elsewhere = await GeneralCell(owner: nodeOwner)
+        let cell = try await directory(as: nodeOwner)
+        let linked = try await identity("node-owner:linked-device")
+        let record = IdentityLinkRecord(
+            linkID: "link-\(linked.uuid)",
+            entityBinding: EntityBindingDescriptor(
+                mode: .localEntityAnchor,
+                entityAnchorReference: EntityGenesisService.anchorReference
+            ),
+            linkedIdentity: try descriptor(linked),
+            approvedDomains: Array(Set([cell.identityDomain, elsewhere.identityDomain])),
+            approvedIdentityContexts: [],
+            approvedScopes: [IdentityLinkScope.sameEntity],
+            issuerIdentityUUID: nodeOwner.uuid,
+            issuerType: .existingDevice,
+            status: .active,
+            linkedAt: FixtureGroup.sealedAt
+        )
+        await IdentityLinkRegistry.shared.restore(ownerUUID: nodeOwner.uuid, records: [record])
+
+        let marked = await IdentityLinkRegistry.shared.isOrganization(ownerUUID: nodeOwner.uuid)
+        XCTAssertFalse(marked, "the directory marked the node owner as an organization")
+        let decision = await elsewhere.authorizationDecision(requestedAccess: "r---", at: "anything", for: linked)
+        XCTAssertTrue(decision.allowed, "another cell of the node owner lost the owner's link")
+        XCTAssertEqual(decision.reasonCode, "linked_identity_proof")
+
+        let ledgerBefore = try currentLedger()
+        for (key, payload): (String, Object) in [
+            (GroupDirectoryContract.operateStop, [
+                DirectoryField.anchorID: .string(anchor.id), DirectoryField.reason: .string(Self.reason),
+            ]),
+            (GroupDirectoryContract.genesisOpen, [DirectoryField.anchorID: .string(anchor.id)]),
+            (GroupDirectoryContract.declarePrepare, [
+                DirectoryField.slug: .string("linked-group"),
+                DirectoryField.displayName: .string("Linked group"),
+                DirectoryField.ownershipTemplateID: .string(OwnershipAgreement.oneAlone.templateID),
+                DirectoryField.founders: .list([GroupEntityCell.descriptorValue(try descriptor(stage.founder))]),
+            ]),
+        ] {
+            let refusal = await directoryRefusal { try await self.directorySet(key, payload, as: linked) }
+            XCTAssertEqual(refusal, "node_owner_required", "a linked identity at \(key)")
+        }
+        let read = await directoryRefusal { try await self.directoryGet(GroupDirectoryContract.operateState, as: linked) }
+        XCTAssertNotNil(read, "a linked identity read operate.state")
+        XCTAssertEqual(try currentLedger(), ledgerBefore)
+        let status = await host.status(of: anchor)
+        XCTAssertEqual(status, .ready)
     }
 
     func testGroupsMineShowsOnlyTheRequestersOwnGroups() async throws {
