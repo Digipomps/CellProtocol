@@ -49,7 +49,8 @@ public enum GroupStatus: Equatable, Sendable {
 
 /// A configuration fault. A start that throws one has registered no group
 /// of this start that was not registered before: every check that throws
-/// runs before the first group is registered.
+/// runs before the first group is registered. The one exception is
+/// `stopNotTaken`, which can only be seen once its group is registered.
 public enum GroupStartError: Error, Equatable, Sendable {
     /// A group not listed as optional cannot run: a missing identity, a key
     /// that is not the definition's, a custody that does not hold the key,
@@ -64,9 +65,12 @@ public enum GroupStartError: Error, Equatable, Sendable {
     /// A configured stop's reason is shorter or longer than a stop record
     /// takes, or holds characters it does not take.
     case stopReasonInvalid(GroupAnchor)
-    /// Not thrown any more: a configured stop that does not take refuses
-    /// its group in the report (`restore_failed`). Kept so code that names
-    /// it still builds.
+    /// A configured stop did not take on a group that is not otherwise
+    /// refused and not listed as optional. Thrown after the group is held
+    /// refused (`restore_failed`), so it never serves, also when the start
+    /// is called again; groups registered earlier in the same start stay
+    /// registered. On an optional group the refusal is in the report and
+    /// nothing is thrown.
     case stopNotTaken(GroupAnchor)
     /// The process's status registry is bound for its life
     /// (`GroupStatusHighWaterMarks.bind(_:to:)`) to another node anchor
@@ -138,8 +142,9 @@ extension GroupEntityHost {
     /// returns the same cells and changes nothing.
     ///
     /// Throws `GroupStartError` for a fault in the configuration (see there)
-    /// on a group not listed as optional, before any group is registered.
-    /// Storage and the ledger never throw: a group whose storage or ledger
+    /// on a group not listed as optional, before any group is registered,
+    /// and `GroupStartError.stopNotTaken` after it, for a configured stop
+    /// that did not take on such a group. Storage and the ledger never throw: a group whose storage or ledger
     /// cannot be relied on is refused in the report, and every other group
     /// starts. A configured stop for an anchor the start does not know is
     /// a typo and throws when the ledger was read; when it could not be,
@@ -280,10 +285,14 @@ extension GroupEntityHost {
                 }
             }
             // A configured stop that did not take refuses the group: it never
-            // serves without the stop it was configured with.
-            if configuredStops[anchor] != nil, let held = self.entry(for: anchor),
-               held.state.configuredStop == nil, held.state.refusal == nil {
+            // serves without the stop it was configured with. On a group not
+            // listed as optional it is a configuration fault too, and the
+            // start throws once the group is held refused.
+            if configuredStops[anchor] != nil, await configuredStopTook(anchor) == false {
                 _ = try? refuse(anchor, .restoreFailed)
+                if options.optional.contains(anchor) == false {
+                    throw GroupStartError.stopNotTaken(anchor)
+                }
             }
             let entry = self.entry(for: anchor)
             let status = await self.status(of: anchor) ?? .refused(.notRegistered)
@@ -299,6 +308,20 @@ extension GroupEntityHost {
                 groupCellUUID: nil, vaultCellUUID: nil, configuredStop: true))
         }
         return GroupRegistrationReport(groups: lines, ledgerRefusal: ledgerRefusal)
+    }
+
+    /// Whether the stop the configuration holds for `anchor` is in place, or
+    /// the group is refused anyway. A group the table holds without the
+    /// stop, or not at all, did not take it.
+    private func configuredStopTook(_ anchor: GroupAnchor) async -> Bool {
+        guard let held = entry(for: anchor) else { return false }
+        if held.state.refusal != nil { return true }
+        guard held.state.configuredStop != nil else { return false }
+        // The table holds it; the group answers as stopped, or is refused.
+        switch await status(of: anchor) {
+        case .stopped?, .refused?: return true
+        case .ready?, .awaitingGenesis?, nil: return false
+        }
     }
 
     /// What in the host's configuration keeps `definition` from running, or

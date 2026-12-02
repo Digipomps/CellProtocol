@@ -394,6 +394,11 @@ final class GroupResolverTable: @unchecked Sendable {
             if let held = entry.state.configuredStop {
                 next.configuredStop = held
             }
+            #if DEBUG
+            if dropsNewConfiguredStops, entry.state.configuredStop == nil {
+                next.configuredStop = nil
+            }
+            #endif
             let cells = [next.groupCellUUID, next.vaultCellUUID].compactMap { $0 }
             guard cells.allSatisfy({ $0.isEmpty == false }), Set(cells).count == cells.count else {
                 throw GroupTableRefusal.cellTaken
@@ -439,6 +444,16 @@ final class GroupResolverTable: @unchecked Sendable {
     }
 
     #if DEBUG
+    private var dropsNewConfiguredStops = false
+
+    /// Tests only: while true, an update does not set a configured stop the
+    /// entry does not hold yet, as a fault in the table would. A configured
+    /// stop already held stays.
+    var dropsNewConfiguredStopsForTesting: Bool {
+        get { locked { dropsNewConfiguredStops } }
+        set { locked { dropsNewConfiguredStops = newValue } }
+    }
+
     /// Empties the table and lets a host attach again. Tests only.
     func resetForTesting() {
         locked {
@@ -448,6 +463,7 @@ final class GroupResolverTable: @unchecked Sendable {
             order.removeAll()
             protectedNames.removeAll()
             retired.removeAll()
+            dropsNewConfiguredStops = false
         }
     }
     #endif
