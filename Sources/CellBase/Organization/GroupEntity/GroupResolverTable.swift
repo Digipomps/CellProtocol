@@ -70,7 +70,74 @@ enum GroupTableRefusal: String, Error, Equatable, Sendable, CaseIterable {
 /// What the one host attached to a table holds. Only the table makes one,
 /// and every write to the table asks for it.
 final class GroupHostAttachment: Sendable {
-    fileprivate init() {}
+    /// What the host told the table about itself when it attached. Fixed for
+    /// the life of the table.
+    let context: GroupHostContext?
+
+    fileprivate init(context: GroupHostContext?) {
+        self.context = context
+    }
+}
+
+/// What a group cell needs from the host of its resolver, beside its own
+/// group's entry: where owner keys are proven, who the operator is, and the
+/// time. A cell reads it through its own resolver's table, never from a
+/// process static.
+struct GroupHostContext: @unchecked Sendable {
+    /// The identity vault the host was built on. A reference type.
+    let identityVault: IdentityVaultProtocol
+    /// The node owner's public key: the operator of every group here.
+    let nodeOwnerKey: IdentityPublicKeyDescriptor
+    /// The system clock on a production host. A test host fixes its own at
+    /// construction; there is no setter.
+    let clock: @Sendable () -> Date
+    /// How often a ready vault cell offers its status list to the node again.
+    let heartbeatInterval: TimeInterval
+    /// True for a host made by the test support. Every state says so.
+    let isTestHost: Bool
+    /// Where a stop or a resume is recorded before it takes effect.
+    let operatorRecords: GroupOperatorRecordsReference
+
+    var now: Date { clock() }
+}
+
+/// Records an operator's stop or resume of one group in the node ledger and
+/// in the group's table entry, in that order.
+protocol GroupOperatorRecording: AnyObject, Sendable {
+    /// Returns once the ledger holds a stop for the group, also when it held
+    /// one already.
+    func recordStop(of anchor: GroupAnchor, reason: String) async throws
+    /// Returns once the ledger holds a resume after the group's stop. Throws
+    /// `GroupOperatorRecordError.notStopped` when the ledger holds no stop.
+    func recordResume(of anchor: GroupAnchor) async throws
+}
+
+enum GroupOperatorRecordError: Error, Equatable, Sendable {
+    /// The host has no ledger to write to, or the write did not land.
+    case ledgerUnavailable
+    /// The ledger holds no stop for the group, so there is nothing to lift.
+    case notStopped
+}
+
+/// The host as the recorder of stops, held weakly: a context outlives
+/// nothing, and a host that is gone records nothing.
+final class GroupOperatorRecordsReference: @unchecked Sendable {
+    private let lock = NSLock()
+    private weak var recorder: (any GroupOperatorRecording)?
+
+    init() {}
+
+    func set(_ recorder: any GroupOperatorRecording) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.recorder = recorder
+    }
+
+    var current: (any GroupOperatorRecording)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorder
+    }
 }
 
 /// An operator stop as the table holds it.
@@ -90,6 +157,9 @@ struct GroupTableEntry: Sendable {
         /// Why the group does not serve. One group's refusal is its own.
         var refusal: GroupEntityRefusal?
         var stop: GroupTableStop?
+        /// Until when empty storage may become this group, as the host read
+        /// it from the group's trust anchor. nil: never.
+        var genesisOpenUntil: Date?
     }
 
     let definition: GroupDefinition
@@ -140,10 +210,10 @@ final class GroupResolverTable: @unchecked Sendable {
     /// Attaches the one host of this resolver. A second call throws
     /// `hostAlreadyAttached`, also after the first host is gone: a resolver
     /// that has had a host does not get another.
-    func attachHost() throws -> GroupHostAttachment {
+    func attachHost(context: GroupHostContext? = nil) throws -> GroupHostAttachment {
         try locked {
             guard attachment == nil else { throw GroupTableRefusal.hostAlreadyAttached }
-            let made = GroupHostAttachment()
+            let made = GroupHostAttachment(context: context)
             attachment = made
             return made
         }
@@ -151,6 +221,12 @@ final class GroupResolverTable: @unchecked Sendable {
 
     var hasHost: Bool {
         locked { attachment != nil }
+    }
+
+    /// What the attached host told the table about itself. nil when no host
+    /// is attached, and for a host that told nothing.
+    var hostContext: GroupHostContext? {
+        locked { attachment?.context }
     }
 
     // Caller holds the lock.

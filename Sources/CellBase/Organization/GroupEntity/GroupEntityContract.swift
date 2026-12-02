@@ -226,6 +226,13 @@ public enum GroupEntityRefusal: String, Codable, Sendable, CaseIterable {
 
 /// Schemas both cells' Explore contracts use.
 enum GroupEntitySchema {
+    /// An object value, filled in by `body`.
+    static func object(_ body: (inout Object) -> Void) -> Object {
+        var object = Object()
+        body(&object)
+        return object
+    }
+
     /// A field that is always present and may hold nothing: the stated type,
     /// or null.
     static func nullable(_ type: String, description: String? = nil) -> ValueType {
