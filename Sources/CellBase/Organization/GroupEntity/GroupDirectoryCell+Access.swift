@@ -155,8 +155,11 @@ extension GroupDirectoryCell {
             agreementTemplate.conditions = [Self.admissionCondition]
             agreementTemplate.grants = []
         }
-        // An identity linked to the node owner must not pass as the owner.
-        await IdentityLinkRegistry.shared.markOrganization(ownerUUID: owner.uuid, machineIdentityUUIDs: [])
+        // An identity linked to the node owner does not pass as the owner
+        // here: `isNodeOwner` refuses a linked-identity proof and any key
+        // but the host's. The node owner is not marked as an organization in
+        // the process-wide link registry: that would take the owner's links
+        // from every other cell the owner owns.
         await setupKeys(owner: owner)
     }
 
