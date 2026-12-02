@@ -15,7 +15,14 @@ import Foundation
 /// The calling thread blocks until the work is done, so the work is never
 /// executed concurrently with its caller and no encoder is shared between
 /// threads.
-public enum LargeStackCoding {
+///
+/// The name carries the `Cell` prefix on purpose: host packages already
+/// export a type called `LargeStackCoding`, and a second public type of that
+/// name here would make every unqualified use ambiguous in a module that
+/// imports both. A host that wants the short name declares
+/// `typealias LargeStackCoding = CellLargeStackCoding` in place of its own
+/// copy.
+public enum CellLargeStackCoding {
     /// Stack size of the dedicated thread.
     public static let stackSize = 8 * 1024 * 1024
 
@@ -63,12 +70,12 @@ private final class LargeStackJob<T>: @unchecked Sendable {
     func waitForResult() throws -> T {
         done.wait()
         guard let result else {
-            throw LargeStackCodingError.noResult
+            throw CellLargeStackCodingError.noResult
         }
         return try result.get()
     }
 }
 
-enum LargeStackCodingError: Error {
+enum CellLargeStackCodingError: Error {
     case noResult
 }

@@ -279,20 +279,20 @@ final class VerifiedPersistTests: XCTestCase {
 
     // MARK: - Large stack
 
-    func testLargeStackCodingRunsOnTheLargeStackAndReturnsTheResult() throws {
-        let observed = try LargeStackCoding.run { Thread.current.stackSize }
-        XCTAssertEqual(observed, LargeStackCoding.stackSize)
-        XCTAssertFalse(try LargeStackCoding.run { Thread.isMainThread })
+    func testCellLargeStackCodingRunsOnTheLargeStackAndReturnsTheResult() throws {
+        let observed = try CellLargeStackCoding.run { Thread.current.stackSize }
+        XCTAssertEqual(observed, CellLargeStackCoding.stackSize)
+        XCTAssertFalse(try CellLargeStackCoding.run { Thread.isMainThread })
     }
 
-    func testLargeStackCodingRethrowsTheErrorOfTheWork() {
+    func testCellLargeStackCodingRethrowsTheErrorOfTheWork() {
         struct Refused: Error, Equatable {}
-        XCTAssertThrowsError(try LargeStackCoding.run { throw Refused() } as Int) { error in
+        XCTAssertThrowsError(try CellLargeStackCoding.run { throw Refused() } as Int) { error in
             XCTAssertTrue(error is Refused)
         }
     }
 
-    func testLargeStackCodingRoundTripsADeeplyNestedDocument() throws {
+    func testCellLargeStackCodingRoundTripsADeeplyNestedDocument() throws {
         indirect enum Nested: Codable, Equatable {
             case leaf(Int)
             case node(Nested)
@@ -304,8 +304,8 @@ final class VerifiedPersistTests: XCTestCase {
             document = .node(document)
         }
 
-        let data = try LargeStackCoding.encode(document)
-        let decoded = try LargeStackCoding.decode(Nested.self, from: data)
+        let data = try CellLargeStackCoding.encode(document)
+        let decoded = try CellLargeStackCoding.decode(Nested.self, from: data)
 
         XCTAssertEqual(decoded, document)
     }
