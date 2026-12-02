@@ -64,3 +64,35 @@ public extension GroupEntityHost {
         )
     }
 }
+
+/// A fresh-authentication verifier for tests. It accepts evidence whose
+/// method is `test` and whose challenge is exactly the one the group cell
+/// expects, for any approver, with no key and no ceremony. It is therefore
+/// no stronger than its caller; it only exists in this product.
+///
+/// The challenge is still compared: an approval for another proposal,
+/// decision or approver, or with a nonce the group cell did not issue or
+/// has already taken, is refused as it would be on a real host.
+public struct AcceptingFreshAuthVerifier: GroupApprovalFreshAuthVerifying {
+    /// The evidence method this verifier takes, and the only one.
+    public static let method = "test"
+
+    public init() {}
+
+    /// Evidence this verifier accepts for `challenge`.
+    public static func evidence(for challenge: Data, at now: Date = Date()) -> IdentityLinkFreshAuthEvidence {
+        IdentityLinkFreshAuthEvidence(
+            method: method,
+            challenge: challenge,
+            performedAt: ISO8601DateFormatter().string(from: now))
+    }
+
+    public func verify(
+        evidence: IdentityLinkFreshAuthEvidence,
+        expectedChallenge: Data,
+        approver: IdentityPublicKeyDescriptor,
+        now: Date
+    ) async -> Bool {
+        evidence.method == Self.method && evidence.challenge == expectedChallenge
+    }
+}

@@ -71,9 +71,12 @@ public final class GroupEntityHost: @unchecked Sendable {
     let resolver: CellResolver
     let identityVault: IdentityVaultProtocol
     let nodeOwnerKey: IdentityPublicKeyDescriptor
+    /// The node owner as the identity vault holds it: the identity that
+    /// signs the node ledger and owns the directory cell.
+    let nodeOwner: Identity
     let context: GroupHostContext
 
-    private let attachment: GroupHostAttachment
+    let attachment: GroupHostAttachment
     private let lock = NSLock()
     /// Writes stops and resumes. The host's context holds it too, so it
     /// lives as long as the resolver's table does, also when the host object
@@ -83,6 +86,10 @@ public final class GroupEntityHost: @unchecked Sendable {
     private var resolvesAdded: Set<String> = []
     /// Registrations run one at a time.
     private let registrationGate = GroupMutationGate()
+    /// Starts run one at a time, around the registrations they make.
+    let startGate = GroupMutationGate()
+    /// The node ledger once a start has opened it, and its cell.
+    var openedLedger: (book: GroupLedgerBook, cell: GroupDirectoryCell)?
 
     /// Attaches a host to `resolver`. A resolver takes one host in its life:
     /// a second throws `GroupEntityRefused(.hostAlreadyAttached)`.
@@ -169,13 +176,14 @@ public final class GroupEntityHost: @unchecked Sendable {
         self.resolver = resolver
         self.identityVault = identityVault
         self.nodeOwnerKey = nodeOwnerKey
+        self.nodeOwner = held
         self.adapters = adapters
         self.context = context
         self.recorder = recorder
         recorder.attach(to: resolver.groupTable, as: attachment)
     }
 
-    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+    func locked<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
         return try body()
@@ -606,8 +614,16 @@ public final class GroupEntityHost: @unchecked Sendable {
         try await addResolve(named: name, anchor: anchor, owner: owner, type: OrganizationVaultCell.self)
     }
 
-    private func addResolve<T: Emit & OwnerInstantiable>(
+    func addResolve<T: Emit & OwnerInstantiable>(
         named name: String, anchor: GroupAnchor, owner: Identity, type: T.Type
+    ) async throws {
+        try await addResolve(named: name, identityDomain: anchor.ownerContext, owner: owner, type: type)
+    }
+
+    /// Adds a persistent, strict resolve for `name` with `owner` as its
+    /// owner, once. A name the resolver already holds is a conflict.
+    func addResolve<T: Emit & OwnerInstantiable>(
+        named name: String, identityDomain: String, owner: Identity, type: T.Type
     ) async throws {
         if locked({ resolvesAdded.contains(name) }) {
             return
@@ -617,7 +633,7 @@ public final class GroupEntityHost: @unchecked Sendable {
                 name: name,
                 cellScope: .scaffoldUnique,
                 persistency: .persistant,
-                identityDomain: anchor.ownerContext,
+                identityDomain: identityDomain,
                 owner: owner,
                 ownerPolicy: .strict,
                 type: type
@@ -630,13 +646,13 @@ public final class GroupEntityHost: @unchecked Sendable {
 
     /// Takes back the resolve this host added for `name`, with whatever cell
     /// is registered under it. Storage is not touched.
-    private func withdrawResolve(named name: String) async {
+    func withdrawResolve(named name: String) async {
         guard locked({ resolvesAdded.remove(name) }) != nil else { return }
         await resolver.withdrawCellResolve(named: name)
     }
 
     @discardableResult
-    private func update(
+    func update(
         _ anchor: GroupAnchor, _ change: (inout GroupTableEntry.State) -> Void
     ) throws -> GroupTableEntry {
         do {
@@ -644,6 +660,11 @@ public final class GroupEntityHost: @unchecked Sendable {
         } catch let refusal as GroupTableRefusal {
             throw GroupEntityRefused(refusal.refusal)
         }
+    }
+
+    /// Whether this host added the resolve for `name`.
+    func addedResolve(named name: String) -> Bool {
+        locked { resolvesAdded.contains(name) }
     }
 
     /// Holds a refusal against one group. The first refusal stays.
@@ -675,6 +696,10 @@ extension GroupEntityHost: GroupOperatorRecording {
 
     func recordResume(of anchor: GroupAnchor) async throws {
         try await recorder.recordResume(of: anchor)
+    }
+
+    func recordFounded(of anchor: GroupAnchor) async throws {
+        try await recorder.recordFounded(of: anchor)
     }
 }
 
@@ -709,6 +734,12 @@ final class GroupHostOperatorRecorder: GroupOperatorRecording, @unchecked Sendab
         lock.lock()
         defer { lock.unlock() }
         ledgerBook = book
+    }
+
+    private var currentTable: GroupResolverTable? {
+        lock.lock()
+        defer { lock.unlock() }
+        return table
     }
 
     private var book: GroupLedgerBook? {
@@ -748,6 +779,33 @@ final class GroupHostOperatorRecorder: GroupOperatorRecording, @unchecked Sendab
                 $0.stop = GroupTableStop(reason: held.reason, at: held.at)
             }
         }
+    }
+
+    /// Appends the group's `active` record: its vault holds the sealed group
+    /// now. From then on the genesis window is closed for the group, in the
+    /// entry at once and at every later start. A group whose cells the
+    /// ledger does not hold gets nothing appended.
+    func recordFounded(of anchor: GroupAnchor) async throws {
+        guard let book else {
+            throw GroupOperatorRecordError.ledgerUnavailable
+        }
+        guard let definition = currentTable?.entry(for: anchor)?.definition else {
+            throw GroupOperatorRecordError.ledgerUnavailable
+        }
+        if case .verified(let view) = await book.reading, let group = view.group(anchor) {
+            if group.isActive == false {
+                guard group.cells != nil else { throw GroupOperatorRecordError.ledgerUnavailable }
+                do {
+                    try await book.append(.active(definition), actor: nodeOwnerKey, now: clock())
+                } catch GroupLedgerError.refused(.alreadyActive) {
+                } catch {
+                    throw GroupOperatorRecordError.ledgerUnavailable
+                }
+            }
+        } else {
+            throw GroupOperatorRecordError.ledgerUnavailable
+        }
+        try update(anchor) { $0.genesisRecorded = true }
     }
 
     /// Lifts the ledger's stop and nothing else. A stop the configuration

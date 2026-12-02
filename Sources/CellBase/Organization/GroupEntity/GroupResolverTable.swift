@@ -110,6 +110,9 @@ protocol GroupOperatorRecording: AnyObject, Sendable {
     /// Returns once the ledger holds a resume after the group's stop. Throws
     /// `GroupOperatorRecordError.notStopped` when the ledger holds no stop.
     func recordResume(of anchor: GroupAnchor) async throws
+    /// Returns once the ledger holds the group's `active` record, also when
+    /// it held one already, and the entry says the group was founded.
+    func recordFounded(of anchor: GroupAnchor) async throws
 }
 
 enum GroupOperatorRecordError: Error, Equatable, Sendable {
