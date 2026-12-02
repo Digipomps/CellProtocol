@@ -49,3 +49,29 @@ public enum CellPersistVerificationError: Error, Equatable {
     /// The reloaded snapshot does not match the state that was written.
     case digestMismatch(expected: Data, stored: Data)
 }
+
+public extension CellPersistVerificationError {
+    /// Whether the stored snapshot can differ from what it was before the
+    /// call that threw this error.
+    ///
+    /// `false`: the call stopped before the write, or storage refused the
+    /// write. The previous snapshot, or the absence of one, is what storage
+    /// had before. For `writeFailed` this relies on the storage replacing a
+    /// snapshot atomically, as the file storages do.
+    ///
+    /// `true`: storage accepted the write and the read-back did not confirm
+    /// it. Storage may hold the new state, the previous state or something
+    /// else, and it is not restored. A caller that refuses or rolls back its
+    /// mutation must persist the state it keeps once more, and must treat the
+    /// stored snapshot as unconfirmed until a verified persist has returned.
+    var storedSnapshotMayHaveBeenReplaced: Bool {
+        switch self {
+        case .cellNotPersistent, .cellNotVerifiable, .cellNotCodable, .runtimeNotReady,
+             .storageNotConfigured, .digestFailed, .writeFailed:
+            return false
+        case .readBackMissing, .readBackUnavailable, .readBackNotVerifiable,
+             .readBackDigestFailed, .digestMismatch:
+            return true
+        }
+    }
+}
