@@ -297,6 +297,11 @@ actor ResolverAuditor {
         cellInstanceDict[uuid] = nil
     }
     
+    /// Takes a stored resolve back. The name is free again.
+    func removeNamedResolve(_ name: String) {
+        namedCellResolves[name] = nil
+    }
+
     func loadNamedResolve(_ name: String) -> CellResolve? {
         namedCellResolves[name]
     }

@@ -322,7 +322,7 @@ final class OrganizationVaultCellTests: GroupVaultCellTestCase {
         storage.isUnavailable = true
         clock.now = FixtureGroup.duringGenesis
         try await boot()
-        var registration = try await host.registerVault(definition, plan: .restore(uuid: try XCTUnwrap(vaultUUID)))
+        var registration = try await host.registerVault(definition, plan: .restore(uuid: try XCTUnwrap(vaultUUID), genesisRecorded: false))
         XCTAssertEqual(registration.refusal, .cellStorageUnavailable)
         XCTAssertNil(registration.cell)
         XCTAssertEqual(host.entry(for: definition.anchor)?.state.refusal, .cellStorageUnavailable)
@@ -333,7 +333,7 @@ final class OrganizationVaultCellTests: GroupVaultCellTestCase {
         // The recorded cell is not in storage at all.
         XCTAssertTrue(storage.remove(uuid: try XCTUnwrap(vaultUUID)))
         try await boot()
-        registration = try await host.registerVault(definition, plan: .restore(uuid: try XCTUnwrap(vaultUUID)))
+        registration = try await host.registerVault(definition, plan: .restore(uuid: try XCTUnwrap(vaultUUID), genesisRecorded: false))
         XCTAssertEqual(registration.refusal, .storageMissing, "inside the genesis window too")
         XCTAssertNil(registration.cell)
         known = await resolver.resolveOwnerPolicy(named: definition.names.vault)
@@ -423,7 +423,7 @@ final class OrganizationVaultCellTests: GroupVaultCellTestCase {
         // The host could not read the storage of the recorded cell.
         storage.isUnavailable = true
         try await boot()
-        let registration = try await host.registerVault(definition, plan: .restore(uuid: uuid))
+        let registration = try await host.registerVault(definition, plan: .restore(uuid: uuid, genesisRecorded: false))
         XCTAssertEqual(registration.refusal, .cellStorageUnavailable)
         XCTAssertNil(registration.cell)
         storage.isUnavailable = false
@@ -877,7 +877,7 @@ final class OrganizationVaultCellTests: GroupVaultCellTestCase {
         let next = try XCTUnwrap(resolver)
         let stop = try ledgerStop()
         let phase = try await withTimeout(seconds: 20, "vault cell install with a snapshot present") {
-            _ = try await booted.registerVault(definition, plan: .restore(uuid: uuid), stop: stop)
+            _ = try await booted.registerVault(definition, plan: .restore(uuid: uuid, genesisRecorded: false), stop: stop)
             let cell = try await next.cellAtEndpoint(endpoint: FixtureGroup.vaultEndpoint, requester: owner)
             guard let vault = cell as? OrganizationVaultCell else { return "not the vault cell" }
             let value = try await vault.get(keypath: OrganizationVaultCellContract.state, requester: owner)

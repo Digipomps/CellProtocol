@@ -3287,6 +3287,60 @@ public class CellResolver: CellResolverProtocol {
         requester: Identity,
         authorization: CellResolverRecoveryAuthorization
     ) async -> PersistedNamedScaffoldCellRestoreResult where T: Emit & OwnerInstantiable {
+        await restorePersistedNamedScaffoldCell(
+            uuid: uuid, named: endpoint, as: expectedType, requester: requester,
+            authorization: authorization, ownStorageOnly: false)
+    }
+
+    /// As `restorePersistedNamedScaffoldCell`, reading through this
+    /// resolver's own storage only. The process-wide utility is not
+    /// consulted: what is restored is the file `persistCellSnapshotVerified`
+    /// writes for this resolver, also when another resolver's storage is the
+    /// process default.
+    func restorePersistedNamedScaffoldCellFromOwnStorage<T>(
+        uuid: String,
+        named endpoint: String,
+        as expectedType: T.Type,
+        requester: Identity,
+        authorization: CellResolverRecoveryAuthorization
+    ) async -> PersistedNamedScaffoldCellRestoreResult where T: Emit & OwnerInstantiable {
+        await restorePersistedNamedScaffoldCell(
+            uuid: uuid, named: endpoint, as: expectedType, requester: requester,
+            authorization: authorization, ownStorageOnly: true)
+    }
+
+    /// Takes back a named resolve and whatever instance is registered under
+    /// the name, so the name resolves to nothing again. Storage is not
+    /// touched. For a caller that added the resolve and then could not put
+    /// the cell it was for behind it: a name left with a resolve and no cell
+    /// is given a new, empty cell by the first caller that resolves it.
+    func withdrawCellResolve(named name: String) async {
+        if let uuid = await auditor.celluuid(for: name) {
+            let held = await auditor.loadCellInstance(forUUID: uuid)
+            await auditor.unregisterSharedReference(endpoint: name)
+            if let held {
+                await releaseOwningResolverUnlessHeld(held)
+            }
+            await lifecycleTracker.untrackCell(uuid: uuid)
+        }
+        await auditor.removeNamedResolve(name)
+    }
+
+    /// The instance registered under `name` now. Never loads and never
+    /// builds one.
+    func liveNamedCell(named name: String) async -> Emit? {
+        guard let uuid = await auditor.celluuid(for: name) else { return nil }
+        return await auditor.loadCellInstance(forUUID: uuid)
+    }
+
+    private func restorePersistedNamedScaffoldCell<T>(
+        uuid: String,
+        named endpoint: String,
+        as expectedType: T.Type,
+        requester: Identity,
+        authorization: CellResolverRecoveryAuthorization,
+        ownStorageOnly: Bool
+    ) async -> PersistedNamedScaffoldCellRestoreResult where T: Emit & OwnerInstantiable {
         _ = authorization
         guard let requestedUUID = UUID(uuidString: uuid) else {
             return .rejected(.invalidUUID)
@@ -3316,7 +3370,10 @@ public class CellResolver: CellResolverProtocol {
         }
 
         let emitCell: Emit
-        switch await loadTypedEmitCellResult(with: uuid) {
+        let found = ownStorageOnly
+            ? await loadTypedEmitCellResultFromOwnStorage(with: uuid)
+            : await loadTypedEmitCellResult(with: uuid)
+        switch found {
         case .loaded(let loaded):
             emitCell = loaded
         case .missing:

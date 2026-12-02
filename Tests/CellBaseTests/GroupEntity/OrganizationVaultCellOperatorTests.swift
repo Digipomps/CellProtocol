@@ -855,4 +855,221 @@ final class OrganizationVaultCellOperatorTests: GroupVaultCellTestCase {
         XCTAssertEqual(state[Field.stopped], .bool(false))
         XCTAssertEqual(state[Field.phase], .string("ready"))
     }
+
+    // MARK: A stop that lands while another call waits
+
+    /// The operator's stop, held inside the vault cell's gate at the point
+    /// where the node ledger is about to take the record. The cell's own
+    /// file takes nothing, so when the stop returns the ledger and the
+    /// host's table are the only places that hold it.
+    private func stopHeldInsideTheGate(
+        _ stage: Stage
+    ) async throws -> Task<ValueType?, Error> {
+        let (cell, operatorIdentity) = (stage.cell, stage.operatorIdentity)
+        let request = operatorRequest(for: cell, grants: Self.operateGrants)
+        request.signatories = [operatorIdentity]
+        let contract = await cell.addAgreement(request, for: operatorIdentity)
+        XCTAssertEqual(contract, .signed)
+        let payload = stopPayload(Self.stopReason)
+        shelf.holdSignatures = true
+        let stop = Task {
+            try await cell.set(
+                keypath: OrganizationVaultCellContract.operateStop, value: payload, requester: operatorIdentity)
+        }
+        let shelf = try XCTUnwrap(self.shelf)
+        try await withTimeout(seconds: 20, "the stop never reached the ledger") {
+            while shelf.waitingSignatures == 0 {
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+        }
+        return stop
+    }
+
+    /// Lets the held stop go on, with a cell file that cannot be written.
+    private func finishHeldStop(_ stop: Task<ValueType?, Error>) async throws {
+        storage.failWrites = true
+        shelf.holdSignatures = false
+        let answer = try await stop.value
+        storage.failWrites = false
+        guard case .object(let state)? = answer else {
+            return XCTFail("the stop did not answer: \(String(describing: answer))")
+        }
+        XCTAssertEqual(state[Operate.stopped], .bool(true))
+        XCTAssertEqual(state[Operate.recorded], .bool(true))
+        XCTAssertNil(state[Operate.receiptID], "the cell has no record of its own")
+    }
+
+    /// A `sign` that was admitted before the stop and waited for the gate
+    /// behind it signs nothing: what the table says is read after the gate
+    /// is taken, not before the wait.
+    func testASignThatWaitedBehindAStopSeesTheStopOnlyTheLedgerHolds() async throws {
+        let stage = try await makeStage()
+        let (cell, owner, founder) = (stage.cell, stage.owner, stage.founder)
+        let student = try await identity("student:ada")
+        let proposed = try await propose(try rolePayload(subject: student, proposer: founder), in: cell, as: owner)
+        let bundle = try await bundleJSON(proposed.proposal, approvedBy: [founder])
+        let payload = signPayload(bundleJSON: bundle, payloadJSON: proposed.payloadJSON)
+
+        defer { shelf.holdSignatures = false }
+        let stop = try await stopHeldInsideTheGate(stage)
+        let waiting = Task {
+            try await cell.set(keypath: OrganizationVaultCellContract.sign, value: payload, requester: owner)
+        }
+        // Admitted: it has read its group and is on its way to the gate.
+        try await withTimeout(seconds: 20, "the sign was never admitted") {
+            while cell.signInFlight == false {
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+        }
+        try await finishHeldStop(stop)
+
+        do {
+            let signed = try await waiting.value
+            XCTFail("the vault signed after the operator was told it is stopped: \(String(describing: signed))")
+        } catch let error as OrganizationVaultCellError {
+            XCTAssertEqual(error, .stopped)
+        }
+        XCTAssertNil(cell.stopRecord, "only the ledger and the table hold the stop")
+        let stored = try await storedSnapshot(of: cell)
+        XCTAssertEqual(stored.issued.count, 0, "nothing was issued")
+        XCTAssertEqual(stored.journal.count, 1)
+    }
+
+    /// The same for `genesis` on a group that does not exist yet.
+    func testAGenesisThatWaitedBehindAStopCreatesNothing() async throws {
+        let stage = try await makeStage(createGroup: false)
+        let (cell, owner) = (stage.cell, stage.owner)
+        let seal = try await sealJSON(stage.definition, signedBy: stage.parties.founders)
+        let payload = genesisPayload(seal)
+
+        defer { shelf.holdSignatures = false }
+        let stop = try await stopHeldInsideTheGate(stage)
+        let waiting = Task {
+            try await cell.set(keypath: OrganizationVaultCellContract.genesis, value: payload, requester: owner)
+        }
+        // Nothing tells that a genesis call has reached the gate. Given
+        // time, it has. If it has not, it sees the stop either way.
+        try await Task.sleep(nanoseconds: 400_000_000)
+        try await finishHeldStop(stop)
+
+        do {
+            let created = try await waiting.value
+            XCTFail("the group was created after the stop: \(String(describing: created))")
+        } catch let error as OrganizationVaultCellError {
+            XCTAssertEqual(error, .stopped)
+        }
+        let stored = try await storedSnapshotData(uuid: cell.uuid)
+        XCTAssertNil(stored, "no group was written")
+    }
+
+    /// The same for `propose`, which waits for the gate only when the vault
+    /// has to be built again from storage first.
+    func testAProposeThatWaitedBehindAStopProposesNothing() async throws {
+        let stage = try await makeStage()
+        let (cell, owner, founder) = (stage.cell, stage.owner, stage.founder)
+        let student = try await identity("student:ada")
+        let role = ValueType.object(try rolePayload(subject: student, proposer: founder))
+        let proposed = try await propose(try rolePayload(subject: student, proposer: founder), in: cell, as: owner)
+        let bundle = try await bundleJSON(proposed.proposal, approvedBy: [founder])
+        // A store that failed: the next call builds the vault from storage.
+        front.dropWrites = true
+        await assertVaultError(.persistenceUnavailable, "sign while storage keeps nothing") {
+            try await self.sign(bundleJSON: bundle, payloadJSON: proposed.payloadJSON, in: cell, as: owner)
+        }
+        front.dropWrites = false
+        await assertPhase(cell, .storeFailed)
+
+        defer { shelf.holdSignatures = false }
+        let stop = try await stopHeldInsideTheGate(stage)
+        let waiting = Task {
+            try await cell.set(keypath: OrganizationVaultCellContract.propose, value: role, requester: owner)
+        }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        try await finishHeldStop(stop)
+
+        do {
+            let answered = try await waiting.value
+            XCTFail("the vault proposed after the stop: \(String(describing: answered))")
+        } catch let error as OrganizationVaultCellError {
+            XCTAssertEqual(error, .stopped)
+        }
+    }
+
+    // MARK: A stop the configuration holds
+
+    /// The ledger holds an operator's stop, and the node's configuration
+    /// names the group as stopped too. A resume through the operator
+    /// contract lifts the ledger's stop and the cell's record. The
+    /// configuration's stop is not the contract's to lift.
+    func testAResumeDoesNotLiftAStopTheConfigurationHolds() async throws {
+        let stage = try await makeStage()
+        let (owner, founder, operatorIdentity) = (stage.owner, stage.founder, stage.operatorIdentity)
+        try await requestStop(on: stage.cell, as: operatorIdentity, reason: Self.stopReason)
+        XCTAssertNotNil(try ledgerStop())
+
+        let configured = GroupTableStop(reason: "Stoppet i konfigurasjonen.", at: "2026-12-02T08:00:00Z")
+        let cell = try await restartVault(stage.definition, configuredStop: configured)
+        XCTAssertNotNil(cell.stopRecord)
+        let request = operatorRequest(for: cell, grants: Self.operateGrants)
+        request.signatories = [operatorIdentity]
+        let contract = await cell.addAgreement(request, for: operatorIdentity)
+        XCTAssertEqual(contract, .signed)
+
+        let answer = try await cell.set(
+            keypath: OrganizationVaultCellContract.operateResume, value: .object([:]), requester: operatorIdentity)
+        guard case .object(let resumed)? = answer else {
+            return XCTFail("the resume did not answer: \(String(describing: answer))")
+        }
+        XCTAssertEqual(resumed[Operate.stopped], .bool(true), "the configuration still stops the group")
+        XCTAssertEqual(resumed[Operate.recorded], .bool(false), "the ledger's stop is lifted")
+        XCTAssertEqual(resumed[Operate.stoppedAt], .string(configured.at))
+        XCTAssertNil(try ledgerStop())
+        XCTAssertNil(cell.stopRecord)
+        XCTAssertEqual(host.entry(for: stage.definition.anchor)?.state.configuredStop, configured)
+
+        let state = try await vaultState(cell, as: owner)
+        XCTAssertEqual(state[Field.stopped], .bool(true))
+        let student = try await identity("student:ada")
+        let role = ValueType.object(try rolePayload(subject: student, proposer: founder))
+        await assertVaultError(.stopped, "propose under a configured stop") {
+            try await cell.set(keypath: OrganizationVaultCellContract.propose, value: role, requester: owner)
+        }
+
+        // With the configuration's stop alone there is nothing in the ledger
+        // to lift, and asking again says so.
+        await assertVaultError(.stopNotRecorded, "resume of a stop only the configuration holds") {
+            try await cell.set(
+                keypath: OrganizationVaultCellContract.operateResume, value: .object([:]), requester: operatorIdentity)
+        }
+        let after = try await operateState(cell, as: operatorIdentity)
+        XCTAssertEqual(after[Operate.stopped], .bool(true))
+
+        // Once configuration no longer names the group, a restart serves.
+        let cleared = try await restartVault(stage.definition)
+        let clearedState = try await vaultState(cleared, as: owner)
+        XCTAssertEqual(clearedState[Field.stopped], .bool(false))
+        XCTAssertEqual(clearedState[Field.phase], .string("ready"))
+    }
+
+    // MARK: A host object the application let go
+
+    /// The application built its host, registered its groups and kept no
+    /// reference. Stops and resumes are still recorded in the node ledger:
+    /// what records them lives with the resolver's table.
+    func testStopsAndResumesAreRecordedAfterTheHostObjectIsLetGo() async throws {
+        let stage = try await makeStage()
+        let (cell, owner, operatorIdentity) = (stage.cell, stage.owner, stage.operatorIdentity)
+        weak var released = host
+        host = nil
+        XCTAssertNil(released, "nothing else keeps the host object")
+
+        let stopped = try await requestStop(on: cell, as: operatorIdentity, reason: Self.stopReason)
+        XCTAssertEqual(stopped[Operate.recorded], .bool(true))
+        XCTAssertNotNil(try ledgerStop(), "the node ledger holds the stop")
+        let resumed = try await requestResume(on: cell, as: operatorIdentity)
+        XCTAssertEqual(resumed[Operate.stopped], .bool(false))
+        XCTAssertNil(try ledgerStop())
+        let state = try await vaultState(cell, as: owner)
+        XCTAssertEqual(state[Field.phase], .string("ready"))
+    }
 }

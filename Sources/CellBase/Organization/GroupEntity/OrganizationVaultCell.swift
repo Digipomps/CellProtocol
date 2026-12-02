@@ -281,6 +281,10 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         var keyIsExportable: Bool?
         /// True while `sign` is at work. A second `sign` is told to retry.
         var signing = false
+        /// True once this cell has held a verified vault in this process.
+        /// Storage that is empty after that has lost the group; it is not a
+        /// group to create.
+        var hasHeldVault = false
         var heartbeat: Task<Void, Never>?
         /// Sends on the cell's own feed. Made while the bindings are
         /// installed; it takes no caller's authority.
@@ -406,6 +410,11 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         read { $0.committed.stop }
     }
 
+    /// True while a `sign` call has been admitted and has not returned.
+    var signInFlight: Bool {
+        read { $0.signing }
+    }
+
     /// The anchor the cell file holds, or will hold after its next write.
     var storedGroupAnchorID: String? {
         read { $0.committed.groupAnchorID }
@@ -501,6 +510,9 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
                 $0.custodian = outcome.custodian
                 $0.keyIsExportable = outcome.keyIsExportable
                 $0.started = true
+                if outcome.phase == .ready {
+                    $0.hasHeldVault = true
+                }
             }
             if case .refused(let code) = outcome.phase {
                 CellBase.diagnosticLog(
@@ -529,14 +541,25 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         phase(await access())
     }
 
-    /// Whether empty storage may become the group now: the host's reading of
-    /// the group's trust anchor, at the host's clock.
-    private func genesisIsOpen(_ bound: Bound) -> Bool {
-        guard bound.definition.founders.isEmpty == false,
+    /// Whether the group's genesis window is open now: the host's reading of
+    /// the group's trust anchor, at the host's clock. Closed for good once
+    /// the node has recorded that the group was created, as the host passed
+    /// it on.
+    private func genesisWindowIsOpen(_ bound: Bound) -> Bool {
+        guard bound.entry.state.genesisRecorded == false,
+              bound.definition.founders.isEmpty == false,
               let until = bound.entry.state.genesisOpenUntil else {
             return false
         }
         return bound.context.now < until
+    }
+
+    /// Whether empty storage may become the group now: the window is open,
+    /// and this cell has not held the group's verified vault in this
+    /// process. A cell file that has lost its snapshot after that is missing
+    /// storage.
+    private func genesisIsOpen(_ bound: Bound) -> Bool {
+        read({ $0.hasHeldVault }) == false && genesisWindowIsOpen(bound)
     }
 
     /// A cell with no group is refused with the reason it has none. A group
@@ -562,12 +585,16 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         }
     }
 
-    /// Stopped by the cell's own record, or by the stop the host holds for
-    /// the group (the node ledger's, or the configuration's). Either is
-    /// enough: stripping one does not lift the other.
+    /// Stopped by the cell's own record, or by a stop the host holds for
+    /// the group: the node ledger's, or the configuration's. Any one is
+    /// enough: stripping one does not lift another.
+    ///
+    /// `binding` is the table as it was read, so a mutation asks with a
+    /// binding it read after it got the gate.
     private func isStopped(_ binding: Binding) -> Bool {
         if read({ $0.committed.stop }) != nil { return true }
-        return binding.bound?.entry.state.stop != nil
+        guard let state = binding.bound?.entry.state else { return false }
+        return state.stop != nil || state.configuredStop != nil
     }
 
     private func requireBound(_ binding: Binding) throws -> Bound {
@@ -886,8 +913,11 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             returns: Self.stateSchema,
             description: "Creates the group from the seal its definition expects. Cell owner proof required."
         ) { cell, payload in
-            let binding = await cell.access()
-            return try await cell.withGate { try await cell.genesis(payload, binding) }
+            // The start sequence runs before the gate is taken. What the
+            // table says is read after: a stop or a refusal that landed
+            // while this call waited is seen.
+            _ = await cell.access()
+            return try await cell.withGate { try await cell.genesis(payload, await cell.binding()) }
         }
 
         await registerOwnerMutation(
@@ -907,7 +937,8 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             returns: Self.signResultSchema,
             description: "Signs the payload the owners approved, if the bundle binds the organization. Cell owner proof required."
         ) { cell, payload in
-            try await cell.sign(payload, await cell.access())
+            _ = await cell.access()
+            return try await cell.sign(payload)
         }
 
         await setupOperatorKeys(owner: owner)
@@ -993,8 +1024,10 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             guard verdict.allowed else {
                 throw self.operatorContractRequired(verdict.decision)
             }
-            let binding = await self.access()
-            return try await self.withGate { try await self.operateStop(payload, requester: requester, binding) }
+            _ = await self.access()
+            return try await self.withGate {
+                try await self.operateStop(payload, requester: requester, await self.binding())
+            }
         }
 
         await registerExploreContract(
@@ -1013,8 +1046,8 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             guard verdict.allowed else {
                 throw self.operatorContractRequired(verdict.decision)
             }
-            let binding = await self.access()
-            return try await self.withGate { try await self.operateResume(binding) }
+            _ = await self.access()
+            return try await self.withGate { try await self.operateResume(await self.binding()) }
         }
     }
 
@@ -1076,7 +1109,7 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
                 object[StateField.refusal] = .string(GroupEntityRefusal.restoreFailed.rawValue)
                 return .object(object)
             }
-            object[StateField.genesisOpen] = .bool(genesisIsOpen(bound))
+            object[StateField.genesisOpen] = .bool(genesisWindowIsOpen(bound))
             object[StateField.sealHash] = .string(sealHash.base64EncodedString())
             object[StateField.credentialType] = .string(vault.credentialType)
             object[StateField.policyVersion] = .integer(await vault.policy.version)
@@ -1159,6 +1192,7 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         write {
             $0.vault = vault
             $0.phase = .ready
+            $0.hasHeldVault = true
         }
         startHeartbeat(interval: bound.context.heartbeatInterval)
         return await stateValue(binding)
@@ -1253,6 +1287,9 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             $0.pending = nil
             $0.phase = outcome.phase
             $0.vault = outcome.vault
+            if outcome.phase == .ready {
+                $0.hasHeldVault = true
+            }
             if let custodian = outcome.custodian {
                 $0.custodian = custodian
                 $0.keyIsExportable = custodian.keyIsExportable
@@ -1431,14 +1468,18 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
     /// Builds the proposal and the payload it is a proposal for. The vault
     /// derives the summary from the payload; nothing is signed and nothing
     /// is stored.
-    private func propose(_ payload: ValueType, _ binding: Binding) async throws -> ValueType {
+    private func propose(_ payload: ValueType, _ found: Binding) async throws -> ValueType {
+        guard isStopped(found) == false else {
+            throw OrganizationVaultCellError.stopped
+        }
+        _ = try await readyVault(found)
+        // `readyVault` may have waited for the gate. The table is read again
+        // after it: a stop or a refusal that landed meanwhile is seen.
+        let binding = await self.binding()
         guard isStopped(binding) == false else {
             throw OrganizationVaultCellError.stopped
         }
-        let vault = try await readyVault(binding)
-        guard isStopped(binding) == false else {
-            throw OrganizationVaultCellError.stopped
-        }
+        let vault = try currentVault(binding)
         let bound = try requireBound(binding)
         guard case .object(let object) = payload else {
             throw OrganizationVaultCellError.invalidPayload("kind_missing")
@@ -1537,7 +1578,7 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
 
     /// One signing call at a time. A second one is not queued: it is told to
     /// ask again, and has signed nothing.
-    private func sign(_ payload: ValueType, _ binding: Binding) async throws -> ValueType {
+    private func sign(_ payload: ValueType) async throws -> ValueType {
         let admitted = write { runtime -> Bool in
             guard runtime.signing == false else { return false }
             runtime.signing = true
@@ -1547,7 +1588,7 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             throw OrganizationVaultCellError.retry
         }
         do {
-            let result = try await withGate { try await self.signInsideGate(payload, binding) }
+            let result = try await withGate { try await self.signInsideGate(payload) }
             write { $0.signing = false }
             return result
         } catch {
@@ -1558,7 +1599,13 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
 
     /// Hands the bundle and the payload to the vault, which decides. The cell
     /// adds no rule of its own to what binds the organization.
-    private func signInsideGate(_ payload: ValueType, _ binding: Binding) async throws -> ValueType {
+    ///
+    /// The cell's group is read here, inside the gate, and not taken from
+    /// the caller: a stop the node ledger took while this call waited for
+    /// the gate is in the table by now, also when the cell's own record of
+    /// it could not be written.
+    private func signInsideGate(_ payload: ValueType) async throws -> ValueType {
+        let binding = await self.binding()
         guard isStopped(binding) == false else {
             throw OrganizationVaultCellError.stopped
         }
@@ -1650,6 +1697,7 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         let phase = self.phase(binding)
         let cellStop = read { $0.committed.stop }
         let hostStop = binding.bound?.entry.state.stop
+        let configuredStop = binding.bound?.entry.state.configuredStop
         var refusal = ValueType.null
         if case .refused(let code) = phase {
             refusal = .string(code.rawValue)
@@ -1657,8 +1705,8 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
         return .object(GroupEntitySchema.object {
             $0[OperateField.phase] = .string(phase.name)
             $0[OperateField.refusal] = refusal
-            $0[OperateField.stopped] = .bool(cellStop != nil || hostStop != nil)
-            $0[OperateField.stoppedAt] = (cellStop?.at ?? hostStop?.at).map(ValueType.string) ?? .null
+            $0[OperateField.stopped] = .bool(cellStop != nil || hostStop != nil || configuredStop != nil)
+            $0[OperateField.stoppedAt] = (cellStop?.at ?? hostStop?.at ?? configuredStop?.at).map(ValueType.string) ?? .null
             $0[OperateField.recorded] = .bool(hostStop != nil)
             if binding.context?.isTestHost == true {
                 $0[OperateField.testHost] = .bool(true)
@@ -1752,7 +1800,9 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
 
     /// Lifts a stop. The node ledger is written first: without a `resumed`
     /// record nothing is lifted, and a stop the ledger never held is not
-    /// lifted at all. Then the cell's own record is taken out of its file,
+    /// lifted at all. A stop the node's configuration holds is not lifted
+    /// either: the ledger's stop and the cell's record go, and the answer
+    /// still says `stopped: true`. Then the cell's own record is taken out of its file,
     /// and the vault goes through the whole start sequence again, from what
     /// storage holds, before it serves.
     private func operateResume(_ found: Binding) async throws -> ValueType {

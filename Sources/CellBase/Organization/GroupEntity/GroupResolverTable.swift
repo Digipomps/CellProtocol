@@ -119,25 +119,18 @@ enum GroupOperatorRecordError: Error, Equatable, Sendable {
     case notStopped
 }
 
-/// The host as the recorder of stops, held weakly: a context outlives
-/// nothing, and a host that is gone records nothing.
-final class GroupOperatorRecordsReference: @unchecked Sendable {
-    private let lock = NSLock()
-    private weak var recorder: (any GroupOperatorRecording)?
+/// The recorder of stops and resumes of one host. Held strongly: the
+/// context is in the resolver's table, so the recorder is there for as long
+/// as cells of the table serve, whether or not the application kept its host
+/// object. The recorder must not hold the table or the host strongly.
+final class GroupOperatorRecordsReference: Sendable {
+    private let recorder: (any GroupOperatorRecording)?
 
-    init() {}
-
-    func set(_ recorder: any GroupOperatorRecording) {
-        lock.lock()
-        defer { lock.unlock() }
+    init(_ recorder: (any GroupOperatorRecording)? = nil) {
         self.recorder = recorder
     }
 
-    var current: (any GroupOperatorRecording)? {
-        lock.lock()
-        defer { lock.unlock() }
-        return recorder
-    }
+    var current: (any GroupOperatorRecording)? { recorder }
 }
 
 /// An operator stop as the table holds it.
@@ -156,10 +149,19 @@ struct GroupTableEntry: Sendable {
         var vaultCellUUID: String?
         /// Why the group does not serve. One group's refusal is its own.
         var refusal: GroupEntityRefusal?
+        /// The stop the node ledger holds. A resume through the operator
+        /// contract lifts it.
         var stop: GroupTableStop?
+        /// A stop the node's configuration holds. Nothing a cell answers to
+        /// lifts it; it stays for the life of the table.
+        var configuredStop: GroupTableStop?
         /// Until when empty storage may become this group, as the host read
         /// it from the group's trust anchor. nil: never.
         var genesisOpenUntil: Date?
+        /// The node has recorded that the group was created. Empty storage
+        /// is then never the group again, whatever the window says. Once
+        /// true it stays true.
+        var genesisRecorded = false
     }
 
     let definition: GroupDefinition
@@ -347,6 +349,16 @@ final class GroupResolverTable: @unchecked Sendable {
             }
             if let held = entry.state.vaultCellUUID, next.vaultCellUUID != held {
                 throw GroupTableRefusal.vaultCellFixed
+            }
+            // What closes does not open again, and a configured stop stays.
+            if entry.state.genesisRecorded {
+                next.genesisRecorded = true
+            }
+            if next.genesisRecorded {
+                next.genesisOpenUntil = nil
+            }
+            if let held = entry.state.configuredStop {
+                next.configuredStop = held
             }
             let cells = [next.groupCellUUID, next.vaultCellUUID].compactMap { $0 }
             guard cells.allSatisfy({ $0.isEmpty == false }), Set(cells).count == cells.count else {
