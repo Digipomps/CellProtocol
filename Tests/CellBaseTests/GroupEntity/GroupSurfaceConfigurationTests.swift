@@ -5,31 +5,28 @@ import Foundation
 import XCTest
 @testable import CellBase
 
-// The owner surface built from a group's names (design §3.2, §9, step 23).
-//   Informasjonssystemer gets the approved files, byte for byte
-//                                          testFixtureGroupGetsTheApprovedSkeletonsByteForByte
+// The owner surface built from a group's definition (design §3.2, §9, step 23).
+//   Informasjonssystemer gets the approved files, byte for byte, from its
+//   definition alone                       testFixtureGroupGetsTheApprovedSkeletonsByteForByte
 //   the configuration carries them, bound to the group cell only
 //                                          testFixtureGroupConfigurationCarriesTheApprovedSkeleton
 //   another group's surface references only its own cells
 //                                          testAnotherGroupsSurfaceReferencesOnlyItsOwnCells
+//   the words are those of the definition that names the cell
+//                                          testSurfaceWordsAreThoseOfTheGroupThatSigns
 //   two groups in one process, one skeleton
 //                                          testTwoGroupsShareTheSkeletonAndNothingElse
 //   every text is data, shown once         testEveryTextCodeIsShownOnceOnItsSurface
 //   a text is validated                    testSurfaceTextRefusesWhatASurfaceCouldNotShow
 //   a text is never a pattern or JSON      testTextIsEscapedAndNeverReadAsAMarker
 //   the display name is held to its rules  testDisplayNameIsHeldToTheDefinitionRules
+//   a date typed as the hint shows is taken
+//                                          testDateHintIsADateTheGroupTakes
 final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
     private let approvedFiles: [GroupSurface: String] = [.owner: "gruppe.v1.json", .newRole: "gi-rolle.v1.json"]
 
     private func fixtureDefinition() throws -> GroupDefinition {
         try GroupDefinition.decode(try Data(contentsOf: FixtureGroup.fixtureURL("group-definition.informasjonssystemer.json")))
-    }
-
-    private func fixtureText() throws -> GroupSurfaceText {
-        try JSONDecoder().decode(
-            GroupSurfaceText.self,
-            from: try Data(contentsOf: FixtureGroup.fixtureURL("group-surface-text.informasjonssystemer.json"))
-        )
     }
 
     private func approved(_ surface: GroupSurface) throws -> Data {
@@ -122,11 +119,11 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
     // MARK: The fixture group
 
     func testFixtureGroupGetsTheApprovedSkeletonsByteForByte() throws {
+        // Nothing but the definition: the words are its own `messages`.
         let definition = try fixtureDefinition()
-        let text = try fixtureText()
         XCTAssertEqual(definition.names, FixtureGroup.names)
         for surface in GroupSurface.allCases {
-            let built = try GroupSurfaceConfiguration.skeletonData(surface, displayName: definition.displayName, text: text)
+            let built = try GroupSurfaceConfiguration.skeletonData(surface, for: definition)
             let expected = try approved(surface)
             XCTAssertEqual(
                 built, expected,
@@ -137,9 +134,8 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
 
     func testFixtureGroupConfigurationCarriesTheApprovedSkeleton() throws {
         let definition = try fixtureDefinition()
-        let text = try fixtureText()
         for surface in GroupSurface.allCases {
-            let configuration = try GroupSurfaceConfiguration.make(surface, for: definition, text: text)
+            let configuration = try GroupSurfaceConfiguration.make(surface, for: definition)
             XCTAssertEqual(configuration.cellReferences?.map(\.endpoint), [FixtureGroup.endpoint])
             XCTAssertEqual(configuration.cellReferences?.map(\.label), [GroupEntityContract.label])
             XCTAssertEqual(configuration.cellReferences?.map(\.subscribeFeed), [true])
@@ -153,11 +149,14 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
             let again = try JSONDecoder().decode(CellConfiguration.self, from: try JSONEncoder().encode(configuration))
             XCTAssertEqual(try carried(again), try json(try approved(surface)))
             XCTAssertEqual(again.cellReferences?.map(\.endpoint), [FixtureGroup.endpoint])
+            let alone = try JSONEncoder().encode(GroupSurfaceConfiguration.skeleton(surface, for: definition))
+            XCTAssertEqual(
+                try canonical(withoutPickerDefaults(try JSONSerialization.jsonObject(with: alone))),
+                try json(try approved(surface))
+            )
         }
-        XCTAssertEqual(
-            try GroupSurfaceConfiguration.make(.owner, for: definition, text: text).name,
-            FixtureGroup.displayName
-        )
+        XCTAssertEqual(try GroupSurfaceConfiguration.make(.owner, for: definition).name, FixtureGroup.displayName)
+        XCTAssertEqual(try GroupSurfaceConfiguration.make(.newRole, for: definition).name, "Gi rolle i Informasjonssystemer")
     }
 
     // MARK: Many groups
@@ -205,10 +204,54 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
                 try canonical(withoutTexts(try JSONSerialization.jsonObject(with: try approved(surface)))),
                 "\(surface): another group gets another skeleton"
             )
-            XCTAssertEqual(configuration.name, GroupSurfaceText.neutralEnglish.text(
-                surface == .owner ? .ownerTitle : .newRoleTitle, displayName: other.displayName
+            XCTAssertEqual(configuration.name, GroupSurfaceConfiguration.text(
+                surface.titleCode, displayName: other.displayName, messages: .neutralEnglish
             ))
         }
+    }
+
+    func testSurfaceWordsAreThoseOfTheGroupThatSigns() async throws {
+        // The fixture group words its surface in Norwegian, and its new-role
+        // title names it as written. Another group gets none of those words:
+        // the words come from the definition that names the cell, and a
+        // surface cannot be built from one group's words and another's cell.
+        let fixture = try fixtureDefinition()
+        let fixtureWords = Set(GroupSurface.allCases.flatMap(\.codes).compactMap { code -> String? in
+            let said = fixture.messages.sentence(code, ["group": fixture.displayName])
+            return said == code.neutralEnglish ? nil : said
+        })
+        XCTAssertTrue(fixtureWords.contains("Gi rolle i Informasjonssystemer"))
+        XCTAssertTrue(fixtureWords.contains("Godkjenn og gi rolle"))
+        let other = try await makeOtherDefinition()
+        for surface in GroupSurface.allCases {
+            let shown = Set(["text", "label", "placeholder"].flatMap { key in
+                strings(key, in: (try? JSONSerialization.jsonObject(
+                    with: GroupSurfaceConfiguration.skeletonData(surface, for: other))) as Any)
+            })
+            XCTAssertFalse(shown.isEmpty)
+            XCTAssertTrue(shown.isDisjoint(with: fixtureWords), "\(surface): \(shown.intersection(fixtureWords))")
+        }
+
+        // A group that words its own surface sees its words, its name and its
+        // cell, and nothing else.
+        let worded = try await makeOtherDefinition(
+            slug: "worded-group",
+            displayName: "Worded group",
+            messages: try GroupMessageTable(validating: [
+                "new-role.title": "Rolle i {group}",
+                "new-role.submit": "Gi rollen",
+                "owner.about": "Om gruppa.",
+            ])
+        )
+        let newRole = try GroupSurfaceConfiguration.make(.newRole, for: worded)
+        XCTAssertEqual(newRole.name, "Rolle i Worded group")
+        XCTAssertEqual(newRole.cellReferences?.map(\.endpoint), [worded.names.groupEndpoint])
+        let newRoleObject = try JSONSerialization.jsonObject(with: try GroupSurfaceConfiguration.skeletonData(.newRole, for: worded))
+        XCTAssertEqual(strings("text", in: newRoleObject).first, "Rolle i Worded group")
+        XCTAssertTrue(strings("label", in: newRoleObject).contains("Gi rollen"))
+        XCTAssertFalse(strings("label", in: newRoleObject).contains(GroupMessageCode.newRoleSubmit.neutralEnglish))
+        let ownerObject = try JSONSerialization.jsonObject(with: try GroupSurfaceConfiguration.skeletonData(.owner, for: worded))
+        XCTAssertEqual(Array(strings("text", in: ownerObject).prefix(2)), ["Worded group", "Om gruppa."])
     }
 
     func testTwoGroupsShareTheSkeletonAndNothingElse() async throws {
@@ -220,23 +263,26 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
             XCTAssertEqual(a.cellReferences?.map(\.endpoint), ["cell:///Group-first-group"])
             XCTAssertEqual(b.cellReferences?.map(\.endpoint), ["cell:///Group-second-group"])
             // The same words for both, but for the group's own name.
-            let aData = try GroupSurfaceConfiguration.skeletonData(surface, displayName: first.displayName)
-            let bData = try GroupSurfaceConfiguration.skeletonData(surface, displayName: second.displayName)
+            let aData = try GroupSurfaceConfiguration.skeletonData(surface, for: first)
+            let bData = try GroupSurfaceConfiguration.skeletonData(surface, for: second)
             XCTAssertEqual(
                 String(decoding: aData, as: UTF8.self).replacingOccurrences(of: "First group", with: "Second group"),
                 String(decoding: bData, as: UTF8.self)
             )
             XCTAssertFalse(String(decoding: aData, as: UTF8.self).contains("Second group"))
         }
-        XCTAssertTrue(String(decoding: try GroupSurfaceConfiguration.skeletonData(.owner, displayName: "First group"), as: UTF8.self)
+        XCTAssertTrue(String(decoding: try GroupSurfaceConfiguration.skeletonData(.owner, for: first), as: UTF8.self)
             .contains("\"text\": \"First group\""))
     }
 
     // MARK: Text
 
     func testEveryTextCodeIsShownOnceOnItsSurface() throws {
-        XCTAssertEqual(Set(GroupSurface.allCases.flatMap(\.codes)), Set(GroupSurfaceTextCode.allCases))
+        let surfaceCodes = GroupMessageCode.allCases.filter { $0.surface != nil }
+        XCTAssertEqual(GroupSurface.allCases.flatMap(\.codes), surfaceCodes)
+        XCTAssertEqual(surfaceCodes.count, 28)
         for surface in GroupSurface.allCases {
+            XCTAssertEqual(surface.titleCode.surface, surface)
             let template = GroupSurfaceConfiguration.template(of: surface)
             for code in surface.codes {
                 XCTAssertEqual(template.components(separatedBy: "{{\(code.rawValue)}}").count - 1, 1, "\(code.rawValue) on \(surface)")
@@ -251,64 +297,69 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
                 XCTAssertTrue(text.hasPrefix("{{") && text.hasSuffix("}}"), "\(surface): \(text) is in the skeleton itself")
             }
         }
-        // The neutral English text passes its own rules, and so does the
-        // fixture group's, which words every code.
-        let neutral = Dictionary(uniqueKeysWithValues: GroupSurfaceTextCode.allCases.map { ($0.rawValue, $0.neutralEnglish) })
-        XCTAssertNoThrow(try GroupSurfaceText(validating: neutral))
-        XCTAssertEqual(Set(try fixtureText().texts.keys), Set(GroupSurfaceTextCode.allCases))
-        XCTAssertEqual(GroupSurfaceText.neutralEnglish, GroupSurfaceText())
+        // The cell's own sentences are not on the surface, and only the two
+        // titles may name the group.
+        for code in GroupMessageCode.allCases where code.surface != nil {
+            XCTAssertEqual(code.placeholders, [.ownerTitle, .newRoleTitle].contains(code) ? ["group"] : [], code.rawValue)
+            XCTAssertTrue(code.requiredPlaceholders.isEmpty, code.rawValue)
+            XCTAssertFalse(code.isDatePattern || code.isSeparator, code.rawValue)
+        }
+        // The fixture group's definition words every code of both surfaces.
+        XCTAssertTrue(Set(surfaceCodes).isSubset(of: Set(try fixtureDefinition().messages.sentences.keys)))
     }
 
     func testSurfaceTextRefusesWhatASurfaceCouldNotShow() throws {
-        func refusal(_ texts: [String: String]) -> GroupSurfaceTextError? {
+        func refusal(_ texts: [String: String]) -> GroupMessageTableError? {
             do {
-                _ = try GroupSurfaceText(validating: texts)
+                _ = try GroupMessageTable(validating: texts)
                 return nil
             } catch {
-                return error as? GroupSurfaceTextError
+                return error as? GroupMessageTableError
             }
         }
         XCTAssertEqual(refusal(["owner.colour": "red"]), .unknownCode)
-        XCTAssertEqual(refusal(["owner.title": " \n"]), .emptyText(.ownerTitle))
-        XCTAssertEqual(refusal(["owner.about": String(repeating: "a", count: 401)]), .textTooLong(.ownerAbout))
+        XCTAssertEqual(refusal(["owner.title": " \n"]), .emptySentence(.ownerTitle))
+        XCTAssertEqual(refusal(["owner.about": String(repeating: "a", count: 401)]), .sentenceTooLong(.ownerAbout))
         XCTAssertNil(refusal(["owner.about": String(repeating: "a", count: 400)]))
         XCTAssertEqual(refusal(["owner.about": "line\nbreak"]), .unprintableCharacter(.ownerAbout))
         XCTAssertEqual(refusal(["owner.about": "right\u{202E}left"]), .unprintableCharacter(.ownerAbout))
         XCTAssertEqual(refusal(["new-role.title": "Role in {name}"]), .unknownPlaceholder(.newRoleTitle))
         XCTAssertEqual(refusal(["new-role.title": "Role in {group"]), .unknownPlaceholder(.newRoleTitle))
         XCTAssertEqual(refusal(["new-role.title": "{{owner.title}}"]), .unknownPlaceholder(.newRoleTitle))
+        XCTAssertEqual(refusal(["owner.about": "About {group}"]), .unknownPlaceholder(.ownerAbout), "only a title names the group")
         XCTAssertNil(refusal(["new-role.title": "{group}: {group}"]))
+        XCTAssertNil(refusal(["new-role.title": "Give a role"]), "a title need not name the group")
 
-        // Decoding validates, with the reason code and nothing from the file.
-        XCTAssertThrowsError(try JSONDecoder().decode(GroupSurfaceText.self, from: Data(#"{"owner.title":"{secret}"}"#.utf8))) { error in
+        // A definition carrying such a text is refused as a whole.
+        XCTAssertThrowsError(try JSONDecoder().decode(GroupMessageTable.self, from: Data(#"{"owner.title":"{secret}"}"#.utf8))) { error in
             guard case Swift.DecodingError.dataCorrupted(let context) = error else {
                 return XCTFail("not a data corruption: \(error)")
             }
             XCTAssertEqual(context.debugDescription, "unknown_placeholder")
         }
-        let text = try fixtureText()
-        XCTAssertEqual(try JSONDecoder().decode(GroupSurfaceText.self, from: try JSONEncoder().encode(text)), text)
     }
 
     func testTextIsEscapedAndNeverReadAsAMarker() throws {
-        let tricky = #"Say "{group}" \ ", "Text": 1 ] \u0041"#
-        let text = try GroupSurfaceText(validating: [
-            "owner.about": tricky,
-            "owner.journal.heading": "{group}",
-        ])
+        let title = #"Say "{group}" \ ", "Text": 1 ] \u0041"#
+        let about = #"Plain "quoted" \ ", "Text": 1 ] \u0041"#
+        let messages = try GroupMessageTable(validating: ["owner.title": title, "owner.about": about])
+        XCTAssertNil(
+            try? GroupMessageTable(validating: ["owner.about": "Plain {{owner.journal.heading}}"]),
+            "braces outside {group} are refused before they reach a skeleton"
+        )
         let displayName = #"A "quoted" \ {{owner.about}} group"#
-        let data = try GroupSurfaceConfiguration.skeletonData(.owner, displayName: displayName, text: text)
+        let data = try GroupSurfaceConfiguration.skeletonData(.owner, displayName: displayName, messages: messages)
         let object = try JSONSerialization.jsonObject(with: data)
         let shown = strings("text", in: object)
-        XCTAssertTrue(shown.contains(tricky.replacingOccurrences(of: "{group}", with: displayName)), "\(shown)")
-        XCTAssertEqual(shown.filter { $0 == displayName }.count, 2, "the title and the journal heading show the name as it is")
-        XCTAssertFalse(shown.contains(GroupSurfaceTextCode.ownerAbout.neutralEnglish), "a name was read as a marker")
+        XCTAssertEqual(shown.first, title.replacingOccurrences(of: "{group}", with: displayName), "\(shown)")
+        XCTAssertEqual(shown.dropFirst().first, about, "\(shown)")
+        XCTAssertEqual(shown.filter { $0.contains(about) }.count, 1, "a name was read as a marker")
         // The skeleton around the text is untouched.
         XCTAssertEqual(
             try canonical(withoutTexts(object)),
             try canonical(withoutTexts(try JSONSerialization.jsonObject(with: try approved(.owner))))
         )
-        XCTAssertNoThrow(try GroupSurfaceConfiguration.skeleton(.owner, displayName: displayName, text: text))
+        XCTAssertNoThrow(try GroupSurfaceConfiguration.skeleton(.owner, displayName: displayName, messages: messages))
         XCTAssertEqual(GroupSurfaceConfiguration.jsonEscaped("a\u{01}b\tc"), #"a\u0001b\tc"#)
     }
 
@@ -316,11 +367,82 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
         let names = try GroupNames(validatingGroup: "SomeGroup", vault: "SomeVault")
         for bad in ["", " padded", "padded ", String(repeating: "x", count: GroupDefinition.maximumDisplayNameLength + 1), "a\u{0}b", "a\u{200B}b"] {
             for surface in GroupSurface.allCases {
-                XCTAssertThrowsError(try GroupSurfaceConfiguration.make(surface, names: names, displayName: bad), "\(bad.debugDescription)") { error in
-                    XCTAssertEqual(error as? GroupSurfaceTextError, .invalidDisplayName)
+                XCTAssertThrowsError(
+                    try GroupSurfaceConfiguration.make(surface, names: names, displayName: bad, messages: .neutralEnglish),
+                    "\(bad.debugDescription)"
+                ) { error in
+                    XCTAssertEqual(error as? GroupSurfaceError, .invalidDisplayName)
                 }
             }
         }
-        XCTAssertNoThrow(try GroupSurfaceConfiguration.make(.owner, names: names, displayName: String(repeating: "x", count: GroupDefinition.maximumDisplayNameLength)))
+        XCTAssertNoThrow(try GroupSurfaceConfiguration.make(
+            .owner, names: names, displayName: String(repeating: "x", count: GroupDefinition.maximumDisplayNameLength),
+            messages: .neutralEnglish
+        ))
+        XCTAssertEqual(GroupSurfaceError.invalidDisplayName.reasonCode, "invalid_display_name")
+    }
+
+    // MARK: The date field
+
+    /// The hint in the date field of the new-role surface.
+    private func dateHint(_ definition: GroupDefinition) throws -> String {
+        let object = try JSONSerialization.jsonObject(with: try GroupSurfaceConfiguration.skeletonData(.newRole, for: definition))
+        let field = try XCTUnwrap(textField(target: GroupEntityContract.label + ".newRole.validUntil.set", in: object))
+        return try XCTUnwrap(field["placeholder"] as? String)
+    }
+
+    private func textField(target: String, in node: Any) -> [String: Any]? {
+        if let list = node as? [Any] {
+            return list.lazy.compactMap { self.textField(target: target, in: $0) }.first
+        }
+        guard let object = node as? [String: Any] else { return nil }
+        if let field = object["TextField"] as? [String: Any], field["targetKeypath"] as? String == target {
+            return field
+        }
+        return object.keys.sorted().lazy.compactMap { self.textField(target: target, in: object[$0] as Any) }.first
+    }
+
+    /// 30 June 2027, typed the way `hint` shows: each run of y, m or d
+    /// filled in as long as the run is.
+    private func typed(as hint: String) -> String {
+        var out = ""
+        var rest = Substring(hint)
+        while let first = rest.first {
+            let run = rest.prefix { $0 == first }
+            switch (first, run.count) {
+            case ("y", 4): out += "2027"
+            case ("y", 2): out += "27"
+            case ("m", 2): out += "06"
+            case ("m", 1): out += "6"
+            case ("d", _): out += "30"
+            default: out += run
+            }
+            rest = rest.dropFirst(run.count)
+        }
+        return out
+    }
+
+    func testDateHintIsADateTheGroupTakes() async throws {
+        // A group that sets its date pattern and leaves the hint to CellBase
+        // shows its own pattern, and a date typed that way is taken.
+        for pattern in ["dd.MM.yyyy", "yyyy-MM-dd", "MM/dd/yyyy", "d.M.yyyy"] {
+            let definition = try await makeOtherDefinition(
+                messages: try GroupMessageTable(validating: ["format.date": pattern])
+            )
+            let hint = try dateHint(definition)
+            XCTAssertEqual(hint, pattern.lowercased())
+            let date = typed(as: hint)
+            let until = try XCTUnwrap(GroupEntityCell.validUntilISO(date, definition: definition), "\(pattern): \(date) is refused")
+            XCTAssertEqual(GroupDefinition.date(until), ISO8601DateFormatter().date(from: "2027-06-30T23:59:59Z"), pattern)
+        }
+        // The neutral table's hint is the neutral pattern.
+        let neutral = try await makeOtherDefinition()
+        XCTAssertEqual(try dateHint(neutral), GroupMessageCode.newRoleValidUntilPlaceholder.neutralEnglish)
+        XCTAssertNotNil(GroupEntityCell.validUntilISO(typed(as: try dateHint(neutral)), definition: neutral))
+        // A group that words the hint shows its own words.
+        let fixture = try fixtureDefinition()
+        XCTAssertEqual(try dateHint(fixture), "dd.mm.åååå")
+        XCTAssertEqual(fixture.messages.pattern(for: .dateFormat), "dd.MM.yyyy")
+        XCTAssertNotNil(GroupEntityCell.validUntilISO("30.06.2027", definition: fixture))
     }
 }
