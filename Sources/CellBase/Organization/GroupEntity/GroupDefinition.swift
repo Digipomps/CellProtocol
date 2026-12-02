@@ -409,6 +409,15 @@ public struct GroupDefinition: Equatable, Sendable {
         self.trust = draft.trust
     }
 
+    /// The issuer DID of the group: the did:key of `custodianKey`, under
+    /// which its role credentials and status lists are signed. What a node
+    /// owner lists with `trust.list` and a consumer names in a
+    /// `GroupRoleCondition`. Derived from the definition alone; it reads no
+    /// key store. Throws only for a key type a did:key cannot name.
+    public func issuerDID() throws -> String {
+        try IdentityLinkProtocolService.did(for: custodianKey)
+    }
+
     /// The same definition under another trust anchor.
     public func with(trust: GroupTrustAnchor) throws -> GroupDefinition {
         var next = draft
