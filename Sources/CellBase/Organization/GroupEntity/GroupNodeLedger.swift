@@ -1305,7 +1305,8 @@ public actor GroupLedgerBook {
     ///
     /// `outcomeUnknown` and `headMoved` leave the book unavailable until
     /// `reopen(on:knownHeads:)` has read what storage holds, or until the
-    /// book's `reload` has, right after the failed write.
+    /// book's `reload` has, right after the failed write or at the start of
+    /// a later append.
     @discardableResult
     public func append(
         _ entry: GroupLedgerEntry, actor: IdentityPublicKeyDescriptor, now: Date
@@ -1340,6 +1341,18 @@ public actor GroupLedgerBook {
         await gate.release()
     }
 
+    /// The book's reading, after trying the book's `reload` once more when a
+    /// write failed.
+    func recoveredReading() async -> GroupLedgerReading {
+        await gate.acquire()
+        if writeFailed {
+            await recoverHoldingGate()
+        }
+        let reading = self.reading
+        await gate.release()
+        return reading
+    }
+
     /// After a failed write: takes what the store holds when it verifies
     /// and holds the last head this book stored. One failed write is then
     /// one refused act, not a ledger closed for every group until restart.
@@ -1356,6 +1369,11 @@ public actor GroupLedgerBook {
     private func appendHoldingGate(
         _ entry: GroupLedgerEntry, actor: IdentityPublicKeyDescriptor, now: Date
     ) async throws -> GroupLedgerAppended {
+        if writeFailed {
+            // What the store holds may be taken now: the reload decides, as
+            // it did right after the failed write.
+            await recoverHoldingGate()
+        }
         guard writeFailed == false else { throw GroupLedgerError.unavailable }
         // The record is checked against what the ledger says now, which the
         // book already holds: the ledger is not read through again for every
