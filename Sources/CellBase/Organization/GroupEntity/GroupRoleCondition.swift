@@ -19,14 +19,17 @@ import Foundation
 ///    requester: the group, issuer, subject, role, type, validity and the
 ///    mirrored list's anchor and revocations.
 /// 2. Node trust: the node's TrustedIssuers (`cell:///TrustedIssuers` on
-///    the resolver that hosts the target cell) evaluates the credential
-///    for `trustContextID` and answers `trusted`. That holds only while the
+///    the resolver that hosts the target cell), owned by the node owner of
+///    that resolver's group host, evaluates the credential for
+///    `trustContextID` and answers `trusted`. That holds only while the
 ///    node owner lists the group's issuer DID for that context, with the
 ///    context's policy. A consumer's own configuration therefore never
 ///    makes a group trusted on a node whose owner has not listed it, and a
-///    delisting takes effect at the next evaluation. A target no resolver
-///    hosts, a resolver without TrustedIssuers, and any answer but
-///    `trusted` are `notTrustedByNode`.
+///    delisting takes effect at the next evaluation, including the re-check
+///    before a write (`performIfValid(_:presentedBy:at:write:)`). A target
+///    no resolver hosts, a resolver without a group host or without
+///    TrustedIssuers, a TrustedIssuers someone else owns, and any answer
+///    but `trusted` are `notTrustedByNode`.
 ///
 /// Met only when both pass; every other answer, a keypath that is not the
 /// requester's own, an anchor that is not an anchor and a missing trust
@@ -35,7 +38,10 @@ import Foundation
 ///
 /// A template that admits automatically on it admits for as long as the
 /// contract runs. A write that relies on the role checks again right
-/// before it, with `GroupCredentialStatusCheck.performIfValid`.
+/// before it, with this condition's `performIfValid(_:presentedBy:at:write:)`:
+/// both checks again, so a revocation and a delisting both stop the write.
+/// `GroupCredentialStatusCheck.performIfValid` alone does not ask the node's
+/// TrustedIssuers and does not see a delisting.
 ///
 /// Encoded in an Agreement as condition type `groupRole`. The design's
 /// first draft listed "no new Agreement condition type" as a non-goal; this
@@ -86,7 +92,7 @@ public struct GroupRoleCondition: Equatable, Codable, Condition {
     public var fault: GroupRoleConditionFault? {
         guard (try? GroupAnchor(validating: organizationAnchorID)) != nil else { return .invalidAnchor }
         guard issuerDID.hasPrefix("did:key:"), issuerDID.count > "did:key:".count else { return .issuerNotDIDKey }
-        guard role.isEmpty == false else { return .roleMissing }
+        guard role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return .roleMissing }
         guard credentialPath != nil else { return .keypathNotRequesters }
         guard trustContextID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
             return .trustContextMissing
@@ -144,16 +150,75 @@ public struct GroupRoleCondition: Equatable, Codable, Condition {
         return status
     }
 
-    /// True only when the TrustedIssuers of the node that hosts the target
-    /// cell evaluates `credential` as `trusted` for `trustContextID`, with
-    /// the condition's issuer DID as the issuer.
+    /// Checks the credential right before a write, as the condition does
+    /// at admission, and runs `write` only when both checks pass: the
+    /// group's check (`GroupCredentialStatusCheck`), and the trust of the
+    /// node that hosts `target` for `trustContextID`. A write on an
+    /// admission by this condition uses this, not
+    /// `GroupCredentialStatusCheck.performIfValid`, which does not ask the
+    /// node's TrustedIssuers and so does not see a delisting.
+    ///
+    /// The order: the group's check, then the node's trust, then the
+    /// group's check again with `write` inside the registry's fence, so no
+    /// status list can land between that decision and the end of `write`.
+    /// The node's trust is asked before the fence, as its own `await`; a
+    /// delisting that lands while that answer is on its way is in force
+    /// from the next check.
+    ///
+    /// `target` is the cell that writes (normally `self` in its own
+    /// intercept); `requester` is the identity the caller has already
+    /// authenticated for this call. `write` runs synchronously in the
+    /// caller's own isolation and must not wait for anything.
+    ///
+    /// Throws `GroupCredentialNotValid` with the decision when the role is
+    /// not good to act on (`notTrustedByNode` when the node does not trust
+    /// the group for the context, `notARoleCredential` for a condition with
+    /// a `fault`); `write` was then not run. An error `write` throws is
+    /// rethrown.
+    public func performIfValid<T>(
+        _ credential: VCClaim,
+        presentedBy requester: Identity,
+        at target: GeneralCell,
+        registry: CredentialStatusRegistry = .shared,
+        maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge,
+        isolation: isolated (any Actor)? = #isolation,
+        _ write: (GroupCredentialStatus) throws -> T
+    ) async throws -> T {
+        guard let requirement else {
+            throw GroupCredentialNotValid(status: GroupCredentialStatus(decision: .notARoleCredential, checkedAt: Date()))
+        }
+        let status = await GroupCredentialStatusCheck.check(
+            credential, presentedBy: requester, requirement: requirement, registry: registry, maximumAge: maximumAge)
+        guard status.isValid else { throw GroupCredentialNotValid(status: status) }
+        guard await nodeTrusts(credential, requester: requester, target: target) else {
+            throw GroupCredentialNotValid(status: GroupCredentialStatus(
+                decision: .notTrustedByNode, sequence: status.sequence, age: status.age,
+                credentialID: status.credentialID, checkedAt: status.checkedAt))
+        }
+        return try await GroupCredentialStatusCheck.performIfValid(
+            credential, presentedBy: requester, requirement: requirement,
+            registry: registry, maximumAge: maximumAge, isolation: isolation, write)
+    }
+
     private func nodeTrusts(_ credential: VCClaim, requester: Identity, context: ConnectContext) async -> Bool {
+        guard let target = (try? await context.target) as? GeneralCell else { return false }
+        return await nodeTrusts(credential, requester: requester, target: target)
+    }
+
+    /// True only when the TrustedIssuers of the node that hosts `target`,
+    /// owned by that node's owner, evaluates `credential` as `trusted` for
+    /// `trustContextID`, with the condition's issuer DID as the issuer. The
+    /// node owner is the one the resolver's group host names, as
+    /// `trust.list` requires; a resolver without a group host has none.
+    private func nodeTrusts(_ credential: VCClaim, requester: Identity, target: GeneralCell) async -> Bool {
         let contextID = trustContextID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let target = (try? await context.target) as? GeneralCell,
-              let resolver = target.owningResolver,
+        guard let resolver = target.owningResolver,
+              let nodeOwnerKey = resolver.groupTable.hostContext?.nodeOwnerKey,
               let found = try? await resolver.cellAtEndpoint(
                 endpoint: TrustedIssuerEvaluationReceipt.verifierEndpoint, requester: requester),
               let issuers = found as? TrustedIssuerCell,
+              let issuersOwner = try? IdentityLinkProtocolService.descriptor(for: issuers.storedOwnerIdentity),
+              GroupKeyMaterial.same(issuersOwner, nodeOwnerKey),
               let requesterDID = try? requester.did(),
               let data = try? JSONEncoder().encode(credential),
               let candidate = try? JSONDecoder().decode(Object.self, from: data) else {

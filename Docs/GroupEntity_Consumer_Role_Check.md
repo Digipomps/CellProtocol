@@ -85,7 +85,7 @@ of these holds; each failure has its own decision:
 | `notYetValid` | issued later than now (beyond a 300 s clock allowance) |
 | `unknown` | no mirrored list for the issuer, or older than 600 s |
 | `revoked` | the mirrored list revokes it |
-| `notTrustedByNode` | only from `GroupRoleCondition`: the node's TrustedIssuers does not trust the issuer for the condition's context |
+| `notTrustedByNode` | only from `GroupRoleCondition` (`status` and `performIfValid`): the node owner's TrustedIssuers does not trust the issuer for the condition's context |
 
 ### Right before the write
 
@@ -150,16 +150,19 @@ reason:
    (which also compares the mirrored list's anchor with the trusted one);
 2. the node's trust: the TrustedIssuers of the node whose resolver hosts the
    target cell (`cell:///TrustedIssuers`) evaluates the presented credential
-   for `trustContextID` and answers `trusted`. That holds only while the node
-   owner lists the group's issuer for that context with `trust.list`, under
-   the policy `trust.list` wrote (credential type, claim path, expected
-   value, revocation check).
+   for `trustContextID` and answers `trusted`. Only a TrustedIssuers the node
+   owner owns counts: the owner the resolver's group host names, the one
+   `trust.list` writes for. That holds only while the node owner lists the
+   group's issuer for that context with `trust.list`, under the policy
+   `trust.list` wrote (credential type, claim path, expected value,
+   revocation check).
 
 The consumer's configuration alone therefore trusts nothing: an unlisted
 group, a group listed only for another context, and a group the node owner
 delisted are refused with `notTrustedByNode`, and so is every evaluation
-when the target cell has no hosting resolver or that resolver has no
-TrustedIssuers (fail closed). The role the condition names must be the one
+when the target cell has no hosting resolver, that resolver has no group
+host or no TrustedIssuers, or its TrustedIssuers is owned by anyone but the
+node owner, the consumer included (fail closed). The role the condition names must be the one
 the context's policy expects.
 
 A template with `.automaticWhenConditionsMet` admits on it only when the
@@ -176,8 +179,26 @@ trust of its own: it admits only a credential the node's TrustedIssuers
 trusts for the context, and on top of that refuses one whose mirrored list
 is another group's.
 
-An admission holds for as long as the contract runs; the re-check right
-before the write is still needed.
+An admission holds for as long as the contract runs. A write that relies
+on it re-checks right before the write with the condition's own
+`performIfValid`, which makes both checks again, so a revocation and a
+delisting by the node owner both stop the write:
+
+```swift
+// In the consumer cell's write intercept; `requester` is the caller the
+// intercept was handed, `credential` the one they present.
+try await condition.performIfValid(credential, presentedBy: requester, at: self) { _ in
+    try applyStaffChange(payload)    // synchronous; runs inside the registry's fence
+}
+```
+
+It throws `GroupCredentialNotValid` with `notTrustedByNode` once the node
+owner has delisted the group for the context. The node's trust is asked
+before the fence, as its own `await`; the group's status check and the write
+then run under the fence as in `GroupCredentialStatusCheck.performIfValid`.
+`GroupCredentialStatusCheck.performIfValid` alone does not ask the node's
+TrustedIssuers: it does not see a delisting, and is not the re-check for a
+write on this condition.
 
 For a value the consumer already holds, `check(_ presented: ValueType?, in:
 ConnectContext, requirement:)` takes the requester from the context and the
