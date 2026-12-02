@@ -637,14 +637,21 @@ extension GroupEntityCell {
     /// a date in the group's own pattern means to the end of that day in the
     /// group's time zone.
     static func validUntilISO(_ text: String, bound: Bound) -> String? {
+        validUntilISO(text, definition: bound.definition)
+    }
+
+    /// "Valid until" as the vault takes it, for the group `definition`
+    /// declares: its date pattern, the one its surface shows as the hint
+    /// unless it words the hint itself, and its time zone.
+    static func validUntilISO(_ text: String, definition: GroupDefinition) -> String? {
         if GroupDefinition.date(text) != nil {
             return text
         }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        let zone = TimeZone(identifier: bound.definition.timeZoneID) ?? TimeZone(secondsFromGMT: 0)
+        let zone = TimeZone(identifier: definition.timeZoneID) ?? TimeZone(secondsFromGMT: 0)
         formatter.timeZone = zone
-        formatter.dateFormat = bound.messages.pattern(for: .dateFormat)
+        formatter.dateFormat = definition.messages.pattern(for: .dateFormat)
         formatter.isLenient = false
         // A date that does not exist (31.02) is not moved to one that does:
         // it must print back as typed.
