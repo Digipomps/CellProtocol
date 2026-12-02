@@ -219,6 +219,41 @@ public class CellResolver: CellResolverProtocol {
         startLifecycleSweepLoop()
     }
 
+    /// Weak carrier for the resolver that is constructing or decoding a Cell
+    /// in the current task. Weak so a task that outlives the construction
+    /// never keeps the resolver alive.
+    private final class ConstructingResolverReference: @unchecked Sendable {
+        weak var resolver: CellResolver?
+
+        init(_ resolver: CellResolver) {
+            self.resolver = resolver
+        }
+    }
+
+    @TaskLocal private static var constructingResolverReference: ConstructingResolverReference?
+
+    /// The resolver whose construction or load is running in the current
+    /// task. `GeneralCell` reads it in its initialisers, so a subclass that
+    /// installs its runtime bindings from its own initialiser already has
+    /// `owningResolver`.
+    static var resolverConstructingCell: CellResolver? {
+        constructingResolverReference?.resolver
+    }
+
+    private func constructingCell<T>(_ construct: () async throws -> T) async rethrows -> T {
+        try await Self.$constructingResolverReference.withValue(
+            ConstructingResolverReference(self),
+            operation: construct
+        )
+    }
+
+    private func decodingCell<T>(_ decode: () throws -> T) rethrows -> T {
+        try Self.$constructingResolverReference.withValue(
+            ConstructingResolverReference(self),
+            operation: decode
+        )
+    }
+
 #if DEBUG
     /// Creates an isolated resolver for tests that exercise process-global
     /// runtime wiring without sharing named resolves or identity references.
@@ -2218,7 +2253,7 @@ public class CellResolver: CellResolverProtocol {
             throw CellResolverError.cellNotFound
         }
         await ensurePersistedCellMasterKeyLoaded()
-        let instance = try await resolve.new(requester: requester)
+        let instance = try await constructingCell { try await resolve.new(requester: requester) }
         
         guard let emitCell = instance as? Emit else {
             print("Error cell not found for: \(reference) at create cell(2)")
@@ -2235,7 +2270,7 @@ public class CellResolver: CellResolverProtocol {
             throw CellResolverError.cellNotFound
         }
         await ensurePersistedCellMasterKeyLoaded()
-        let instance = try await resolve.new()
+        let instance = try await constructingCell { try await resolve.new() }
         guard let cell = instance as? Emit else {
             print("Error cell not found for: \(reference) at create and register cell(2)")
             throw CellResolverError.cellNotFound
@@ -2292,7 +2327,7 @@ public class CellResolver: CellResolverProtocol {
             throw CellSetupError.ownerAuthorityUnavailable
         }
         await ensurePersistedCellMasterKeyLoaded()
-        let instance = try await resolve.new(requester: identity)
+        let instance = try await constructingCell { try await resolve.new(requester: identity) }
         guard let cell = instance as? Emit else {
             print("Error cell not found for: \(endpoint) at create and register personal cell (2)")
             throw CellResolverError.cellNotFound
@@ -2823,7 +2858,7 @@ public class CellResolver: CellResolverProtocol {
         guard let typedCellUtility = CellBase.typedCellUtility ?? tcUtility else {
             return .unavailable
         }
-        return typedCellUtility.loadTypedEmitCellResult(with: uuid)
+        return decodingCell { typedCellUtility.loadTypedEmitCellResult(with: uuid) }
     }
 
     /// Restores one persistent scaffold-unique Cell from an owner-bound host
@@ -3118,6 +3153,10 @@ public class CellResolver: CellResolverProtocol {
     }
 
     private func prepareCellForRuntime(_ cell: Emit) async throws -> Emit {
+        // A Cell knows its resolver before any runtime binding is installed.
+        // The first live resolver keeps the Cell: registering an instance
+        // another resolver already owns does not move it.
+        (cell as? GeneralCell)?.adoptOwningResolver(self)
         if let runtimeReadyCell = cell as? CellRuntimeReady {
             try await runtimeReadyCell.ensureRuntimeReady()
         }
