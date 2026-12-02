@@ -14,6 +14,8 @@ import XCTest
 //   nothing survives a restart            testNothingSurvivesARestart
 //   a new nonce replaces the old          testAskingAgainReplacesTheOutstandingNonce
 //   bounded                               testOutstandingNoncesAreBounded
+//   one approver cannot fill the book     testOneApproverCannotExhaustTheBook
+//   a clock step back keeps nothing alive testAClockStepBackDropsWhatIsNotYetIssued
 final class GroupApprovalChallengeTests: XCTestCase {
     private let proposalHash = Data(repeating: 0x11, count: 32)
     private let otherProposalHash = Data(repeating: 0x12, count: 32)
@@ -276,6 +278,74 @@ final class GroupApprovalChallengeTests: XCTestCase {
         }, .challengeMismatch)
         XCTAssertNoThrow(try book.redeem(
             challenge: second.challenge, proposalHash: proposalHash, decision: .reject, approverUUID: approver, now: t0.addingTimeInterval(149)))
+    }
+
+    /// One approver cannot fill the book: asking for more than the bound
+    /// drops that approver's own oldest, and nobody else's.
+    func testOneApproverCannotExhaustTheBook() throws {
+        var book = GroupApprovalNonceBook()
+        let bound = GroupApprovalNonceBook.maximumOutstandingPerApprover
+        func hash(_ index: Int) -> Data {
+            Data([UInt8(index >> 8), UInt8(index & 0xFF)] + [UInt8](repeating: 0x33, count: 30))
+        }
+        let other = try book.issue(proposalHash: proposalHash, decision: .approve, approverUUID: otherApprover, now: t0)
+
+        var issued: [GroupApprovalNonce] = []
+        for index in 0..<(GroupApprovalNonceBook.maximumOutstanding * 2) {
+            issued.append(try book.issue(proposalHash: hash(index), decision: .approve, approverUUID: approver, now: t0))
+            XCTAssertLessThanOrEqual(book.outstandingCount, bound + 1)
+        }
+        XCTAssertEqual(book.outstandingCount, bound + 1)
+
+        // Everybody else still gets a nonce, and the one they held is intact.
+        XCTAssertNoThrow(try book.issue(proposalHash: proposalHash, decision: .reject, approverUUID: otherApprover, now: t0.addingTimeInterval(1)))
+        XCTAssertNoThrow(try book.redeem(
+            challenge: other.challenge, proposalHash: proposalHash, decision: .approve,
+            approverUUID: otherApprover, now: t0.addingTimeInterval(2)))
+
+        // The approver's newest are the ones that are left, in order of issue.
+        let last = issued.count - 1
+        XCTAssertEqual(refusal {
+            try book.redeem(challenge: issued[0].challenge, proposalHash: hash(0), decision: .approve, approverUUID: approver, now: t0.addingTimeInterval(2))
+        }, .missing)
+        XCTAssertEqual(refusal {
+            try book.redeem(
+                challenge: issued[last - bound].challenge, proposalHash: hash(last - bound), decision: .approve,
+                approverUUID: approver, now: t0.addingTimeInterval(2))
+        }, .missing)
+        for index in (last - bound + 1)...last {
+            XCTAssertNoThrow(try book.redeem(
+                challenge: issued[index].challenge, proposalHash: hash(index), decision: .approve,
+                approverUUID: approver, now: t0.addingTimeInterval(2)), "\(index)")
+        }
+
+        // Asking again for an answer that has a nonce drops nothing else.
+        var renewing = GroupApprovalNonceBook()
+        for index in 0..<bound {
+            _ = try renewing.issue(proposalHash: hash(index), decision: .approve, approverUUID: approver, now: t0)
+        }
+        let renewed = try renewing.issue(proposalHash: hash(0), decision: .approve, approverUUID: approver, now: t0.addingTimeInterval(1))
+        XCTAssertEqual(renewing.outstandingCount, bound)
+        XCTAssertNoThrow(try renewing.redeem(
+            challenge: renewed.challenge, proposalHash: hash(0), decision: .approve, approverUUID: approver, now: t0.addingTimeInterval(2)))
+        XCTAssertEqual(
+            GroupApprovalNonceBook.maximumOutstanding,
+            GroupApprovalNonceBook.maximumOutstandingPerApprover * GroupDefinition.maximumFounders)
+    }
+
+    /// A clock that steps back does not keep a nonce alive past its two
+    /// minutes: what the clock says is not yet issued is dropped.
+    func testAClockStepBackDropsWhatIsNotYetIssued() throws {
+        var book = GroupApprovalNonceBook()
+        let issued = try book.issue(proposalHash: proposalHash, decision: .approve, approverUUID: approver, now: t0)
+        XCTAssertEqual(refusal {
+            try book.redeem(challenge: issued.challenge, proposalHash: proposalHash, decision: .approve, approverUUID: approver, now: t0.addingTimeInterval(-1))
+        }, .expired)
+        XCTAssertEqual(book.outstandingCount, 0)
+
+        _ = try book.issue(proposalHash: proposalHash, decision: .approve, approverUUID: approver, now: t0)
+        _ = try book.issue(proposalHash: proposalHash, decision: .approve, approverUUID: otherApprover, now: t0.addingTimeInterval(-60))
+        XCTAssertEqual(book.outstandingCount, 1, "the nonce from the clock's future is gone")
     }
 
     func testOutstandingNoncesAreBounded() throws {

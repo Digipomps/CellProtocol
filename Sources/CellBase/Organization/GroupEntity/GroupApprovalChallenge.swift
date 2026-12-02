@@ -86,7 +86,14 @@ public struct GroupApprovalNonce: Equatable, Sendable {
 /// The book is memory only and deliberately not `Codable`: nothing in it
 /// survives a restart, so every nonce issued before a restart is refused
 /// after it. It is a value; the cell that holds it guards it.
+///
+/// Two bounds. One approver holds at most `maximumOutstandingPerApprover`:
+/// asking for one more drops that approver's own oldest, so nobody is held
+/// up by what somebody else asked for, and an approver who asks for many
+/// loses only their own. The book as a whole holds at most
+/// `maximumOutstanding`, which is what 64 owners can hold between them.
 public struct GroupApprovalNonceBook: Sendable {
+    public static let maximumOutstandingPerApprover = 16
     public static let maximumOutstanding = 1024
 
     private struct Key: Hashable, Sendable {
@@ -99,6 +106,8 @@ public struct GroupApprovalNonceBook: Sendable {
         var nonce: Data
         var issuedAt: Date
         var expiresAt: Date
+        /// The order of issue, for two nonces of the same instant.
+        var sequence: UInt64
 
         func isLive(at now: Date) -> Bool {
             now >= issuedAt && now < expiresAt
@@ -106,6 +115,7 @@ public struct GroupApprovalNonceBook: Sendable {
     }
 
     private var outstanding: [Key: Entry] = [:]
+    private var issued: UInt64 = 0
 
     public init() {}
 
@@ -133,17 +143,33 @@ public struct GroupApprovalNonceBook: Sendable {
         now: Date,
         using generator: inout Generator
     ) throws -> GroupApprovalNonce {
+        // A nonce the clock says is not yet issued goes too: after a clock
+        // step back it could otherwise outlive the two minutes it was given.
         outstanding = outstanding.filter { $0.value.isLive(at: now) }
         let key = Key(proposalHash: proposalHash, decision: decision.rawValue, approverUUID: approverUUID)
-        guard outstanding[key] != nil || outstanding.count < Self.maximumOutstanding else {
-            throw GroupApprovalNonceRefusal.limit
+        if outstanding[key] == nil {
+            let own = outstanding.filter { $0.key.approverUUID == approverUUID }
+            if own.count >= Self.maximumOutstandingPerApprover {
+                // The approver's own oldest makes room. Ties go by order of issue, so
+                // that which one goes does not depend on dictionary order.
+                let oldest = own.min {
+                    ($0.value.issuedAt, $0.value.sequence) < ($1.value.issuedAt, $1.value.sequence)
+                }
+                if let oldest {
+                    outstanding[oldest.key] = nil
+                }
+            }
+            guard outstanding.count < Self.maximumOutstanding else {
+                throw GroupApprovalNonceRefusal.limit
+            }
         }
+        issued &+= 1
         var nonce = Data(capacity: GroupApprovalChallenge.nonceLength)
         for _ in 0..<GroupApprovalChallenge.nonceLength {
             nonce.append(UInt8.random(in: UInt8.min...UInt8.max, using: &generator))
         }
         let expiresAt = now.addingTimeInterval(GroupApprovalChallenge.maximumAge)
-        outstanding[key] = Entry(nonce: nonce, issuedAt: now, expiresAt: expiresAt)
+        outstanding[key] = Entry(nonce: nonce, issuedAt: now, expiresAt: expiresAt, sequence: issued)
         return GroupApprovalNonce(
             nonce: nonce,
             challenge: GroupApprovalChallenge.challenge(
