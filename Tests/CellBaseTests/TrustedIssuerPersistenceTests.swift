@@ -18,6 +18,7 @@ private final class InMemoryTypedCellStorage: CellStorage, @unchecked Sendable {
     private var dataByUUID: [String: Data] = [:]
     private var writesToRefuse = 0
     private var holdNextWrite = false
+    private var committedWrites = 0
     private var isHoldingWrite = false
     private let overtaken = DispatchSemaphore(value: 0)
 
@@ -59,6 +60,7 @@ private final class InMemoryTypedCellStorage: CellStorage, @unchecked Sendable {
             isHoldingWrite = false
         }
         dataByUUID[uuid] = data
+        committedWrites += 1
         let anotherWriteIsHeld = isHoldingWrite
         lock.unlock()
         if anotherWriteIsHeld {
@@ -76,6 +78,12 @@ private final class InMemoryTypedCellStorage: CellStorage, @unchecked Sendable {
         lock.lock()
         dataByUUID[uuid] = data
         lock.unlock()
+    }
+
+    var writeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return committedWrites
     }
 
     func refuseNextWrites(_ count: Int) {
@@ -735,7 +743,155 @@ final class TrustedIssuerPersistenceTests: XCTestCase {
         )
     }
 
+    /// A host that seeds its registry on every start (CellScaffold's payment
+    /// bootstrap restates one policy and one issuer) must not rewrite the
+    /// stored Cell when the seed matches what is stored.
+    func testRestatingTheStoredRegistryOnStartDoesNotRewriteTheStoredCell() async throws {
+        let utility = try useInMemoryStorage()
+        let (cell, owner) = try await makePersistentCell()
+        try await seedLikeAHostStart(cell, owner: owner)
+        let storedBeforeStart = try XCTUnwrap(storage.data(for: cell.uuid))
+        let storedIssuer = try await issuerProfile(in: cell, requester: owner)
+
+        // A later start: the Cell comes back from storage and is seeded again.
+        // The pause makes a fresh `updatedAt` differ from the stored one.
+        try await Task.sleep(nanoseconds: 20_000_000)
+        let restarted = try storedCell(for: cell, in: utility)
+        let writesBeforeStart = storage.writeCount
+        try await seedLikeAHostStart(restarted, owner: owner)
+
+        XCTAssertEqual(storage.writeCount, writesBeforeStart, "An unchanged registry must not be written")
+        XCTAssertEqual(
+            storage.data(for: cell.uuid),
+            storedBeforeStart,
+            "A start that restates the stored registry must leave the stored bytes as they were"
+        )
+        let restatedIssuer = try await issuerProfile(in: restarted, requester: owner)
+        XCTAssertEqual(restatedIssuer["updatedAt"], storedIssuer["updatedAt"])
+
+        // Adding a context that is already listed changes nothing either.
+        _ = try await restarted.set(
+            keypath: Self.addContextKey,
+            value: .object([
+                "issuerId": .string(Self.issuerID),
+                "contextId": .string("payment-context")
+            ]),
+            requester: owner
+        )
+        XCTAssertEqual(storage.writeCount, writesBeforeStart)
+        XCTAssertEqual(storage.data(for: cell.uuid), storedBeforeStart)
+    }
+
+    func testRestatedRegistryStillRepairsAStaleStoredSnapshot() async throws {
+        let utility = try useInMemoryStorage()
+        let (cell, owner) = try await makePersistentCell()
+        // The first seed is accepted in memory while storage refuses it.
+        storage.refuseNextWrites(2)
+        try await seedLikeAHostStart(cell, owner: owner)
+        XCTAssertNil(storage.data(for: cell.uuid))
+
+        // Restating it is how the host repairs the write.
+        try await seedLikeAHostStart(cell, owner: owner)
+        let stored = try storedCell(for: cell, in: utility)
+        let profile = try await issuerProfile(in: stored, requester: owner)
+        XCTAssertEqual(profile["contexts"], .list([.string("payment-context")]))
+        let policies = try await stored.get(keypath: "trustedIssuers.policies", requester: owner)
+        guard case let .list(storedPolicies) = policies else {
+            return XCTFail("Expected the stored policy list")
+        }
+        XCTAssertEqual(storedPolicies.count, 1)
+    }
+
+    func testChangedIssuerProfileIsStillWritten() async throws {
+        let utility = try useInMemoryStorage()
+        let (cell, owner) = try await makePersistentCell()
+        try await seedLikeAHostStart(cell, owner: owner)
+        let writes = storage.writeCount
+
+        let changed = try await cell.set(
+            keypath: "trustedIssuers.issuer.upsert",
+            value: .object([
+                "issuerId": .string(Self.issuerID),
+                "displayName": .string("Renamed issuer"),
+                "issuerKind": .string("payment-gate"),
+                "baseWeight": .float(1.0),
+                "contexts": .list([.string("payment-context")])
+            ]),
+            requester: owner
+        )
+        guard case .object = changed else {
+            return XCTFail("Expected the stored issuer profile, got \(String(describing: changed))")
+        }
+        XCTAssertEqual(storage.writeCount, writes + 1)
+        let stored = try storedCell(for: cell, in: utility)
+        let profile = try await issuerProfile(in: stored, requester: owner)
+        XCTAssertEqual(profile["displayName"], .string("Renamed issuer"))
+    }
+
+    func testStoredCellEncodingIsCanonical() throws {
+        var payload = [String: Int]()
+        for index in (0..<64).reversed() {
+            payload["key-\(index)"] = index
+        }
+        let encoded = try CellJSONCoder.encodeCell(cellClassName: "Payload", cell: payload)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let canonical = try encoder.encode(TypedCell(cellTypeString: "Payload", cell: payload))
+        XCTAssertEqual(encoded, canonical, "Stored Cells must encode with sorted keys")
+    }
+
     // MARK: - Helpers
+
+    /// Restates one policy and one issuer the way CellScaffold's payment
+    /// bootstrap does on every start.
+    private func seedLikeAHostStart(_ cell: TrustedIssuerCell, owner: Identity) async throws {
+        let policy = try await cell.set(
+            keypath: "trustedIssuers.policy.upsert",
+            value: .object([
+                "contextId": .string("payment-context"),
+                "displayName": .string("Payment issuer policy"),
+                "claimSchema": .object([
+                    "credentialType": .string("PaymentAccessCredential"),
+                    "subjectPath": .string("credentialSubject.payment.policyContext"),
+                    "operator": .string("="),
+                    "expectedValue": .string("payment-access")
+                ]),
+                "threshold": .float(0.6),
+                "requireRevocationCheck": .bool(false),
+                "requireSubjectBinding": .bool(true),
+                "requireIndependentSources": .integer(0),
+                "maxGraphDepth": .integer(1),
+                "acceptedIssuerKinds": .list([.string("payment-gate")]),
+                "acceptedDidMethods": .list([.string("did:key")]),
+                "timeDecayHalfLifeDays": .float(30),
+                "maximumCredentialAgeSeconds": .float(3_600),
+                "status": .string("active")
+            ]),
+            requester: owner
+        )
+        guard case .object = policy else {
+            return XCTFail("Expected the stored policy, got \(String(describing: policy))")
+        }
+        let issuer = try await cell.set(
+            keypath: "trustedIssuers.issuer.upsert",
+            value: .object([
+                "issuerId": .string(Self.issuerID),
+                "displayName": .string("PaymentGate issuer"),
+                "issuerKind": .string("payment-gate"),
+                "baseWeight": .float(1.0),
+                "contexts": .list([.string("payment-context")]),
+                "metadata": .object([
+                    "source": .string("host runtime payment bootstrap"),
+                    "policyContext": .string("payment-access")
+                ]),
+                "status": .string("active")
+            ]),
+            requester: owner
+        )
+        guard case .object = issuer else {
+            return XCTFail("Expected the stored issuer profile, got \(String(describing: issuer))")
+        }
+    }
 
     private func makePersistentCell() async throws -> (TrustedIssuerCell, Identity) {
         let vault = MockIdentityVault()
