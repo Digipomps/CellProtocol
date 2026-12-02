@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
+
+import Foundation
+
+// What the group cell shows its owners: `state` and `log`. Every sentence is
+// rendered from the group's message table, in the group's own time zone, and
+// carries its code next to it. No sentence is written here.
+
+extension GroupEntityCell {
+    static var stateSchema: ValueType {
+        ExploreContract.objectSchema(properties: GroupEntitySchema.object {
+            $0[StateField.phase] = ExploreContract.schema(type: "string")
+            $0[StateField.refusal] = GroupEntitySchema.nullable("string", description: "A fixed code, or null.")
+            $0[StateField.stopped] = ExploreContract.schema(type: "bool")
+            $0[StateField.keyNote] = ExploreContract.schema(type: "string")
+            $0[StateField.keyNoteCode] = GroupEntitySchema.nullable("string", description: "The message code of keyNote, or null when it is empty.")
+            $0[StateField.keyIsExportable] = GroupEntitySchema.nullable("bool")
+            $0[StateField.keyKind] = ExploreContract.schema(type: "string")
+            $0[StateField.sealHash] = GroupEntitySchema.nullable("string", description: "Base64.")
+            $0[StateField.genesisOpen] = ExploreContract.schema(type: "bool")
+            $0[StateField.genesis] = GroupEntitySchema.nullable("object", description: "Before the group exists: as genesis.seal.")
+            $0[StateField.hasProposals] = ExploreContract.schema(type: "bool")
+            $0[StateField.proposals] = ExploreContract.schema(type: "list")
+            $0[StateField.policyLabel] = ExploreContract.schema(type: "string")
+            $0[StateField.policyLabelCode] = ExploreContract.schema(type: "string")
+            $0[StateField.owners] = ExploreContract.schema(type: "list")
+            $0[StateField.agreement] = ExploreContract.schema(type: "list")
+            $0[StateField.agreementTemplates] = ExploreContract.schema(type: "list")
+            $0[StateField.selectedTemplate] = GroupEntitySchema.nullable("string")
+            $0[StateField.rolesCount] = ExploreContract.schema(type: "string")
+            $0[StateField.rolesCountCode] = ExploreContract.schema(type: "string")
+            $0[StateField.roles] = ExploreContract.schema(type: "list")
+            $0[StateField.journal] = ExploreContract.schema(type: "list")
+            $0[StateField.newRole] = ExploreContract.schema(type: "object", description: "The requester's own draft for a new role.")
+            $0[StateField.catalogue] = ExploreContract.schema(type: "object", description: "The roles the group gives, and the version of that decision.")
+            $0[StateField.anchor] = ExploreContract.schema(type: "string")
+            $0[StateField.trustTier] = ExploreContract.schema(type: "string", description: "pinned, same_node or externally_anchored.")
+            $0[StateField.testHost] = ExploreContract.schema(type: "bool", description: "Present and true on a test host only.")
+        }, requiredKeys: [StateField.phase, StateField.keyNote])
+    }
+
+    // MARK: Sentences
+
+    static func displayName(of descriptor: IdentityPublicKeyDescriptor, _ messages: GroupMessageTable) -> String {
+        if let name = descriptor.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), name.isEmpty == false {
+            return name
+        }
+        return shortIdentity(descriptor.uuid, messages)
+    }
+
+    static func shortIdentity(_ uuid: String, _ messages: GroupMessageTable) -> String {
+        messages.sentence(.identityShort, ["suffix": String(uuid.suffix(4))])
+    }
+
+    /// Dates are shown in the group's own time zone, in the group's pattern.
+    static func formatted(_ iso: String, _ pattern: GroupMessageCode, _ bound: Bound) -> String {
+        guard let date = GroupDefinition.date(iso) else { return iso }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: bound.definition.timeZoneID) ?? TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = bound.messages.pattern(for: pattern)
+        return formatter.string(from: date)
+    }
+
+    /// The template the policy says it was built from.
+    static func templateID(of policy: GovernancePolicy) -> String? {
+        policy.evidence.first { $0.kind == OwnershipAgreement.evidenceKind }?.reference
+    }
+
+    /// How many owners a rule needs, as a code.
+    static func requirement(ruleID: String, in policy: GovernancePolicy) -> (code: GroupMessageCode, count: Int?) {
+        let template = templateID(of: policy).flatMap { id in
+            OwnershipAgreement.templates.first { $0.templateID == id }
+        }
+        let quorum = ruleID == OwnershipAgreement.rolesRuleID ? template?.roles : template?.governance
+        let minimum = policy.rule(id: ruleID)?.anyOf.first?.requirements.first?.minimum
+        switch quorum?.kind {
+        case .one?:
+            return (.requiresOne, nil)
+        case .all?:
+            return (.requiresAll, nil)
+        case .atLeast?, nil:
+            guard let minimum else { return (.requiresUnknown, nil) }
+            switch minimum {
+            case 1: return (.requiresOne, nil)
+            case 2: return (.requiresTwo, nil)
+            case 3: return (.requiresThree, nil)
+            default: return (.requiresCount, minimum)
+            }
+        }
+    }
+
+    static func requirementText(ruleID: String, in policy: GovernancePolicy, _ messages: GroupMessageTable) -> (text: String, code: GroupMessageCode) {
+        let found = requirement(ruleID: ruleID, in: policy)
+        let values = found.count.map { ["count": String($0)] } ?? [:]
+        return (messages.sentence(found.code, values), found.code)
+    }
+
+    /// The rule of the policy in force that covers an action class.
+    static func rule(for actionClass: String, in policy: GovernancePolicy) -> SigningRule? {
+        policy.rules.first { $0.actionClasses.contains(actionClass) }
+            ?? policy.rules.first { $0.actionClasses.contains(GovernancePolicyEvaluator.wildcardActionClass) }
+    }
+
+    // MARK: state
+
+    /// The group as an owner sees it. Refused and store-failed states carry
+    /// four fields (five on a test host) and nothing from stored state.
+    func stateValue(for requester: Identity, view: VaultView) -> ValueType {
+        let phase = self.phase(view)
+        let messages = view.bound?.messages ?? .neutralEnglish
+        let software = view.keyIsExportable == true
+        var object = GroupEntitySchema.object {
+            $0[StateField.phase] = .string(phase.name)
+            $0[StateField.keyNote] = .string(software ? messages.sentence(.keyNoteSoftware) : "")
+            $0[StateField.keyNoteCode] = software ? .string(GroupMessageCode.keyNoteSoftware.rawValue) : .null
+            if view.isTestHost {
+                $0[StateField.testHost] = .bool(true)
+            }
+        }
+        switch phase {
+        case .refused(let code):
+            object[StateField.refusal] = .string(code.rawValue)
+            return .object(object)
+        case .storeFailed:
+            object[StateField.refusal] = .null
+            return .object(object)
+        case .awaitingGenesis, .ready:
+            break
+        }
+        guard let bound = view.bound else {
+            object[StateField.phase] = .string(Phase.refused(.notRegistered).name)
+            object[StateField.refusal] = .string(GroupEntityRefusal.notRegistered.rawValue)
+            return .object(object)
+        }
+        object[StateField.anchor] = .string(bound.definition.anchor.id)
+        object[StateField.trustTier] = .string(bound.adapters.ledgerAnchoring.tier(for: bound.definition.trust).rawValue)
+        object[StateField.stopped] = .bool(view.stopped)
+        object[StateField.catalogue] = catalogueValue(bound)
+        if phase == .awaitingGenesis {
+            object[StateField.genesis] = genesisValue(bound) ?? .null
+            object[StateField.hasProposals] = .bool(false)
+            object[StateField.proposals] = .list([])
+            object[StateField.owners] = .list([])
+            object[StateField.agreement] = .list([])
+            object[StateField.roles] = .list([])
+            object[StateField.journal] = .list([])
+            return .object(object)
+        }
+        guard let ledger = view.ledger else {
+            // A ready phase without a ledger is not shown as ready.
+            object = GroupEntitySchema.object {
+                $0[StateField.phase] = .string(Phase.refused(.vaultUnreachable).name)
+                $0[StateField.refusal] = .string(GroupEntityRefusal.vaultUnreachable.rawValue)
+                $0[StateField.keyNote] = object[StateField.keyNote]
+                $0[StateField.keyNoteCode] = object[StateField.keyNoteCode]
+                if view.isTestHost {
+                    $0[StateField.testHost] = .bool(true)
+                }
+            }
+            return .object(object)
+        }
+        let policy = ledger.policy
+        object[StateField.keyIsExportable] = view.keyIsExportable.map(ValueType.bool) ?? .null
+        object[StateField.keyKind] = .string(software ? Self.softwareKeyKind : Self.custodyKeyKind)
+        object[StateField.sealHash] = view.sealHash.map(ValueType.string) ?? .null
+        object[StateField.genesisOpen] = .bool(view.genesisOpen)
+        object[StateField.policyLabel] = .string(messages.sentence(.policyLabel, [
+            "version": String(policy.version),
+            "date": Self.formatted(policy.validFrom, .dateFormat, bound),
+        ]))
+        object[StateField.policyLabelCode] = .string(GroupMessageCode.policyLabel.rawValue)
+
+        var owners = ValueTypeList()
+        for member in policy.members where member.roles.contains(.owner) {
+            owners.append(.object(GroupEntitySchema.object {
+                $0["id"] = .string(member.identity.uuid)
+                $0["name"] = .string(Self.displayName(of: member.identity, messages))
+                $0["since"] = .string(messages.sentence(.ownerSince, [
+                    "date": Self.formatted(member.validFrom, .dayMonthFormat, bound),
+                ]))
+                $0["sinceCode"] = .string(GroupMessageCode.ownerSince.rawValue)
+            }))
+        }
+        object[StateField.owners] = .list(owners)
+
+        let roleRule = Self.requirementText(ruleID: OwnershipAgreement.rolesRuleID, in: policy, messages)
+        let governanceRule = Self.requirementText(ruleID: policy.amendmentRuleID, in: policy, messages)
+        var agreement = ValueTypeList()
+        for (action, requires) in [
+            (GroupMessageCode.actionRole, roleRule),
+            (GroupMessageCode.actionOwner, governanceRule),
+            (GroupMessageCode.actionAgreement, governanceRule),
+        ] {
+            agreement.append(.object([
+                "action": .string(messages.sentence(action)),
+                "actionCode": .string(action.rawValue),
+                "requires": .string(requires.text),
+                "requiresCode": .string(requires.code.rawValue),
+            ]))
+        }
+        object[StateField.agreement] = .list(agreement)
+
+        var templates = ValueTypeList()
+        for template in OwnershipAgreement.templates {
+            let code = GroupMessageCode.template(template.templateID)
+            templates.append(.object(GroupEntitySchema.object {
+                $0["id"] = .string(template.templateID)
+                $0["label"] = .string(code.map { messages.sentence($0) } ?? template.templateID)
+                $0["labelCode"] = code.map { .string($0.rawValue) } ?? .null
+            }))
+        }
+        object[StateField.agreementTemplates] = .list(templates)
+        // What this requester has chosen and not yet proposed; otherwise the
+        // template in force.
+        let draft = self.draft(of: requester)
+        object[StateField.selectedTemplate] =
+            (draft.selectedTemplate ?? Self.templateID(of: policy)).map(ValueType.string) ?? .null
+        object[StateField.newRole] = newRoleValue(draft.newRole, ledger: ledger, bound: bound)
+
+        let roles = Self.roleRows(ledger, bound)
+        object[StateField.roles] = .list(roles.rows)
+        object[StateField.rolesCount] = .string(roles.count)
+        object[StateField.rolesCountCode] = .string(roles.code.rawValue)
+
+        let proposals = proposalRows(ledger: ledger, requester: requester, bound: bound)
+        object[StateField.proposals] = .list(proposals)
+        object[StateField.hasProposals] = .bool(proposals.isEmpty == false)
+        object[StateField.journal] = .list(journalRows(ledger: ledger, bound: bound))
+        return .object(object)
+    }
+
+    /// One row per issued credential, from the vault's ledger.
+    static func roleRows(_ ledger: Ledger, _ bound: Bound) -> (rows: ValueTypeList, count: String, code: GroupMessageCode) {
+        let messages = bound.messages
+        let names = Dictionary(
+            ledger.policy.members.map { ($0.identity.uuid, displayName(of: $0.identity, messages)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let separator = messages.sentence(.detailSeparator)
+        var rows = ValueTypeList()
+        var active = 0
+        var revokedCount = 0
+        for credential in ledger.credentials {
+            let subject = credential.credentialSubject
+            let isRevoked = ledger.revoked.contains(credential.id)
+            if isRevoked {
+                revokedCount += 1
+            } else {
+                active += 1
+            }
+            var detail: [String] = []
+            if case .string(let role)? = subject[OrganizationRoleCredential.Field.role] {
+                detail.append(role)
+            }
+            if case .string(let cohort)? = subject[OrganizationRoleCredential.Field.cohort] {
+                detail.append(cohort)
+            }
+            if isRevoked == false, case .string(let until)? = subject[OrganizationRoleCredential.Field.validUntil] {
+                detail.append(messages.sentence(.roleValidUntil, ["date": formatted(until, .dateFormat, bound)]))
+            }
+            // Who approved it is in the journal entry that carries the hash
+            // of this credential.
+            if let hash = try? OrganizationRoleCredential.payloadHash(of: credential),
+               let entry = ledger.journal.first(where: { $0.payloadHash == hash }) {
+                let approvers = entry.approverUUIDs.map { names[$0] ?? shortIdentity($0, messages) }
+                if approvers.isEmpty == false {
+                    detail.append(messages.sentence(.roleGivenBy, [
+                        "names": approvers.joined(separator: messages.sentence(.nameSeparator)),
+                    ]))
+                }
+            }
+            var holder = messages.sentence(.holderUnknown)
+            if case .string(let id)? = subject["id"] {
+                holder = id
+            }
+            let status: GroupMessageCode = isRevoked ? .roleStatusRevoked : .roleStatusActive
+            rows.append(.object(GroupEntitySchema.object {
+                $0["id"] = .string(credential.id)
+                $0["holder"] = .string(holder)
+                $0["status"] = .string(messages.sentence(status))
+                $0["statusCode"] = .string(status.rawValue)
+                $0["detail"] = .string(detail.joined(separator: separator))
+                $0["revocable"] = .bool(isRevoked == false)
+            }))
+        }
+        let activeCode: GroupMessageCode = active == 1 ? .rolesCountOne : .rolesCountMany
+        var count = messages.sentence(activeCode, ["count": String(active)])
+        var code = activeCode
+        if revokedCount > 0 {
+            count = messages.sentence(.rolesCountWithRevoked, ["active": count, "count": String(revokedCount)])
+            code = .rolesCountWithRevoked
+        }
+        return (rows, count, code)
+    }
+
+    /// The title of a proposal, as a code with its values.
+    static func title(of record: GroupProposalRecord, anchorID: String) -> (GroupMessageCode, [String: String]) {
+        let proposal = record.proposal
+        if isCatalogue(proposal, anchorID: anchorID) {
+            return (.proposalTitleCatalogue, [:])
+        }
+        switch proposal.actionClass {
+        case OrganizationActionClass.roleIssue:
+            return (.proposalTitleRoleIssue, [:])
+        case OrganizationActionClass.roleRevoke:
+            return (.proposalTitleRoleRevoke, [:])
+        case OrganizationActionClass.policyAmend:
+            if let next = try? JSONDecoder().decode(GovernancePolicy.self, from: record.payloadJSON) {
+                return (.proposalTitlePolicyAmendVersion, ["version": String(next.version)])
+            }
+            return (.proposalTitlePolicyAmend, [:])
+        default:
+            return (.proposalTitlePolicyAmend, [:])
+        }
+    }
+
+    /// The proposals that wait for a decision.
+    func proposalRows(ledger: Ledger, requester: Identity, bound: Bound) -> ValueTypeList {
+        let messages = bound.messages
+        let anchorID = bound.definition.anchor.id
+        var rows = ValueTypeList()
+        for record in read({ $0.log.records }) where record.status == .pending {
+            let proposal = record.proposal
+            let (titleCode, titleValues) = Self.title(of: record, anchorID: anchorID)
+            let approved = record.approvals.filter { $0.decision == .approve }.count
+            var ruleText = messages.sentence(.proposalExpires, [
+                "date": Self.formatted(proposal.expiresAt, .dateFormat, bound),
+            ])
+            var ruleCode = GroupMessageCode.proposalExpires
+            if let rule = Self.rule(for: proposal.actionClass, in: ledger.policy) {
+                let requires = Self.requirementText(ruleID: rule.ruleID, in: ledger.policy, messages)
+                ruleText = messages.sentence(.proposalRule, [
+                    "rule": rule.ruleID,
+                    "requires": requires.text,
+                    "approved": String(approved),
+                ]) + " " + ruleText
+                ruleCode = .proposalRule
+            }
+            let hash = (try? proposal.proposalHash())?.base64EncodedString()
+            rows.append(.object(GroupEntitySchema.object {
+                $0["id"] = .string(proposal.proposalID)
+                $0["title"] = .string(messages.sentence(titleCode, titleValues))
+                $0["titleCode"] = .string(titleCode.rawValue)
+                $0["summary"] = .string(proposal.payloadSummary)
+                $0["rule"] = .string(ruleText)
+                $0["ruleCode"] = .string(ruleCode.rawValue)
+                $0[ProposalField.proposalHash] = hash.map(ValueType.string) ?? .null
+                $0[ProposalField.expiresAt] = .string(proposal.expiresAt)
+                $0["decidedByRequester"] = .bool(record.approvals.contains { $0.approver.uuid == requester.uuid })
+            }))
+        }
+        return rows
+    }
+
+    /// What has happened in the group, oldest first: what the vault signed,
+    /// from its journal, and what the owners proposed and decided, from the
+    /// group's own log.
+    func journalRows(ledger: Ledger, bound: Bound) -> ValueTypeList {
+        let messages = bound.messages
+        let names = Dictionary(
+            ledger.policy.members.map { ($0.identity.uuid, Self.displayName(of: $0.identity, messages)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let log = read { $0.log }
+        var entries: [(at: Date, order: Int, when: String, what: String, code: GroupMessageCode?)] = []
+        for entry in ledger.journal {
+            entries.append((
+                GroupDefinition.date(entry.recordedAt) ?? .distantPast,
+                entries.count,
+                entry.recordedAt,
+                entry.payloadSummary,
+                nil
+            ))
+        }
+        for event in log.events {
+            let summary = log.records.first { $0.proposal.proposalID == event.proposalID }?.proposal.payloadSummary ?? ""
+            let actor = names[event.actorUUID] ?? Self.shortIdentity(event.actorUUID, messages)
+            let code: GroupMessageCode
+            switch event.kind {
+            case GroupProposalEventKind.created: code = .journalCreated
+            case GroupProposalEventKind.approved: code = .journalApproved
+            case GroupProposalEventKind.rejected: code = .journalRejected
+            case GroupProposalEventKind.expired: code = .journalExpired
+            case GroupProposalEventKind.failed: code = .journalFailed
+            default: continue   // signed and genesis are in the vault's journal
+            }
+            let what = messages.sentence(code, ["actor": actor, "summary": summary])
+            entries.append((GroupDefinition.date(event.at) ?? .distantPast, entries.count, event.at, what, code))
+        }
+        entries.sort { ($0.at, $0.order) < ($1.at, $1.order) }
+        var rows = ValueTypeList()
+        for entry in entries {
+            rows.append(.object(GroupEntitySchema.object {
+                $0["when"] = .string(Self.formatted(entry.when, .dayMonthTimeFormat, bound))
+                $0["what"] = .string(entry.what)
+                $0["whatCode"] = entry.code.map { .string($0.rawValue) } ?? .null
+            }))
+        }
+        return rows
+    }
+
+    // MARK: log
+
+    static var logSchema: ValueType {
+        ExploreContract.objectSchema(properties: GroupEntitySchema.object {
+            $0[ProposalField.intact] = ExploreContract.schema(type: "bool", description: "The events' hash chain verifies.")
+            $0[ProposalField.events] = ExploreContract.schema(type: "list", description: "One per transition, each carrying the hash of the one before.")
+            $0[ProposalField.records] = ExploreContract.schema(type: "list", description: "One per proposal, with the decisions made on it.")
+        }, requiredKeys: [ProposalField.intact, ProposalField.events, ProposalField.records])
+    }
+
+    func logValue() -> ValueType {
+        let log = read { $0.log }
+        var events = ValueTypeList()
+        for event in log.events {
+            events.append(.object(GroupEntitySchema.object {
+                $0["sequence"] = .integer(event.sequence)
+                $0["at"] = .string(event.at)
+                $0["kind"] = .string(event.kind)
+                $0[ProposalField.proposalID] = event.proposalID.map(ValueType.string) ?? .null
+                $0["actorUUID"] = .string(event.actorUUID)
+                $0["detail"] = .string(event.detail)
+            }))
+        }
+        var records = ValueTypeList()
+        for record in log.records {
+            let proposal = record.proposal
+            var approvals = ValueTypeList()
+            for approval in record.approvals {
+                approvals.append(.object(GroupEntitySchema.object {
+                    $0["approverUUID"] = .string(approval.approver.uuid)
+                    $0["decision"] = .string(approval.decision.rawValue)
+                    $0["approvedAt"] = .string(approval.approvedAt)
+                }))
+            }
+            let hash = (try? proposal.proposalHash())?.base64EncodedString()
+            let proposalJSON = try? Self.jsonData(proposal)
+            records.append(.object(GroupEntitySchema.object {
+                $0[ProposalField.proposalID] = .string(proposal.proposalID)
+                $0[ProposalField.proposalHash] = hash.map(ValueType.string) ?? .null
+                $0[ProposalField.proposalJSON] = proposalJSON.map(ValueType.data) ?? .null
+                $0["actionClass"] = .string(proposal.actionClass)
+                $0[ProposalField.summary] = .string(proposal.payloadSummary)
+                $0["proposerUUID"] = .string(proposal.proposer.uuid)
+                $0["createdAt"] = .string(proposal.createdAt)
+                $0[ProposalField.expiresAt] = .string(proposal.expiresAt)
+                $0[ProposalField.status] = .string(record.status.rawValue)
+                $0[ProposalField.statusReason] = record.statusReason.map(ValueType.string) ?? .null
+                $0[ProposalField.resultRef] = record.resultRef.map(ValueType.string) ?? .null
+                $0["approvals"] = .list(approvals)
+            }))
+        }
+        return .object(GroupEntitySchema.object {
+            $0[ProposalField.intact] = .bool(log.isIntact())
+            $0[ProposalField.events] = .list(events)
+            $0[ProposalField.records] = .list(records)
+        })
+    }
+
+    // MARK: credentials.mine
+
+    static var credentialsMineSchema: ValueType {
+        ExploreContract.objectSchema(properties: GroupEntitySchema.object {
+            $0[CredentialField.credentials] = ExploreContract.schema(
+                type: "list",
+                description: "One per credential the group issued to the requester's key: id, credentialJSON, revoked.")
+        }, requiredKeys: [CredentialField.credentials])
+    }
+
+    /// The credentials whose subject is the requester's own key. Nothing
+    /// about any other holder, and nothing at all while the group is not
+    /// ready.
+    func credentialsMine(_ presented: IdentityPublicKeyDescriptor) async throws -> ValueType {
+        let view = await startedView()
+        let phase = self.phase(view)
+        guard phase == .ready, let ledger = view.ledger else {
+            throw Self.notReady(phase)
+        }
+        guard let did = try? IdentityLinkProtocolService.identity(from: presented).did() else {
+            throw GroupEntityCellError.refused("requester_unknown")
+        }
+        var rows = ValueTypeList()
+        for credential in ledger.credentials {
+            guard case .string(let subject)? = credential.credentialSubject["id"], subject == did,
+                  let json = try? Self.jsonData(credential) else { continue }
+            rows.append(.object(GroupEntitySchema.object {
+                $0[CredentialField.id] = .string(credential.id)
+                $0[CredentialField.credentialJSON] = .data(json)
+                $0[CredentialField.revoked] = .bool(ledger.revoked.contains(credential.id))
+            }))
+        }
+        return .object([CredentialField.credentials: .list(rows)])
+    }
+}

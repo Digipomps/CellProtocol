@@ -97,6 +97,10 @@ public struct GroupProposalRecord: Codable, Equatable, Sendable {
     public var statusReason: String?
     /// Credential id, status list sequence or policy version.
     public var resultRef: String?
+    /// For a role, the recipient's descriptor as the proposal was asked
+    /// for. Used to tell the holder once the role is signed; absent in logs
+    /// written before it was kept.
+    public var recipient: IdentityPublicKeyDescriptor?
 
     public init(
         proposal: OrganizationActionProposal,
@@ -104,7 +108,8 @@ public struct GroupProposalRecord: Codable, Equatable, Sendable {
         approvals: [OrganizationApproval] = [],
         status: Status = .pending,
         statusReason: String? = nil,
-        resultRef: String? = nil
+        resultRef: String? = nil,
+        recipient: IdentityPublicKeyDescriptor? = nil
     ) {
         self.proposal = proposal
         self.payloadJSON = payloadJSON
@@ -112,6 +117,7 @@ public struct GroupProposalRecord: Codable, Equatable, Sendable {
         self.status = status
         self.statusReason = statusReason
         self.resultRef = resultRef
+        self.recipient = recipient
     }
 }
 
