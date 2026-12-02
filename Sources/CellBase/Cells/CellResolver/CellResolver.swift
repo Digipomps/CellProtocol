@@ -1951,6 +1951,9 @@ public class CellResolver: CellResolverProtocol {
                 }
                 if let endpoint = await auditor.cellname(for: cell.uuid),
                    let resolve = await auditor.loadNamedResolve(endpoint) {
+                    // Addressing a named cell by its UUID must not get
+                    // around the strict owner policy of its resolve.
+                    try await refuseStrictOwnerMismatch(cell, resolve: resolve, endpoint: endpoint, site: "live")
                     await applyLifecycleTrackingIfNeeded(
                         cell: cell,
                         resolve: resolve,
@@ -1990,6 +1993,10 @@ public class CellResolver: CellResolverProtocol {
         case .scaffoldUnique:
             if let cell = await loadCellFromMemory(name:reference) {
                 if await shouldRefreshSharedCell(cell, for: resolve) {
+                    // A strict resolve never drops a live cell because its
+                    // owner differs: it refuses and leaves the cell alone.
+                    try refuseOwnerMismatchIfStrict(resolve, endpoint: reference, cellUUID: cell.uuid, site: "live")
+                    // Unreachable for a strict resolve: the line above threw.
                     await auditor.unregisterSharedReference(endpoint: reference)
                 } else {
                     await applyLifecycleTrackingIfNeeded(
@@ -2004,6 +2011,9 @@ public class CellResolver: CellResolverProtocol {
             
             if resolve?.cellPersistancy == .persistant,
                let cell = try await loadCellFromPersistance(uuid: reference) {
+                // A strict resolve never gets here with a mismatched cell:
+                // the stored-cell loader refuses it before the cell is made
+                // runtime-ready, registered or lifecycle-tracked.
                 if await shouldRefreshSharedCell(cell, for: resolve) {
                     _ = deletePersistedCellData(uuid: cell.uuid)
                     await auditor.unregisterSharedReference(endpoint: reference)
@@ -2198,10 +2208,62 @@ public class CellResolver: CellResolverProtocol {
     }
     
 
+    private func refuseOwnerMismatchIfStrict(
+        _ resolve: CellResolve?,
+        endpoint: String,
+        cellUUID: String,
+        site: String
+    ) throws {
+        guard let resolve, resolve.ownerPolicy == .strict else { return }
+        CellBase.diagnosticLog(
+            "Refusing \(site) cell with owner mismatch under strict owner policy endpoint=\(endpoint) cell=\(cellUUID)",
+            domain: .resolver
+        )
+        throw CellResolveOwnerPolicyError.ownerMismatch(endpoint: endpoint)
+    }
+
+    /// Throws `ownerMismatch` when `resolve` is a strict scaffold-unique
+    /// resolve and `cell` is not provably owned by the resolve owner. Does
+    /// nothing for any other resolve.
+    private func refuseStrictOwnerMismatch(
+        _ cell: Emit,
+        resolve: CellResolve?,
+        endpoint: String,
+        site: String
+    ) async throws {
+        guard let resolve,
+              resolve.ownerPolicy == .strict,
+              resolve.cellScope == .scaffoldUnique,
+              await strictOwnerMatches(cell, resolve: resolve) == false else {
+            return
+        }
+        try refuseOwnerMismatchIfStrict(resolve, endpoint: endpoint, cellUUID: cell.uuid, site: site)
+    }
+
+    /// The strict owner comparison. It fails closed: the cell's owner must
+    /// be readable and must carry the resolve owner's UUID *and* signing key
+    /// fingerprint. A missing key on either side, an owner that cannot be
+    /// read, or a cell type whose owner cannot be established all count as a
+    /// mismatch.
+    private func strictOwnerMatches(_ cell: Emit, resolve: CellResolve) async -> Bool {
+        let cellOwner: Identity
+        if let generalCell = cell as? GeneralCell {
+            cellOwner = generalCell.storedOwnerIdentity
+        } else if let owner = try? await cell.getOwner(requester: resolve.owner) {
+            cellOwner = owner
+        } else {
+            return false
+        }
+        return cellOwner.referencesSameSigningIdentity(as: resolve.owner)
+    }
+
     private func shouldRefreshSharedCell(_ cell: Emit, for resolve: CellResolve?) async -> Bool {
         guard let resolve,
               resolve.cellScope == .scaffoldUnique else {
             return false
+        }
+        if resolve.ownerPolicy == .strict {
+            return await strictOwnerMatches(cell, resolve: resolve) == false
         }
         guard let generalCell = cell as? GeneralCell else {
             return false
@@ -2678,6 +2740,31 @@ public class CellResolver: CellResolverProtocol {
         lifecyclePolicy: CellLifecyclePolicy? = nil,
         type: T.Type
     ) async throws where T : Emit & OwnerInstantiable {
+        try await addCellResolve(
+            name: name,
+            cellScope: cellScope,
+            persistency: persistency,
+            identityDomain: identityDomain,
+            lifecyclePolicy: lifecyclePolicy,
+            ownerPolicy: .vaultManaged,
+            type: type
+        )
+    }
+
+    /// Registers a named resolve whose owner is looked up in the default
+    /// identity vault by `identityDomain`, under the given owner policy.
+    /// With `.strict` the identity must already exist: a missing (for
+    /// example mistyped) identity domain throws
+    /// `CellResolveOwnerPolicyError.ownerIdentityNotFound` and creates nothing.
+    public func addCellResolve<T>(
+        name: String,
+        cellScope: CellUsageScope = .template,
+        persistency: Persistancy = .ephemeral,
+        identityDomain: String = "scaffold",
+        lifecyclePolicy: CellLifecyclePolicy? = nil,
+        ownerPolicy: CellResolveOwnerPolicy,
+        type: T.Type
+    ) async throws where T : Emit & OwnerInstantiable {
         let resolve = try await CellResolve(
             name: name,
             cellType: type,
@@ -2685,8 +2772,51 @@ public class CellResolver: CellResolverProtocol {
             percistancy: persistency,
             lifecyclePolicy: lifecyclePolicy,
             identityDomain: identityDomain,
+            ownerPolicy: ownerPolicy,
             resolver: self
         )
+        try await storeCellResolve(resolve, persistency: persistency, type: type)
+    }
+
+    /// Registers a named resolve with an explicit owner. The default identity
+    /// vault is not consulted and no identity is created. The policy defaults
+    /// to `.strict`; with `.vaultManaged` the explicit owner is only the
+    /// starting value and `refreshNamedResolveOwnersFromCurrentVault` may
+    /// replace it with the vault identity for `identityDomain`.
+    public func addCellResolve<T>(
+        name: String,
+        cellScope: CellUsageScope = .template,
+        persistency: Persistancy = .ephemeral,
+        identityDomain: String = "scaffold",
+        lifecyclePolicy: CellLifecyclePolicy? = nil,
+        owner: Identity,
+        ownerPolicy: CellResolveOwnerPolicy = .strict,
+        type: T.Type
+    ) async throws where T : Emit & OwnerInstantiable {
+        let resolve = CellResolve(
+            name: name,
+            cellType: type,
+            cellScope: cellScope,
+            percistancy: persistency,
+            lifecyclePolicy: lifecyclePolicy,
+            identityDomain: identityDomain,
+            owner: owner,
+            ownerPolicy: ownerPolicy,
+            resolver: self
+        )
+        try await storeCellResolve(resolve, persistency: persistency, type: type)
+    }
+
+    private func storeCellResolve<T>(
+        _ resolve: CellResolve,
+        persistency: Persistancy,
+        type: T.Type
+    ) async throws where T : Emit & OwnerInstantiable {
+        // Strict compares signing keys, so an owner without one could never
+        // match any cell. Refuse at registration instead of at first lookup.
+        if resolve.ownerPolicy == .strict, resolve.owner.signingPublicKeyFingerprint == nil {
+            throw CellResolveOwnerPolicyError.ownerSigningKeyMissing(identityDomain: resolve.identityDomain)
+        }
         guard persistency == .persistant else {
             try await auditor.storeNamedResolve(resolve: resolve)
             return
@@ -2720,19 +2850,28 @@ public class CellResolver: CellResolverProtocol {
             type: codableType)
     }
 
+    /// The owner policy stored on the named resolve, or `nil` when no resolve
+    /// is registered under `name`.
+    public func resolveOwnerPolicy(named name: String) async -> CellResolveOwnerPolicy? {
+        await auditor.loadNamedResolve(name)?.ownerPolicy
+    }
+
+    /// Re-reads the owner of every vault-managed named resolve from the
+    /// current default identity vault, creating the identity when missing.
+    /// Strict resolves are skipped: no lookup, no creation, no replacement.
     public func refreshNamedResolveOwnersFromCurrentVault() async {
         guard let identityVault = CellBase.defaultIdentityVault else {
             return
         }
         let resolves = await auditor.namedResolves()
-        for resolve in resolves {
+        for resolve in resolves where resolve.ownerPolicy != .strict {
             guard let identity = await identityVault.identity(
                 for: resolve.identityDomain,
                 makeNewIfNotFound: true
             ) else {
                 continue
             }
-            resolve.owner = identity
+            resolve.replaceOwnerFromVault(identity)
         }
     }
     
@@ -2978,9 +3117,20 @@ public class CellResolver: CellResolverProtocol {
                 }
             }
         }
+        let endpoint = isUUID(reference) ? await auditor.cellname(for: uuid) : reference
+        if let endpoint {
+            // Before runtime readiness, registration and lifecycle tracking:
+            // a refused cell must leave no trace in the resolver, whether it
+            // was addressed by name or by UUID.
+            try await refuseStrictOwnerMismatch(
+                emitCell,
+                resolve: await auditor.loadNamedResolve(endpoint),
+                endpoint: endpoint,
+                site: "stored"
+            )
+        }
         _ = try await prepareCellForRuntime(emitCell)
         try await auditor.registerReference(emitCell, endpoint: reference)
-        let endpoint = isUUID(reference) ? await auditor.cellname(for: uuid) : reference
         if let endpoint,
            let policy = (await auditor.loadNamedResolve(endpoint))?.lifecyclePolicy,
            let persistedTTL = policy.persistedDataTTL,
@@ -3120,6 +3270,12 @@ public class CellResolver: CellResolverProtocol {
         if emitCell.cellScope == .identityUnique {
             throw CellSetupError.ownerAuthorityUnavailable
         }
+        try await refuseStrictOwnerMismatch(
+            emitCell,
+            resolve: await auditor.loadNamedResolve(name),
+            endpoint: name,
+            site: "stored"
+        )
         _ = try await prepareCellForRuntime(emitCell)
         try await auditor.registerReference(emitCell, endpoint: uuid)
         if let policy = (await auditor.loadNamedResolve(name))?.lifecyclePolicy,
