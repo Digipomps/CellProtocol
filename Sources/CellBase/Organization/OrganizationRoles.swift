@@ -214,7 +214,31 @@ public actor CredentialStatusRegistry {
         var list: OrganizationRoleStatusList
         var refreshedAt: Date
     }
-    private var mirrors: [String: Mirror] = [:]
+
+    /// The mirrors, behind a lock as well as on the registry. Every change
+    /// to them takes the lock on the registry; `withFencedStatusDetail` takes
+    /// it from wherever its caller runs, so a write in the caller's own
+    /// isolation can hold off every change for as long as it runs.
+    private final class FencedMirrors: @unchecked Sendable {
+        private let lock = NSRecursiveLock()
+        private var held: [String: Mirror] = [:]
+
+        func read<T>(_ body: ([String: Mirror]) throws -> T) rethrows -> T {
+            lock.lock()
+            defer { lock.unlock() }
+            return try body(held)
+        }
+
+        func change(_ body: (inout [String: Mirror]) -> Void) {
+            lock.lock()
+            defer { lock.unlock() }
+            body(&held)
+        }
+    }
+    private nonisolated let fenced = FencedMirrors()
+    private var mirrors: [String: Mirror] {
+        fenced.read { $0 }
+    }
     /// Highest list ever accepted per issuer DID. Outlives the mirror when
     /// the host saves it and restores it at construction.
     private var marks: [String: CredentialStatusHighWaterMark] = [:]
@@ -238,7 +262,7 @@ public actor CredentialStatusRegistry {
             // A held mirror is never below its mark: accept sets both together
             // and restoring a higher mark drops the mirror.
             if current.list == list {
-                mirrors[list.issuerDID]?.refreshedAt = now
+                fenced.change { $0[list.issuerDID]?.refreshedAt = now }
                 return
             }
             guard list.sequence > current.list.sequence else {
@@ -260,7 +284,7 @@ public actor CredentialStatusRegistry {
             next[list.issuerDID] = accepted
             try saver(next)
         }
-        mirrors[list.issuerDID] = Mirror(list: list, refreshedAt: now)
+        fenced.change { $0[list.issuerDID] = Mirror(list: list, refreshedAt: now) }
         marks[list.issuerDID] = accepted
     }
 
@@ -299,7 +323,7 @@ public actor CredentialStatusRegistry {
             if record.sequence > held.sequence {
                 marks[issuerDID] = record
                 // The mirror was at or below the old mark, so it is below the new one.
-                mirrors[issuerDID] = nil
+                fenced.change { $0[issuerDID] = nil }
             } else if record.sequence == held.sequence, held.payloadHash == nil {
                 marks[issuerDID] = record
             }
@@ -336,7 +360,18 @@ public actor CredentialStatusRegistry {
         now: Date = Date(),
         maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge
     ) -> CredentialStatusDetail {
-        guard let mirror = mirrors[issuerDID] else { return CredentialStatusDetail(decision: .unknown) }
+        fenced.read {
+            Self.detail(of: $0[issuerDID], credentialID: credentialID, now: now, maximumAge: maximumAge)
+        }
+    }
+
+    private static func detail(
+        of mirror: Mirror?,
+        credentialID: String,
+        now: Date,
+        maximumAge: TimeInterval
+    ) -> CredentialStatusDetail {
+        guard let mirror else { return CredentialStatusDetail(decision: .unknown) }
         let age = now.timeIntervalSince(mirror.refreshedAt)
         let decision: CredentialStatusDecision
         if age <= maximumAge {
@@ -371,14 +406,40 @@ public actor CredentialStatusRegistry {
         maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge,
         _ body: @Sendable (CredentialStatusDetail, Date) throws -> T
     ) rethrows -> T {
-        let instant = now ?? Date()
-        let detail = statusDetail(issuerDID: issuerDID, credentialID: credentialID, now: instant, maximumAge: maximumAge)
-        return try body(detail, instant)
+        try withFencedStatusDetail(
+            issuerDID: issuerDID, credentialID: credentialID, now: now, maximumAge: maximumAge, body)
+    }
+
+    /// The same fence, run where the caller runs: `body` runs synchronously
+    /// in the caller's own isolation (an actor's, a cell's), so it can change
+    /// the caller's state, and no list is accepted, refreshed or dropped
+    /// from the lookup to the end of `body`. A list that arrives meanwhile
+    /// waits, on the registry, until `body` returns.
+    ///
+    /// `body` must be short and must not wait for anything: every change
+    /// to every mirror of the registry waits for it. A lookup on the same
+    /// registry inside it is allowed.
+    ///
+    /// - Parameter now: The instant of the lookup. Nil takes the clock
+    ///   inside the fence, so the age is the age at the write.
+    public nonisolated func withFencedStatusDetail<T>(
+        issuerDID: String,
+        credentialID: String,
+        now: Date? = nil,
+        maximumAge: TimeInterval = CredentialStatusRegistry.defaultMaximumAge,
+        _ body: (CredentialStatusDetail, Date) throws -> T
+    ) rethrows -> T {
+        try fenced.read { held in
+            let instant = now ?? Date()
+            let detail = Self.detail(
+                of: held[issuerDID], credentialID: credentialID, now: instant, maximumAge: maximumAge)
+            return try body(detail, instant)
+        }
     }
 
     /// Drops mirrors and marks. A saver that was set stays set.
     public func clear() {
-        mirrors.removeAll()
+        fenced.change { $0.removeAll() }
         marks.removeAll()
     }
 }
