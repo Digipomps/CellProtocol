@@ -14,6 +14,7 @@ import CellBaseTestSupport
 //   a cut-back behind the external head      testALedgerCutBackBehindTheExternalHeadIsRefused
 //   the same cut-back on one node (limit)    testKnownLimitOnTheSameNodeTierACutBackLedgerPassesAndItsStopIsGone
 //   publish fails during an append           testAHeadWhosePublishFailedIsPublishedAtTheNextStartBeforeAnythingServes
+//   a stop whose publish failed               testAStopWhosePublishFailedIsNotRecordedUntilTheExternalAnchorHoldsIt
 final class GroupHostLedgerAnchoringTests: GroupHostStartTestCase {
 
     /// An external anchor the test can make refuse a publish.
@@ -168,12 +169,14 @@ final class GroupHostLedgerAnchoringTests: GroupHostStartTestCase {
         XCTAssertEqual(publishedAtCopy, headAtCopy)
 
         // The stop's append reaches the directory cell and the node anchor,
-        // and the external anchor refuses its head. The stop holds here.
+        // and the external anchor refuses its head. The stop holds here, in
+        // the vault cell's own record, and is not reported as recorded: a
+        // head only this node knows can be cut back unseen.
         external.refusesPublish = true
         let stopped = try await GroupOperatorControl(host: host).stop(anchor, reason: Self.reason, as: stage.nodeOwner)
         XCTAssertTrue(stopped.stopped)
-        XCTAssertTrue(stopped.recorded, "the stop is in the node's ledger")
-        XCTAssertEqual(external.refusedPublishes, 1)
+        XCTAssertFalse(stopped.recorded, "a stop whose head the external anchor refused was reported as recorded")
+        XCTAssertGreaterThanOrEqual(external.refusedPublishes, 1)
         let status = await host.status(of: anchor)
         XCTAssertEqual(status, .stopped)
         let newest = try currentLedger().head
@@ -206,5 +209,43 @@ final class GroupHostLedgerAnchoringTests: GroupHostStartTestCase {
         XCTAssertEqual(report.ledgerRefusal, .ledgerInvalid)
         XCTAssertEqual(report.status(of: anchor), .refused(.ledgerInvalid))
         XCTAssertEqual(storage.snapshot(), before)
+    }
+
+    func testAStopWhosePublishFailedIsNotRecordedUntilTheExternalAnchorHoldsIt() async throws {
+        let external = TestHeadAnchor()
+        ledgerAnchoring = .external(external)
+        let stage = try await startStage()
+        let anchor = stage.definition.anchor
+        let headBefore = try currentLedger().head
+        let control = GroupOperatorControl(host: host)
+
+        // The anchor refuses: the stop holds on this node and is not
+        // recorded, also when the operator asks again.
+        external.refusesPublish = true
+        for attempt in ["the stop", "the stop asked again"] {
+            let stopped = try await control.stop(anchor, reason: Self.reason, as: stage.nodeOwner)
+            XCTAssertTrue(stopped.stopped, attempt)
+            XCTAssertFalse(stopped.recorded, "\(attempt): recorded while the external anchor refused its head")
+            let status = await host.status(of: anchor)
+            XCTAssertEqual(status, .stopped, attempt)
+            XCTAssertNil(host.entry(for: anchor)?.state.stop, "\(attempt): the table took a stop the anchor does not hold")
+            let published = try await external.latest()
+            XCTAssertEqual(published, headBefore, attempt)
+        }
+        XCTAssertGreaterThanOrEqual(external.refusedPublishes, 2, "the publish was not tried again")
+
+        // The anchor takes heads again: the stop asked once more is
+        // published and recorded, and the head the node relies on is the one
+        // outside it.
+        external.refusesPublish = false
+        let stopped = try await control.stop(anchor, reason: Self.reason, as: stage.nodeOwner)
+        XCTAssertTrue(stopped.stopped)
+        XCTAssertTrue(stopped.recorded)
+        XCTAssertNotNil(host.entry(for: anchor)?.state.stop)
+        let newest = try currentLedger().head
+        XCTAssertGreaterThan(newest.sequence, headBefore.sequence)
+        let published = try await external.latest()
+        XCTAssertEqual(published, newest)
+        XCTAssertEqual(try ledgerView().group(anchor)?.stop?.reason, Self.reason)
     }
 }

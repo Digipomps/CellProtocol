@@ -541,7 +541,7 @@ extension GroupEntityHost {
     /// cell is still stored is a ledger taken away, never a new node.
     func openNodeLedger(founding: Bool = true) async -> GroupLedgerReading {
         if let opened = openedLedger {
-            return await opened.book.reading
+            return await opened.book.recoveredReading()
         }
         let nodeKey = nodeOwnerKey
         var knownHeads: [GroupLedgerHead] = []
@@ -754,8 +754,25 @@ extension GroupEntityHost {
                 }
             },
             // After a failed write, the ledger the cell holds: the cell keeps
-            // the ledger it had unless the write was confirmed.
-            reload: { reference.cell?.ledger })
+            // the ledger it had unless the write was confirmed. Under external
+            // anchoring only once the external anchor holds its head: a head
+            // whose publish failed is known only to this node, and whoever
+            // holds the disk could cut it back unseen. Until a publish takes,
+            // the book stays unavailable, and a stop is not reported as
+            // recorded.
+            reload: {
+                guard let ledger = reference.cell?.ledger else { return nil }
+                guard case .external(let external) = anchoring else { return ledger }
+                if let published = try? await external.latest(), published == ledger.head {
+                    return ledger
+                }
+                do {
+                    try await external.publish(ledger.head)
+                } catch {
+                    return nil
+                }
+                return ledger
+            })
         useLedger(book)
         return book
     }
