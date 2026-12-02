@@ -19,7 +19,10 @@ public final class IsolatedGroupTestNode: @unchecked Sendable {
     private let lock = NSLock()
     private var currentStorage: InMemoryCellStorage
     private var currentResolver: CellResolver?
-    private var currentHost: GroupEntityHost?
+    /// Weak, as an application that lets its host object go: what a group
+    /// needs lives with the resolver, and the rig must not keep a host
+    /// alive that the test let go.
+    private weak var currentHost: GroupEntityHost?
 
     public let identityVault: IdentityVaultProtocol
     public let nodeOwner: Identity
@@ -66,7 +69,8 @@ public final class IsolatedGroupTestNode: @unchecked Sendable {
     /// The resolver of the current process, nil before the first one.
     public var resolver: CellResolver? { locked { currentResolver } }
 
-    /// The host of the current process, nil before the first `restart`.
+    /// The host of the current process while someone holds it, nil before
+    /// the first `restart`. The rig does not keep it alive.
     public var host: GroupEntityHost? { locked { currentHost } }
 
     // MARK: Processes
