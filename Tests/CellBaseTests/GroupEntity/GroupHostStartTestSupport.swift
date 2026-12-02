@@ -120,6 +120,19 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
         host.openedLedger?.cell.uuid
     }
 
+    /// The node ledger as the stored directory cell holds it, read through
+    /// a resolver of its own that nothing else uses.
+    func storedLedger(directoryUUID: String) async throws -> GroupLedger? {
+        let reader = CellResolver.makeIsolatedForTesting()
+        reader.tcUtility = TypedCellUtility(storage: storage)
+        try reader.registerPersistedCellType(GroupDirectoryCell.self)
+        guard case .loaded(let found) = await reader.loadTypedEmitCellResultFromOwnStorage(with: directoryUUID),
+              let cell = found as? GroupDirectoryCell else {
+            throw GroupEntityTestFailure(what: "storage holds no directory cell under \(directoryUUID)")
+        }
+        return cell.ledger
+    }
+
     // MARK: Stages
 
     /// A fresh node started with the fixture group, and, with `create`, the
@@ -235,8 +248,15 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
             let admitted = await admit(founder, to: group)
             XCTAssertEqual(admitted, .signed, file: file, line: line)
             let state = try await groupState(group, as: founder)
+            // A founder reads why, and nothing from storage.
+            XCTAssertEqual(Set(state.keys), Self.groupRefusedFields, "a refused group cell shows more", file: file, line: line)
             XCTAssertEqual(state[GroupState.phase], .string("refused"), file: file, line: line)
             XCTAssertEqual(state[GroupState.refusal], .string(code.rawValue), file: file, line: line)
+            let student = try await identity("student:\(UUID().uuidString)")
+            let roleValue = ValueType.object(try roleRequest(subject: student))
+            await assertGroupError(.notReady(code), "proposal.create on a refused group", file: file, line: line) {
+                try await group.set(keypath: GroupEntityContract.proposalCreate, value: roleValue, requester: founder)
+            }
             let sealHash = try definition.expectedSealHash().base64EncodedString()
             await assertGroupError(.notReady(code), "genesis.create on a refused group", file: file, line: line) {
                 try await group.set(
@@ -247,6 +267,7 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
         }
         if let vault = await liveVault(definition) {
             let state = try await vaultState(vault, as: cellOwner)
+            XCTAssertEqual(Set(state.keys), Self.refusedFields, "a refused vault cell shows more", file: file, line: line)
             XCTAssertEqual(state[Field.phase], .string("refused"), file: file, line: line)
             XCTAssertEqual(state[Field.refusal], .string(code.rawValue), file: file, line: line)
         }

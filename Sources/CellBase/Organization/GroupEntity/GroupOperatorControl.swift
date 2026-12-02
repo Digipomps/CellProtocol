@@ -43,6 +43,9 @@ public struct GroupOperatorState: Equatable, Sendable {
     public let refusal: String?
     /// The id of the cell's own stop record, on an answer to a stop.
     public let receiptID: String?
+    /// True when the group runs on a test host: its clock is fixed and its
+    /// keys are software keys. Never true on a production host.
+    public let testHost: Bool
 }
 
 public struct GroupOperatorControl: Sendable {
@@ -139,6 +142,7 @@ public struct GroupOperatorControl: Sendable {
             recorded: object[Field.recorded] == .bool(true),
             stoppedAt: text(Field.stoppedAt),
             refusal: text(Field.refusal),
-            receiptID: text(Field.receiptID))
+            receiptID: text(Field.receiptID),
+            testHost: object[Field.testHost] == .bool(true))
     }
 }
