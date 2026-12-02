@@ -133,7 +133,8 @@ jobs:
             GroupPersistenceTests GroupBindingTests GroupOperatorControlTests GroupCredentialStatusCheckTests \
             GroupConcurrencyTests GroupEntityCellCapsTests GroupOwnerRenameTests GroupHostLedgerAnchoringTests \
             GroupCellStackTests GroupStorageSwapTests GroupStrictExploreTests GroupTestRigTests \
-            GroupDirectoryTestSupport GroupDirectoryTests GroupTrustListingTests GroupCreationTests; do
+            GroupDirectoryTestSupport GroupDirectoryTests GroupTrustListingTests GroupCreationTests \
+            GroupRoleCredentialCheckTests GroupStatusMirrorTests; do
             test -f "${gate_root}/Tests/DeviceIngressLinuxTests/GroupEntity/${suite}.swift"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \
