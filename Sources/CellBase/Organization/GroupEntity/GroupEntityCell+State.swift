@@ -471,12 +471,14 @@ extension GroupEntityCell {
 
     /// The credentials whose subject is the requester's own key. Nothing
     /// about any other holder, and nothing at all while the group is not
-    /// ready.
+    /// ready. The key is open to anyone who proves a key, so why the group
+    /// is not ready is told only to whom `state` tells it: a founder, or an
+    /// owner. Everyone else gets one answer for every phase that is not ready.
     func credentialsMine(_ presented: IdentityPublicKeyDescriptor) async throws -> ValueType {
         let view = await startedView()
         let phase = self.phase(view)
         guard phase == .ready, let ledger = view.ledger else {
-            throw Self.notReady(phase)
+            throw isOwner(presented, view: view) ? Self.notReady(phase) : GroupEntityCellError.notReady(nil)
         }
         guard let did = try? IdentityLinkProtocolService.identity(from: presented).did() else {
             throw GroupEntityCellError.refused("requester_unknown")

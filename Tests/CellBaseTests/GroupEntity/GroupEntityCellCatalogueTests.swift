@@ -265,6 +265,26 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
 
     // MARK: credentials.mine
 
+    func testCredentialsMineTellsWhyTheGroupIsRefusedOnlyToAFounder() async throws {
+        let stage = try await makeGroupStage()
+        let ada = try await identity("student:ada")
+        _ = try await issueRoleThroughTheGroup(stage, to: ada)
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: Data("ikke en katalog".utf8).base64EncodedString())
+        let restarted = try await restartGroup(stage)
+
+        await assertGroupError(.notReady(nil), "credentials.mine as a holder of a refused group") {
+            try await restarted.group.get(keypath: GroupEntityContract.credentialsMine, requester: ada)
+        }
+        let stranger = try await identity("stranger:eve")
+        await assertGroupError(.notReady(nil), "credentials.mine as a stranger to a refused group") {
+            try await restarted.group.get(keypath: GroupEntityContract.credentialsMine, requester: stranger)
+        }
+        await assertGroupError(.notReady(.catalogueInvalid), "credentials.mine as a founder of a refused group") {
+            try await restarted.group.get(keypath: GroupEntityContract.credentialsMine, requester: stage.founder)
+        }
+    }
+
     func testAHolderReadsTheirOwnCredentialsAndNobodyElses() async throws {
         let stage = try await makeGroupStage()
         let ada = try await identity("student:ada")
