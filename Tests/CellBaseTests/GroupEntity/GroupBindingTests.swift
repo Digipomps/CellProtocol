@@ -11,7 +11,32 @@ import CellBaseTestSupport
 // about it can only refuse.
 //   another group's anchor in a cell file    testACellFileThatNamesAnotherGroupRefusesOnlyThatGroup
 //   the ledger decides the cells             testACellOfTheGroupThatTheLedgerDoesNotNameIsNotRestored
+//   stored cells, no ledger, head anchored   testStoredCellsWithoutTheirNodeLedgerAreNeverFoundedOver
 final class GroupBindingTests: GroupHostStartTestCase {
+
+    /// An external anchor that keeps the last head published to it.
+    private final class HeldHead: GroupLedgerHeadAnchoring, @unchecked Sendable {
+        private let lock = NSLock()
+        private var head: GroupLedgerHead?
+
+        func publish(_ head: GroupLedgerHead) async throws {
+            hold(head)
+        }
+
+        func latest() async throws -> GroupLedgerHead? {
+            held()
+        }
+
+        private func hold(_ next: GroupLedgerHead) {
+            lock.lock(); defer { lock.unlock() }
+            head = next
+        }
+
+        private func held() -> GroupLedgerHead? {
+            lock.lock(); defer { lock.unlock() }
+            return head
+        }
+    }
 
     func testACellFileThatNamesAnotherGroupRefusesOnlyThatGroup() async throws {
         let stage = try await startStage()
@@ -72,5 +97,34 @@ final class GroupBindingTests: GroupHostStartTestCase {
         XCTAssertEqual(report.status(of: stage.definition.anchor), .ready)
         XCTAssertEqual(restarted.vault.uuid, stage.vault.uuid, "the ledger's cell is the vault, not the copy")
         XCTAssertEqual(report.group(stage.definition.anchor)?.vaultCellUUID, stage.vault.uuid)
+    }
+
+    func testStoredCellsWithoutTheirNodeLedgerAreNeverFoundedOver() async throws {
+        let anchor = HeldHead()
+        ledgerAnchoring = .external(anchor)
+        let stage = try await startStage()
+        let directory = try XCTUnwrap(directoryCellUUID)
+        let published = try await anchor.latest()
+        XCTAssertEqual(published, try currentLedger().head, "every append is published")
+
+        // The node ledger and the node anchor file are gone; both cells are
+        // still in storage and the genesis window is open. The anchored head
+        // says a ledger existed, so nothing is founded over the cells, at
+        // this start or the next.
+        XCTAssertTrue(storage.remove(uuid: directory))
+        for file in try FileManager.default.contentsOfDirectory(at: anchorDirectory, includingPropertiesForKeys: nil) {
+            try FileManager.default.removeItem(at: file)
+        }
+        for what in ["the start without the ledger", "the start after that"] {
+            let before = storage.snapshot()
+            let report = try await startNode([stage.definition])
+            XCTAssertEqual(report.ledgerRefusal, .ledgerInvalid, what)
+            XCTAssertEqual(report.status(of: stage.definition.anchor), .refused(.ledgerInvalid), what)
+            let vault = await liveVault(stage.definition)
+            XCTAssertNil(vault, "\(what): a vault serves without its ledger")
+            XCTAssertEqual(storage.snapshot(), before, "\(what): storage was written")
+            let anchorFiles = try FileManager.default.contentsOfDirectory(atPath: anchorDirectory.path)
+            XCTAssertEqual(anchorFiles, [], "\(what): a node anchor was written")
+        }
     }
 }
