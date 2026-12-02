@@ -3262,6 +3262,18 @@ public class CellResolver: CellResolverProtocol {
         return typedCellUtility.loadTypedEmitCellResult(with: uuid)
     }
 
+    /// As `loadTypedEmitCellResult(with:)`, through this resolver's own
+    /// storage only: the storage `persistCellSnapshotVerified` writes to and
+    /// reads back from. The process-wide utility is not consulted, so a cell
+    /// that asks its own resolver is answered from its own resolver's files.
+    func loadTypedEmitCellResultFromOwnStorage(with uuid: String) async -> TypedCellLoadResult {
+        await ensurePersistedCellMasterKeyLoaded()
+        guard let tcUtility else {
+            return .unavailable
+        }
+        return tcUtility.loadTypedEmitCellResult(with: uuid)
+    }
+
     /// Restores one persistent scaffold-unique Cell from an owner-bound host
     /// manifest and atomically re-establishes its process-local name mapping.
     /// This is intentionally SPI-only: callers must already possess the
