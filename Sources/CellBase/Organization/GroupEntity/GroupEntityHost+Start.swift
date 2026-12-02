@@ -430,6 +430,17 @@ extension GroupEntityHost {
               cell.uuid == vaultUUID else {
             return .refused(.vaultBindingMismatch)
         }
+        // The group cell answers for the group too: one whose file names
+        // another group, or that is not the cell recorded, refuses it.
+        if let groupUUID = entry.state.groupCellUUID {
+            guard let group = await resolver.liveNamedCell(named: entry.definition.names.group) as? GroupEntityCell,
+                  group.uuid == groupUUID else {
+                return .refused(.groupBindingMismatch)
+            }
+            if case .unbound(let code, _) = await group.binding() {
+                return .refused(code)
+            }
+        }
         let phase = await cell.currentPhase()
         switch phase {
         case .refused(let code):
