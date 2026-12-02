@@ -1727,6 +1727,12 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             // not authorization for an unrelated statement.
             return credentialType.isEmpty == false && claimPath.isEmpty == false
         }
+        if let groupRole = condition as? GroupRoleCondition {
+            // It names the group, the issuer, the role and where the
+            // requester's credential is read; one it cannot check is no
+            // authorization.
+            return groupRole.requirement != nil
+        }
         if let lookup = condition as? LookupCondition {
             let keypath = lookup.keypath.trimmingCharacters(in: .whitespacesAndNewlines)
             return keypath.hasPrefix("target.") || keypath.hasPrefix("resolve.")
