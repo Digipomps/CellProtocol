@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "operate.resume",
+  "method": "set",
+  "requester": "nodeOwner",
+  "payload": {},
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "stopped"
+}

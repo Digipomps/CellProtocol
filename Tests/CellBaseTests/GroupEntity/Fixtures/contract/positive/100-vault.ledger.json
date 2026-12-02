@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "ledger",
+  "method": "get",
+  "requester": "cellOwner",
+  "payload": null,
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

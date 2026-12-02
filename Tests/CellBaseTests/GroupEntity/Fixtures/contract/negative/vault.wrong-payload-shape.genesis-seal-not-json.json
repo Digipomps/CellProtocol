@@ -1,0 +1,12 @@
+{
+  "cell": "vault",
+  "key": "genesis",
+  "method": "set",
+  "requester": "cellOwner",
+  "payload": {
+    "sealJSON": "$data:ikke en segl"
+  },
+  "expect": "refused",
+  "reasonCode": "seal_undecodable",
+  "given": "awaitingGenesis"
+}

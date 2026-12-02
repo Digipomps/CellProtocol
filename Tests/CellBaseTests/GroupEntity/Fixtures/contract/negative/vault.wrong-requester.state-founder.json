@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "state",
+  "method": "get",
+  "requester": "founder",
+  "payload": null,
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

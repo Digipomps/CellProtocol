@@ -1,0 +1,12 @@
+{
+  "cell": "vault",
+  "key": "operate.stop",
+  "method": "set",
+  "requester": "founder",
+  "payload": {
+    "reason": "En eier prøver å stoppe gruppa."
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

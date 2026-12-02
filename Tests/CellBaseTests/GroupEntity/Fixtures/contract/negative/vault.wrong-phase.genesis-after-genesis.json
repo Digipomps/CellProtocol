@@ -1,0 +1,12 @@
+{
+  "cell": "vault",
+  "key": "genesis",
+  "method": "set",
+  "requester": "cellOwner",
+  "payload": {
+    "sealJSON": "$sealJSON"
+  },
+  "expect": "refused",
+  "reasonCode": "wrong_phase",
+  "given": "ready"
+}

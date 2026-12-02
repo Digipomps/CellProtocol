@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "admission.operator",
+  "method": "get",
+  "requester": "nodeOwner",
+  "payload": null,
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "awaitingGenesis"
+}

@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "operate.resume",
+  "method": "set",
+  "requester": "cellOwner",
+  "payload": {},
+  "expect": "refused",
+  "reasonCode": "operator_contract_required",
+  "given": "stopped"
+}

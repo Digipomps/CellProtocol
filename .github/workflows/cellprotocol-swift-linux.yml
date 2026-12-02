@@ -117,7 +117,9 @@ jobs:
           for suite in GroupDefinitionTests GroupNamingTests GroupMessageTableTests \
             GroupEntityContractTests GroupProposalLogTests GroupApprovalChallengeTests \
             GroupLedgerTests GroupHostDefaultsTests GroupNodeAnchorStoreTests \
-            GroupResolverTableTests; do
+            GroupResolverTableTests OrganizationVaultCellTests OrganizationVaultCellSigningTests \
+            OrganizationVaultCellOperatorTests OrganizationVaultCellBindingTests \
+            OrganizationVaultCellContractFixtureTests; do
             test -f "${gate_root}/Tests/DeviceIngressLinuxTests/GroupEntity/${suite}.swift"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \

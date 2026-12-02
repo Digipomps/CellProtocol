@@ -1,0 +1,12 @@
+{
+  "cell": "vault",
+  "key": "operate.stop",
+  "method": "set",
+  "requester": "nodeOwner",
+  "payload": {
+    "reason": "Kontraktprøve: gruppa stoppes."
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

@@ -1,0 +1,12 @@
+{
+  "cell": "vault",
+  "key": "propose",
+  "method": "set",
+  "requester": "nodeOwner",
+  "payload": {
+    "kind": "role.issue"
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

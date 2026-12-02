@@ -1,0 +1,12 @@
+{
+  "cell": "vault",
+  "key": "operate.stop",
+  "method": "set",
+  "requester": "nodeOwner",
+  "payload": {
+    "reason": "kort"
+  },
+  "expect": "refused",
+  "reasonCode": "reason_length",
+  "given": "ready"
+}

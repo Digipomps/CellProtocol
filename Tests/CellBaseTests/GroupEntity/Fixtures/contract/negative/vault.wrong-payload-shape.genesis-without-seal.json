@@ -1,0 +1,10 @@
+{
+  "cell": "vault",
+  "key": "genesis",
+  "method": "set",
+  "requester": "cellOwner",
+  "payload": {},
+  "expect": "refused",
+  "reasonCode": "seal_missing",
+  "given": "awaitingGenesis"
+}
