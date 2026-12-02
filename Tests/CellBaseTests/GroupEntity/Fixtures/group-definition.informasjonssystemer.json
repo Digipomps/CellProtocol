@@ -1,0 +1,95 @@
+{
+  "anchorID": "entity:ifi-informasjonssystemer",
+  "names": {
+    "group": "InformasjonssystemerGroup",
+    "vault": "InformasjonssystemerVault"
+  },
+  "displayName": "Informasjonssystemer (Ifi, UiO)",
+  "credentialType": "InformasjonssystemerRoleCredential",
+  "founders": [
+    {
+      "algorithm": "EdDSA",
+      "curveType": "Curve25519",
+      "displayName": "alice",
+      "publicKey": "1KqnzDljkNhijY0EXh+F7yem3yS9sH3MMfno9KDb4QY=",
+      "uuid": "6F1C2B0A-0000-4000-8000-00000000A11C"
+    }
+  ],
+  "custodianKey": {
+    "algorithm": "EdDSA",
+    "curveType": "Curve25519",
+    "displayName": "Informasjonssystemer group key",
+    "publicKey": "fV0O3AY+dFFsldKtti8kABqAr0rkmosI6FlGB8FSZvQ=",
+    "uuid": "0D9A0000-0000-4000-8000-00000000C057"
+  },
+  "cellOwnerKey": {
+    "algorithm": "EdDSA",
+    "curveType": "Curve25519",
+    "displayName": "Informasjonssystemer cell owner",
+    "publicKey": "PShn5JbaaKT0lpzHHFgc4fq8IBDG4WyOkdZL0UefuzE=",
+    "uuid": "6F1C2B0A-0000-4000-8000-000000000B0B"
+  },
+  "ownershipTemplateID": "roles-one-governance-all",
+  "sealedAt": "2026-12-01T00:00:00Z",
+  "timeZoneID": "Europe/Oslo",
+  "initialRoles": {
+    "mode": "closed",
+    "roles": [
+      {
+        "id": "student",
+        "label": "Student"
+      },
+      {
+        "id": "researcher",
+        "label": "Forsker (researcher)"
+      },
+      {
+        "id": "supervisor",
+        "label": "Veileder (supervisor)"
+      }
+    ]
+  },
+  "purposePrefix": "purpose://candidate.informasjonssystemer-gruppeentitet.",
+  "keyCustody": "softwareTestKeyAllowed",
+  "genesisOpenUntil": "2026-12-08T00:00:00Z",
+  "messages": {
+    "key.note.software": "Testnøkkel på staging: gruppenøkkelen ligger i programvare i hvelvet til KMS finnes.",
+    "agreement.template.roles-one-governance-all": "Roller: én eier · Styring: alle eiere",
+    "agreement.template.all-two": "Alt krever to eiere",
+    "agreement.template.one-alone": "Én eier alene for alt",
+    "agreement.template.two-of-three": "To av tre eiere for alt",
+    "requires.one": "én eier",
+    "requires.two": "to eiere",
+    "requires.three": "tre eiere",
+    "requires.count": "{count} eiere",
+    "requires.all": "alle eiere",
+    "requires.unknown": "ukjent",
+    "policy.label": "Policy v{version} · siden {date}",
+    "owner.since": "eier siden {date}",
+    "action.role": "Gi eller trekke rolle",
+    "action.owner": "Legge til eller fjerne eier",
+    "action.agreement": "Endre eierskapsavtalen",
+    "role.valid-until": "gyldig til {date}",
+    "role.given-by": "gitt av {names}",
+    "identity.short": "identitet …{suffix}",
+    "holder.unknown": "ukjent",
+    "proposal.title.role-issue": "Gi rolle",
+    "proposal.title.role-revoke": "Trekk rolle",
+    "proposal.title.policy-amend": "Endre policy",
+    "proposal.title.policy-amend-version": "Endre policy (v{version})",
+    "proposal.expires": "Utløper {date}.",
+    "proposal.rule": "Regel «{rule}» krever {requires}. {approved} har godkjent.",
+    "journal.created": "Forslag: {summary}",
+    "journal.approved": "Godkjent av {actor}: {summary}",
+    "journal.rejected": "Avvist av {actor}: {summary}",
+    "journal.expired": "Utløpt: {summary}",
+    "journal.failed": "Ikke signert: {summary}",
+    "recipient.not-found": "Fant ingen mottaker for denne referansen.",
+    "recipient.resolved": "{label} (identitet …{suffix})",
+    "new-role.preview": "{group} bekrefter at {who} er {role}, gyldig til {date}. Beviset kan trekkes tilbake.",
+    "new-role.preview-cohort": "{group} bekrefter at {who} er {role} i kullet {cohort}, gyldig til {date}. Beviset kan trekkes tilbake.",
+    "new-role.rule": "Regel «{rule}» krever {requires}. Du godkjenner med passkey, og hvelvet signerer.",
+    "format.date": "dd.MM.yyyy",
+    "format.day-month": "dd.MM"
+  }
+}
