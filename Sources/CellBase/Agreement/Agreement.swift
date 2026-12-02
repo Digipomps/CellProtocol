@@ -138,6 +138,8 @@ public class Agreement: Codable, Grantable {
                     type = .coldStorage
                 } else if condition is LifecycleAlertAccessCondition {
                     type = .lifecycleAlertAccess
+                } else if condition is GroupRoleCondition {
+                    type = .groupRole
                 }
                 
                 
@@ -337,6 +339,8 @@ public extension Agreement {
                                              
                                     }
                                     
+                                case is GroupRoleCondition:
+                                    conditions[i] = condition
                                 case is GrantCondition:
                                     CellBase.diagnosticLog("Agreement.set condition type=GrantCondition", domain: .agreement)
                                     if let source = condition as? GrantCondition {
