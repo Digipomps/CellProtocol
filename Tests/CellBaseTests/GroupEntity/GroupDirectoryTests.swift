@@ -18,6 +18,8 @@ import CellBaseTestSupport
 //   node owner only, on every write key      testNobodyButTheNodeOwnerWritesThroughTheDirectory
 //   one's own groups only                    testGroupsMineShowsOnlyTheRequestersOwnGroups
 //   receipts against a cut-back ledger       testAFoundersReceiptExposesALedgerCutBack
+//   its file among the start files pins it   testADeclaredGroupIsPinnedOnceItsFileIsAmongTheStartFiles
+//   the interop contract is the live cell    testTheInteropContractStatesTheLiveDirectory
 final class GroupDirectoryTests: GroupDirectoryTestCase {
 
     private static let reason = "Stopped by the node owner after a notice."
@@ -491,6 +493,141 @@ final class GroupDirectoryTests: GroupDirectoryTestCase {
             GroupFoundingReceipt.self, from: try JSONSerialization.data(withJSONObject: try XCTUnwrap(forged)))
         let awaited20 = try await verdict(tampered, as: founder)
         XCTAssertEqual(awaited20, "invalid")
+    }
+
+    /// Design §6 "Tier 2" and §7 step 6: the canonical file bytes of a group
+    /// declared at runtime, put among the start-time definition files, pin
+    /// it from the next start. It restores from its cells with the roles it
+    /// issued. A file that is not the declared definition is refused. The
+    /// report names each registered group's issuer DID.
+    func testADeclaredGroupIsPinnedOnceItsFileIsAmongTheStartFiles() async throws {
+        freshAuthVerifier = StubFreshAuthVerifier()
+        try await startNode([])
+        let founder = try await identity("founder:pinned", displayName: "pinned founder")
+        let declared = try await declareThroughTheDirectory(
+            slug: "pinned-later", displayName: "Pinned later", founders: [founder])
+        let definition = declared.definition
+        let anchor = definition.anchor
+        let stage = try await declaredStage(definition, founders: [founder])
+        try await createGroupThroughTheGroupCell(stage)
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(stage, to: ada)
+        let issuer = try await issuerDID(of: stage)
+        XCTAssertEqual(try definition.issuerDID(), issuer, "the definition names the issuer the vault signs as")
+
+        // Runs from the ledger alone: its tier is the ledger's.
+        let fromLedger = try await startNode([])
+        XCTAssertEqual(fromLedger.status(of: anchor), .ready)
+        XCTAssertEqual(fromLedger.group(anchor)?.trustTier, .sameNode)
+        XCTAssertEqual(fromLedger.group(anchor)?.issuerDID, issuer)
+
+        // Its file among the start files: pinned, and the same group.
+        let file = try definition.canonicalFileData()
+        let pinned = try GroupDefinition.decode(file)
+        XCTAssertEqual(pinned.trust, .pinned(genesisOpenUntil: nil))
+        XCTAssertEqual(try pinned.definitionHash(), try definition.definitionHash())
+        let (restarted, report) = try await restartStage(stage, definitions: [pinned])
+        XCTAssertEqual(report.status(of: anchor), .ready)
+        XCTAssertEqual(report.group(anchor)?.trustTier, .pinned)
+        XCTAssertEqual(report.group(anchor)?.issuerDID, issuer)
+        XCTAssertEqual(report.group(anchor)?.groupCellUUID, fromLedger.group(anchor)?.groupCellUUID,
+                       "pinning built other cells")
+        XCTAssertEqual(report.group(anchor)?.vaultCellUUID, fromLedger.group(anchor)?.vaultCellUUID)
+        let held = try await credential(credentialID, of: restarted, heldBy: ada)
+        XCTAssertEqual(held.id, credentialID, "the role did not survive pinning")
+        let state = try await groupState(restarted.group, as: founder)
+        XCTAssertEqual(state[GroupState.phase], .string("ready"))
+        let kari = try await identity("student:kari")
+        _ = try await issueRoleThroughTheGroup(restarted, to: kari)
+        let records = try ledgerView().records.filter { $0.anchor == anchor }.map(\.kind)
+        XCTAssertEqual(records, [.declared, .genesisOpened, .cells, .active], "pinning wrote to the ledger")
+
+        // A file under the same anchor that is not the declared definition.
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: file) as? [String: Any])
+        object["displayName"] = "Pinned later (edited)"
+        let edited = try GroupDefinition.decode(try JSONSerialization.data(withJSONObject: object))
+        XCTAssertNotEqual(try edited.definitionHash(), try definition.definitionHash())
+        let refused = try await startNode([edited], options: GroupStartOptions(optional: [anchor]))
+        XCTAssertEqual(refused.status(of: anchor), .refused(.definitionConflict))
+        XCTAssertNil(refused.group(anchor)?.issuerDID, "a refused file's issuer was reported")
+        let serving = await host.status(of: anchor)
+        XCTAssertEqual(serving, .refused(.definitionConflict), "the edited file's group serves")
+    }
+
+    /// `fixtures/interop/v1/group.contract.json`, section `directory`, as
+    /// the live directory states it about itself: every key with its
+    /// method, permission and who may call it, from its Explore manifest,
+    /// its open-key rule, its template and its node-owner rule; and its
+    /// admission and template under each creation policy.
+    func testTheInteropContractStatesTheLiveDirectory() async throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let file = root.appendingPathComponent("fixtures/interop/v1/group.contract.json")
+        let fixture = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: try Data(contentsOf: file)) as? [String: Any])
+        let object = try XCTUnwrap(fixture["object"] as? [String: Any])
+        let contract = try XCTUnwrap(object["directory"] as? [String: Any], "group.contract has no directory")
+        let keys = try XCTUnwrap(contract["keys"] as? [String: [String: String]])
+        let admission = try XCTUnwrap(contract["admission"] as? [String: [String: Any]])
+        let condition = try XCTUnwrap(contract["admissionCondition"] as? [String: Any])
+        XCTAssertEqual(contract["label"] as? String, GroupDirectoryContract.label)
+        XCTAssertEqual(Set(admission.keys), ["closed", "nodeOwnerApproval", "credential"])
+
+        var grantsUnder: [String: Set<String>] = [:]
+        for (name, policy) in [
+            ("closed", GroupCreationPolicy.closed),
+            ("nodeOwnerApproval", .nodeOwnerApproval(maxGroupsPerCreator: 2)),
+            ("credential", .credential(type: "CreatorCredential", trustContext: "creators", maxGroupsPerCreator: 2)),
+        ] {
+            creation = policy
+            try await startNode([])
+            let cellName = try XCTUnwrap(contract["cellName"] as? String)
+            let found = try await resolver.cellAtEndpoint(endpoint: "cell:///\(cellName)", requester: nodeOwner)
+            let cell = try XCTUnwrap(found as? GroupDirectoryCell, "\(cellName) is not the node directory")
+            let stated = try XCTUnwrap(admission[name])
+            XCTAssertEqual(cell.agreementAdmissionPolicy.rawValue, stated["policy"] as? String, name)
+            let grants = cell.agreementTemplate.grants.map { "\($0.keypath):\($0.permission.permissionString)" }
+            XCTAssertEqual(grants.sorted(), stated["grants"] as? [String], name)
+            grantsUnder[name] = Set(grants)
+            let lookups = cell.agreementTemplate.conditions.compactMap { $0 as? LookupCondition }
+            XCTAssertEqual(cell.agreementTemplate.conditions.count, 1, name)
+            XCTAssertEqual(condition["type"] as? String, "lookup")
+            XCTAssertEqual(lookups.first?.keypath, condition["keypath"] as? String, name)
+            XCTAssertEqual(lookups.first?.expectedValue, .bool(try XCTUnwrap(condition["expectedValue"] as? Bool)), name)
+
+            // Every key the cell registers, and nothing else.
+            let manifest = try await cell.exploreManifest(requester: nodeOwner)
+            var live: [String: [String: String]] = [:]
+            for operation in manifest.operations {
+                XCTAssertNil(live[operation.key], "\(operation.key) is registered twice")
+                live[operation.key] = [
+                    "method": operation.method, "permission": operation.permissions.joined(separator: ","),
+                ]
+            }
+            XCTAssertEqual(Set(live.keys), Set(keys.keys), name)
+            for (key, row) in keys {
+                XCTAssertEqual(live[key]?["method"], row["method"], key)
+                XCTAssertEqual(live[key]?["permission"], row["permission"], key)
+                let isOpen = await cell.validateCellSpecificAccess("r---", at: key, for: Identity())
+                XCTAssertEqual(isOpen, row["access"] == "open", "\(key) open")
+                let ownerOnly = try await cell.meddleAuthorizationRequirement(
+                    for: row["method"] == "set" ? .set : .get, keypath: key)
+                XCTAssertEqual(ownerOnly != nil, row["access"] == "nodeOwner" && row["method"] == "set", "\(key) node owner")
+                let granted = Set(grants.map { $0.split(separator: ":")[0] }).contains(Substring(key))
+                switch row["access"] {
+                case "agreement":
+                    XCTAssertTrue(granted, "\(key) is not granted under \(name)")
+                case "agreementWhileCreationOpen":
+                    XCTAssertEqual(granted, policy.isClosed == false, "\(key) under \(name)")
+                case "open", "nodeOwner":
+                    XCTAssertFalse(granted, "\(key) is granted under \(name)")
+                default:
+                    XCTFail("\(key): unknown access \(String(describing: row["access"]))")
+                }
+            }
+        }
+        XCTAssertNotEqual(grantsUnder["closed"], grantsUnder["nodeOwnerApproval"])
     }
 }
 
