@@ -72,9 +72,29 @@ final class CredentialStatusHighWaterMarkTests: XCTestCase {
         var status = await after.status(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
         XCTAssertEqual(status, .unknown)
 
-        // The list at the mark is what the node had; it is taken back.
-        try await after.accept(revoked, now: t0)
+        // Sequence-only marks cannot recognise the list the node had, so the
+        // list at the mark is refused too and the issuer stays unknown.
+        await assertRefused(.notTheListAtHighWaterMark(sequence: 2)) {
+            try await after.accept(revoked, now: self.t0)
+        }
         status = await after.status(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(status, .unknown)
+        // A strictly newer list is taken.
+        try await after.accept(try await list(3, revoked: ["urn:credential:a"]), now: t0)
+        status = await after.status(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(status, .revoked)
+
+        // With the saved records the list at the mark is recognised and taken back.
+        let records = await before.highWaterMarkRecords()
+        XCTAssertEqual(records, [issuerDID: CredentialStatusHighWaterMark(sequence: 2,
+                                                                          payloadHash: try revoked.payloadHash())])
+        let withRecords = CredentialStatusRegistry()
+        await withRecords.restoreHighWaterMarkRecords(records)
+        await assertRefused(.sequenceBelowHighWaterMark(mark: 2, offered: 1)) {
+            try await withRecords.accept(first, now: self.t0)
+        }
+        try await withRecords.accept(revoked, now: t0)
+        status = await withRecords.status(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
         XCTAssertEqual(status, .revoked)
 
         // Without restored marks the same rollback is not detectable.
@@ -82,16 +102,57 @@ final class CredentialStatusHighWaterMarkTests: XCTestCase {
         try await unprotected.accept(first, now: t0)
     }
 
-    func testEqualSequenceWithADifferentListIsRefused() async throws {
+    /// The fork after a restart: only the mark is held, and a second validly
+    /// signed list at the mark's sequence is offered instead of the one the
+    /// node had.
+    func testEqualSequenceWithADifferentListIsRefusedWithoutAMirror() async throws {
+        let revoked = try await list(2, revoked: ["urn:credential:a"])
+        let fork = try await list(2, revoked: ["urn:credential:b"])
+        XCTAssertNotEqual(revoked, fork)
+        XCTAssertTrue(fork.signatureIsValid())
+
+        let before = CredentialStatusRegistry()
+        try await before.accept(revoked, now: t0)
+        let records = await before.highWaterMarkRecords()
+        let sequences = await before.highWaterMarks()
+
+        let after = CredentialStatusRegistry()
+        await after.restoreHighWaterMarkRecords(records)
+        await assertRefused(.notTheListAtHighWaterMark(sequence: 2)) {
+            try await after.accept(fork, now: self.t0)
+        }
+        var held = await after.hasMirror(issuerDID: issuerDID)
+        XCTAssertFalse(held)
+        var status = await after.status(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(status, .unknown, "the fork must not make the revoked credential read valid")
+        let unchanged = await after.highWaterMarkRecords()
+        XCTAssertEqual(unchanged, records)
+
+        // The list the node had is taken back, and then the fork is refused
+        // by the mirror as before.
+        try await after.accept(revoked, now: t0)
+        status = await after.status(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(status, .revoked)
+        await assertRefused(.sequenceNotNewer(current: 2, offered: 2)) {
+            try await after.accept(fork, now: self.t0)
+        }
+
+        // Sequence-only marks: the fork is refused as well.
+        let sequenceOnly = CredentialStatusRegistry()
+        await sequenceOnly.restoreHighWaterMarks(sequences)
+        await assertRefused(.notTheListAtHighWaterMark(sequence: 2)) {
+            try await sequenceOnly.accept(fork, now: self.t0)
+        }
+        held = await sequenceOnly.hasMirror(issuerDID: issuerDID)
+        XCTAssertFalse(held)
+    }
+
+    func testEqualSequenceWithADifferentListIsRefusedWhileMirrored() async throws {
         let revoked = try await list(2, revoked: ["urn:credential:a"])
         let sameSequenceOtherContent = try await list(2)
-        XCTAssertNotEqual(revoked, sameSequenceOtherContent)
-        XCTAssertTrue(sameSequenceOtherContent.signatureIsValid())
 
         let registry = CredentialStatusRegistry()
-        await registry.restoreHighWaterMarks([issuerDID: 2])
         try await registry.accept(revoked, now: t0)
-
         await assertRefused(.sequenceNotNewer(current: 2, offered: 2)) {
             try await registry.accept(sameSequenceOtherContent, now: self.t0)
         }
@@ -104,6 +165,90 @@ final class CredentialStatusHighWaterMarkTests: XCTestCase {
                                                     now: t0.addingTimeInterval(900))
         XCTAssertEqual(refreshed.decision, .revoked)
         XCTAssertEqual(refreshed.refreshedAt, t0.addingTimeInterval(900))
+    }
+
+    func testRestoredRecordsFillInAHashButNeverReplaceOne() async throws {
+        let revoked = try await list(2, revoked: ["urn:credential:a"])
+        let fork = try await list(2, revoked: ["urn:credential:b"])
+        let hash = try revoked.payloadHash()
+
+        let registry = CredentialStatusRegistry()
+        await registry.restoreHighWaterMarks([issuerDID: 2])
+        await registry.restoreHighWaterMarkRecords([issuerDID: .init(sequence: 2, payloadHash: hash)])
+        var records = await registry.highWaterMarkRecords()
+        XCTAssertEqual(records[issuerDID]?.payloadHash, hash, "a missing hash is filled in")
+
+        await registry.restoreHighWaterMarkRecords([issuerDID: .init(sequence: 2, payloadHash: try fork.payloadHash())])
+        await registry.restoreHighWaterMarks([issuerDID: 2])
+        records = await registry.highWaterMarkRecords()
+        XCTAssertEqual(records[issuerDID], .init(sequence: 2, payloadHash: hash), "a held hash is kept")
+
+        try await registry.accept(revoked, now: t0)
+        // An equal restored mark leaves the mirror in place.
+        await registry.restoreHighWaterMarkRecords([issuerDID: .init(sequence: 2, payloadHash: try fork.payloadHash())])
+        let held = await registry.hasMirror(issuerDID: issuerDID)
+        XCTAssertTrue(held)
+
+        // The record survives a save as JSON.
+        let saved = try JSONEncoder().encode(records)
+        let loaded = try JSONDecoder().decode([String: CredentialStatusHighWaterMark].self, from: saved)
+        XCTAssertEqual(loaded, records)
+    }
+
+    // MARK: saver
+
+    func testSaverRunsBeforeTheListIsServedAndAFailedSaveRefusesTheList() async throws {
+        let store = MarkStore()
+        let registry = CredentialStatusRegistry()
+        await registry.setHighWaterMarkSaver { try store.save($0) }
+
+        let first = try await list(4)
+        try await registry.accept(first, now: t0)
+        XCTAssertEqual(store.saved, [[issuerDID: .init(sequence: 4, payloadHash: try first.payloadHash())]])
+
+        // A heartbeat and a refused list do not save.
+        try await registry.accept(first, now: t0.addingTimeInterval(60))
+        await assertRefused(.sequenceNotNewer(current: 4, offered: 3)) {
+            try await registry.accept(try await self.list(3), now: self.t0)
+        }
+        XCTAssertEqual(store.saved.count, 1)
+
+        // The save fails: the revoking list is not installed and the mark does
+        // not move, so nothing is served that a restart could roll back.
+        let revoking = try await list(5, revoked: ["urn:credential:a"])
+        store.fail = true
+        do {
+            try await registry.accept(revoking, now: t0)
+            XCTFail("accepted although the mark could not be saved")
+        } catch {
+            XCTAssertTrue(error is MarkStore.Failure)
+        }
+        var detail = await registry.statusDetail(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(detail.sequence, 4)
+        XCTAssertEqual(detail.decision, .valid)
+        var marks = await registry.highWaterMarks()
+        XCTAssertEqual(marks, [issuerDID: 4])
+
+        // The save works: what is on disk covers the list before it is served.
+        store.fail = false
+        try await registry.accept(revoking, now: t0)
+        XCTAssertEqual(store.saved.last?[issuerDID]?.sequence, 5)
+        detail = await registry.statusDetail(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
+        XCTAssertEqual(detail.decision, .revoked)
+
+        // Crash right after: a restart from the saved marks refuses list 4.
+        let restarted = CredentialStatusRegistry()
+        await restarted.restoreHighWaterMarkRecords(store.saved.last ?? [:])
+        await assertRefused(.sequenceBelowHighWaterMark(mark: 5, offered: 4)) {
+            try await restarted.accept(first, now: self.t0)
+        }
+
+        // Without a saver accept works as before.
+        await registry.setHighWaterMarkSaver(nil)
+        try await registry.accept(try await list(6), now: t0)
+        XCTAssertEqual(store.saved.count, 2)
+        marks = await registry.highWaterMarks()
+        XCTAssertEqual(marks, [issuerDID: 6])
     }
 
     func testRestoreNeverLowersAMarkAndDropsAMirrorBelowIt() async throws {
@@ -127,7 +272,10 @@ final class CredentialStatusHighWaterMarkTests: XCTestCase {
         await assertRefused(.sequenceBelowHighWaterMark(mark: 6, offered: 5)) {
             try await registry.accept(try await self.list(5), now: self.t0)
         }
-        try await registry.accept(try await list(6), now: t0)
+        await assertRefused(.notTheListAtHighWaterMark(sequence: 6)) {
+            try await registry.accept(try await self.list(6), now: self.t0)
+        }
+        try await registry.accept(try await list(7), now: t0)
     }
 
     // MARK: detail lookup
@@ -143,7 +291,7 @@ final class CredentialStatusHighWaterMarkTests: XCTestCase {
         XCTAssertNil(none.organizationAnchorID)
 
         // Marks alone are not a mirror.
-        await registry.restoreHighWaterMarks([issuerDID: 1])
+        await registry.restoreHighWaterMarks([issuerDID: 0])
         let marksOnly = await registry.statusDetail(issuerDID: issuerDID, credentialID: "urn:credential:a", now: t0)
         XCTAssertEqual(marksOnly, CredentialStatusDetail(decision: .unknown))
 
@@ -195,6 +343,27 @@ final class CredentialStatusHighWaterMarkTests: XCTestCase {
     }
 
     // MARK: helpers
+
+    private final class MarkStore: @unchecked Sendable {
+        struct Failure: Error {}
+        private let lock = NSLock()
+        private var _saved: [[String: CredentialStatusHighWaterMark]] = []
+        private var _fail = false
+
+        var saved: [[String: CredentialStatusHighWaterMark]] {
+            lock.lock(); defer { lock.unlock() }
+            return _saved
+        }
+        var fail: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return _fail }
+            set { lock.lock(); defer { lock.unlock() }; _fail = newValue }
+        }
+        func save(_ marks: [String: CredentialStatusHighWaterMark]) throws {
+            lock.lock(); defer { lock.unlock() }
+            if _fail { throw Failure() }
+            _saved.append(marks)
+        }
+    }
 
     private func list(_ sequence: Int, revoked: [String] = []) async throws -> OrganizationRoleStatusList {
         var list = OrganizationRoleStatusList(
