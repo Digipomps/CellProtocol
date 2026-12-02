@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
+
+import Foundation
+import XCTest
+#if canImport(Combine)
+import Combine
+#else
+import OpenCombine
+#endif
+import CellBaseTestSupport
+@_spi(Testing) @_spi(CellRuntimeRecovery) @testable import CellBase
+
+// The role catalogue comes from the definition and is then the owners' to
+// change by decision. A holder reads their own credentials, and the host is
+// told when a role is issued to a recipient it knows.
+final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
+    private func catalogueRequest(_ roles: [(String, String)]) -> Object {
+        [
+            Proposal.mode: .string("closed"),
+            Proposal.roles: .list(roles.map { .object(["id": .string($0.0), "label": .string($0.1)]) }),
+        ]
+    }
+
+    private var widened: [(String, String)] {
+        [
+            ("student", "Student"), ("researcher", "Forsker (researcher)"),
+            ("supervisor", "Veileder (supervisor)"), ("alumnus", "Alumnus"),
+        ]
+    }
+
+    private func catalogue(_ group: GroupEntityCell, as requester: Identity) async throws -> Object {
+        let state = try await groupState(group, as: requester)
+        guard case .object(let catalogue)? = state[GroupState.catalogue] else {
+            throw GroupEntityTestFailure(what: "state carries no catalogue: \(state)")
+        }
+        return catalogue
+    }
+
+    private func proposeCatalogue(_ payload: Object, in group: GroupEntityCell, as requester: Identity) async throws -> CreatedProposal {
+        let result = try await group.set(
+            keypath: GroupEntityContract.cataloguePropose, value: .object(payload), requester: requester)
+        return try created(from: result, "catalogue.propose")
+    }
+
+    func testTheOwnersChangeTheCatalogueByDecisionAndItHoldsAcrossARestart() async throws {
+        var stage = try await makeGroupStage()
+        let founder = stage.founder
+        let ada = try await identity("student:ada")
+        var current = try await catalogue(stage.group, as: founder)
+        XCTAssertEqual(current["version"], .integer(0))
+        XCTAssertEqual(current[Proposal.mode], .string("closed"))
+        XCTAssertEqual(rows(current[Proposal.roles]).count, 3, "the definition's catalogue")
+
+        // A role the catalogue does not give is refused.
+        await assertGroupError(.invalidPayload("role_unknown"), "a role outside the catalogue") {
+            try await self.createProposal(try self.roleRequest(subject: ada, role: "alumnus"), in: stage.group, as: founder)
+        }
+        await assertGroupError(.refused("nothing_to_amend"), "the catalogue in force") {
+            try await self.proposeCatalogue(
+                self.catalogueRequest(Array(self.widened.prefix(3))), in: stage.group, as: founder)
+        }
+
+        // Proposed, nothing changes until the owners decide.
+        let proposed = try await proposeCatalogue(catalogueRequest(widened), in: stage.group, as: founder)
+        XCTAssertEqual(proposed.proposal.actionClass, OrganizationActionClass.policyAmend)
+        XCTAssertEqual(proposed.proposal.organizationAnchorID, stage.definition.anchor.id + "#role-catalogue")
+        XCTAssertEqual(proposed.summary, "Rollekatalog: student, researcher, supervisor, alumnus")
+        current = try await catalogue(stage.group, as: founder)
+        XCTAssertEqual(current["version"], .integer(0))
+        await assertGroupError(.invalidPayload("role_unknown"), "a role still outside the catalogue") {
+            try await self.createProposal(try self.roleRequest(subject: ada, role: "alumnus"), in: stage.group, as: founder)
+        }
+        let journal = try await vaultJournalCount(stage)
+
+        let decided = try await decide(proposed, in: stage.group, as: founder)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        XCTAssertEqual(decided[Proposal.resultRef], .string("1"))
+        current = try await catalogue(stage.group, as: founder)
+        XCTAssertEqual(current["version"], .integer(1))
+        XCTAssertEqual(rows(current[Proposal.roles]).compactMap { row -> String? in
+            if case .string(let id)? = row["id"] { return id }
+            return nil
+        }, ["student", "researcher", "supervisor", "alumnus"])
+        // The vault signed nothing for it.
+        let after = try await vaultJournalCount(stage)
+        XCTAssertEqual(after, journal)
+        _ = try await createProposal(try roleRequest(subject: ada, role: "alumnus"), in: stage.group, as: founder)
+
+        // A new process verifies the decision again and keeps it.
+        stage = try await restartGroup(stage)
+        let readmitted = await admit(founder, to: stage.group)
+        XCTAssertEqual(readmitted, .signed)
+        let state = try await groupState(stage.group, as: founder)
+        XCTAssertEqual(state[GroupState.phase], .string("ready"))
+        current = try await catalogue(stage.group, as: founder)
+        XCTAssertEqual(current["version"], .integer(1))
+
+        // Open is a catalogue too.
+        let open = try await proposeCatalogue([Proposal.mode: .string("open")], in: stage.group, as: founder)
+        XCTAssertEqual(open.summary, "Rollekatalog: alle roller")
+        _ = try await decide(open, in: stage.group, as: founder)
+        current = try await catalogue(stage.group, as: founder)
+        XCTAssertEqual(current[Proposal.mode], .string("open"))
+        XCTAssertEqual(current["version"], .integer(2))
+        _ = try await createProposal(try roleRequest(subject: ada, role: "anything"), in: stage.group, as: founder)
+    }
+
+    func testACatalogueThatDoesNotVerifyRefusesTheGroup() async throws {
+        let stage = try await makeGroupStage()
+        let founder = stage.founder
+        let proposed = try await proposeCatalogue(catalogueRequest(widened), in: stage.group, as: founder)
+        _ = try await decide(proposed, in: stage.group, as: founder)
+        let held = try XCTUnwrap(stage.group.read { $0.catalogue })
+
+        // Someone with the disk gives the group another catalogue under the
+        // owners' approvals.
+        var tampered = held
+        tampered.payloadJSON = try CanonicalPayloadEncoder.data(for: GroupCataloguePayload(
+            anchorID: stage.definition.anchor.id, version: 1,
+            catalogue: .closed([GroupRole(id: "admin", label: "Admin")])))
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: try JSONEncoder().encode(tampered).base64EncodedString())
+        var restarted = try await restartGroup(stage)
+        var admitted = await admit(founder, to: restarted.group)
+        XCTAssertEqual(admitted, .signed)
+        var state = try await groupState(restarted.group, as: founder)
+        assertGroupRefused(state, .catalogueInvalid)
+
+        // Approvals counted under a policy this group never had.
+        var foreignPolicy = held
+        var policy = try JSONDecoder().decode(GovernancePolicy.self, from: held.policyJSON)
+        policy.version += 7
+        foreignPolicy.policyJSON = try JSONEncoder().encode(policy)
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: try JSONEncoder().encode(foreignPolicy).base64EncodedString())
+        restarted = try await restartGroup(stage)
+        admitted = await admit(founder, to: restarted.group)
+        XCTAssertEqual(admitted, .signed)
+        state = try await groupState(restarted.group, as: founder)
+        assertGroupRefused(state, .catalogueInvalid)
+
+        // Bytes that are not a catalogue at all.
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: Data("ikke en katalog".utf8).base64EncodedString())
+        restarted = try await restartGroup(stage)
+        admitted = await admit(founder, to: restarted.group)
+        XCTAssertEqual(admitted, .signed)
+        state = try await groupState(restarted.group, as: founder)
+        assertGroupRefused(state, .catalogueInvalid)
+
+        // What the owners decided, put back, holds.
+        try await rewriteStoredGroupField(
+            of: stage.group, "catalogueData", to: try JSONEncoder().encode(held).base64EncodedString())
+        restarted = try await restartGroup(stage)
+        admitted = await admit(founder, to: restarted.group)
+        XCTAssertEqual(admitted, .signed)
+        state = try await groupState(restarted.group, as: founder)
+        XCTAssertEqual(state[GroupState.phase], .string("ready"))
+    }
+
+    // MARK: credentials.mine
+
+    func testAHolderReadsTheirOwnCredentialsAndNobodyElses() async throws {
+        let stage = try await makeGroupStage()
+        let ada = try await identity("student:ada")
+        let grace = try await identity("student:grace")
+        let credentialID = try await issueRoleThroughTheGroup(stage, to: ada)
+
+        func mine(_ requester: Identity) async throws -> [Object] {
+            let value = try await stage.group.get(keypath: GroupEntityContract.credentialsMine, requester: requester)
+            guard case .object(let object) = value else {
+                throw GroupEntityTestFailure(what: "credentials.mine answered \(value)")
+            }
+            return rows(object[GroupEntityCell.CredentialField.credentials])
+        }
+        let adas = try await mine(ada)
+        XCTAssertEqual(adas.count, 1)
+        XCTAssertEqual(adas.first?[GroupEntityCell.CredentialField.id], .string(credentialID))
+        XCTAssertEqual(adas.first?[GroupEntityCell.CredentialField.revoked], .bool(false))
+        guard case .data(let json)? = adas.first?[GroupEntityCell.CredentialField.credentialJSON] else {
+            return XCTFail("no credential bytes")
+        }
+        let credential = try XCTUnwrap(try JSONSerialization.jsonObject(with: json) as? [String: Any])
+        XCTAssertEqual(credential["id"] as? String, credentialID)
+        let graces = try await mine(grace)
+        XCTAssertEqual(graces, [])
+        let founders = try await mine(stage.founder)
+        XCTAssertEqual(founders, [])
+
+        // Revoked, the holder sees that.
+        let revoke = try await createProposal(revokeRequest([credentialID]), in: stage.group, as: stage.founder)
+        _ = try await decide(revoke, in: stage.group, as: stage.founder)
+        let again = try await mine(ada)
+        XCTAssertEqual(again.first?[GroupEntityCell.CredentialField.revoked], .bool(true))
+    }
+
+    func testCredentialsMineAnswersNothingBeforeTheGroupExists() async throws {
+        let stage = try await makeGroupStage(create: false)
+        let ada = try await identity("student:ada")
+        await assertGroupError(.notReady(nil), "credentials before genesis") {
+            try await stage.group.get(keypath: GroupEntityContract.credentialsMine, requester: ada)
+        }
+    }
+
+    // MARK: Delivery
+
+    func testTheHostIsToldWhenARoleIsIssuedToARecipientItKnows() async throws {
+        let student = try await identity("student:ola")
+        recipientResolver = StubRecipientResolver(table: ["K7QX-2M": try descriptor(student)])
+        let recorder = RecordingCredentialDelivery()
+        delivery = recorder
+        let stage = try await makeGroupStage()
+        var request = try roleRequest(subject: student)
+        request[Proposal.subject] = nil
+        request[Proposal.recipient] = .string("K7QX-2M")
+        let created = try await createProposal(request, in: stage.group, as: stage.founder)
+        XCTAssertEqual(recorder.notices, [], "nothing is told before the role is signed")
+        let decided = try await decide(created, in: stage.group, as: stage.founder)
+        guard case .string(let credentialID)? = decided[Proposal.resultRef] else {
+            return XCTFail("no credential: \(decided)")
+        }
+        XCTAssertEqual(recorder.notices, [GroupCredentialNotice(
+            anchor: stage.definition.anchor,
+            groupEndpoint: FixtureGroup.endpoint,
+            credentialID: credentialID,
+            credentialType: stage.definition.credentialType,
+            recipient: try descriptor(student)
+        )])
+
+        // A role given by descriptor is told to the host too, for its holder.
+        let ada = try await identity("student:ada")
+        _ = try await issueRoleThroughTheGroup(stage, to: ada)
+        XCTAssertEqual(recorder.notices.count, 2)
+        XCTAssertEqual(recorder.notices.last?.recipient, try descriptor(ada))
+    }
+}
