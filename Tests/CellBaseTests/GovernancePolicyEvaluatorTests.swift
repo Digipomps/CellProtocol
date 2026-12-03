@@ -182,7 +182,7 @@ final class GovernancePolicyEvaluatorTests: XCTestCase {
             validFrom: iso(t0.addingTimeInterval(-86_400))
         )
         let bundle = try await bundle(policy: enk, action: "anything.at.all", approvals: [(ceo, TestRole.owner)])
-        XCTAssertEqual(try GovernancePolicyEvaluator.evaluate(policy: enk, bundle: bundle, now: t0).ruleID, "signatur")
+        XCTAssertEqual(try GovernancePolicyEvaluator.evaluate(policy: enk, bundle: bundle, now: t0).ruleID, GovernancePolicy.soleProprietorshipRuleID)
     }
 
     func testPolicyAndBundleRoundTripJSON() async throws {

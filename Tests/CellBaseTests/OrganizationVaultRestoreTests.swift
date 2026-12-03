@@ -138,7 +138,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
         rewritten.journal[1].payloadSummary = "Ufarlig endring"
         await assertRefused(.journalBroken, rewritten)
         var noGenesis = good
-        noGenesis.journal[0].ruleID = "roles"
+        noGenesis.journal[0].ruleID = OwnershipAgreement.rolesRuleID
         try await relink(&noGenesis)
         await assertRefused(.journalDoesNotStartAtGenesis, noGenesis)
         for edit: (inout OrganizationJournalEntry) -> Void in [

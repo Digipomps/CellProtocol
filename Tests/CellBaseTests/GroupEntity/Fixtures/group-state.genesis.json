@@ -21,22 +21,22 @@
   ],
   "agreementTemplates": [
     {
-      "id": "roles-one-governance-all",
+      "id": "t5mldasy6an7",
       "label": "Roller: én eier · Styring: alle eiere",
       "labelCode": "agreement.template.roles-one-governance-all"
     },
     {
-      "id": "all-two",
+      "id": "u0g9tw6zabro",
       "label": "Alt krever to eiere",
       "labelCode": "agreement.template.all-two"
     },
     {
-      "id": "one-alone",
+      "id": "1h147n3qo0gx",
       "label": "Én eier alene for alt",
       "labelCode": "agreement.template.one-alone"
     },
     {
-      "id": "two-of-three",
+      "id": "zvwnkzsnj4e7",
       "label": "To av tre eiere for alt",
       "labelCode": "agreement.template.two-of-three"
     }
@@ -115,7 +115,7 @@
   "rolesCount": "0 aktive",
   "rolesCountCode": "roles.count.many",
   "sealHash": "<sealHash>",
-  "selectedTemplate": "roles-one-governance-all",
+  "selectedTemplate": "t5mldasy6an7",
   "stopped": false,
   "testHost": true,
   "trustTier": "pinned"

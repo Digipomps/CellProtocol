@@ -342,7 +342,7 @@ extension InteropFixturesV1Tests {
             ("duplicate-founder", "Alice twice.",
              { $0["founders"] = [($0["founders"] as! [Any])[0], ($0["founders"] as! [Any])[0]] }),
             ("template-unmet", "all-two with one founder can never be met.",
-             { $0["founders"] = [($0["founders"] as! [Any])[0]]; $0["ownershipTemplateID"] = "all-two" }),
+             { $0["founders"] = [($0["founders"] as! [Any])[0]]; $0["ownershipTemplateID"] = OwnershipAgreement.allTwo.templateID }),
             ("unknown-message-code", "A sentence for a code no cell says.",
              { $0["messages"] = ["journal.deleted": "x"] }),
             ("unknown-placeholder", "A sentence that uses a placeholder its code does not have.",
