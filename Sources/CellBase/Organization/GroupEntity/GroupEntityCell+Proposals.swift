@@ -229,6 +229,7 @@ extension GroupEntityCell {
                 previousPolicyHash: ledger.policyHash,
                 owners: owners,
                 agreement: agreement,
+                ownerRoleID: current.ownerRoleID,
                 evidence: current.evidence.filter { $0.kind != OwnershipAgreement.evidenceKind },
                 validFrom: IdentityLinkProtocolService.iso8601(bound.context.now),
                 ownerValidFrom: since
@@ -239,6 +240,8 @@ extension GroupEntityCell {
             throw GroupEntityCellError.refused("duplicate_owner")
         } catch OwnershipAgreementError.quorumCannotBeMet {
             throw GroupEntityCellError.refused("quorum_cannot_be_met")
+        } catch OwnershipAgreementError.invalidPolicy(let reason) {
+            throw GroupEntityCellError.refused(reason.reasonCode)
         }
     }
 

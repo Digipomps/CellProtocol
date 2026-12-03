@@ -223,7 +223,8 @@ public enum GroupEntityRefusal: String, Codable, Sendable, CaseIterable {
              .stateNotStored,
              .membershipNeedsMembershipAdmit,
              .notAMembershipCredential,
-             .approverIsSubject:
+             .approverIsSubject,
+             .noMemberRole:
             return .restoreFailed
         }
     }

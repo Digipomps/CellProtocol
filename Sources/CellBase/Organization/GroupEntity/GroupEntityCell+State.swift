@@ -173,7 +173,7 @@ extension GroupEntityCell {
         object[StateField.policyLabelCode] = .string(GroupMessageCode.policyLabel.rawValue)
 
         var owners = ValueTypeList()
-        for member in policy.members where member.roles.contains(.owner) {
+        for member in policy.members where member.roles.contains(policy.ownerRoleID) {
             owners.append(.object(GroupEntitySchema.object {
                 $0["id"] = .string(member.identity.uuid)
                 $0["name"] = .string(Self.displayName(of: member.identity, messages))

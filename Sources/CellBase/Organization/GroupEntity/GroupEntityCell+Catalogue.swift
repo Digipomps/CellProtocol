@@ -67,6 +67,13 @@ extension GroupEntityCell {
         read { $0.catalogue }?.catalogue ?? bound.definition.initialRoles
     }
 
+    /// The catalogue in force, for a reader outside the cell such as the
+    /// host's `trust.list`; nil when the cell holds no group.
+    func catalogueInForce() async -> GroupRoleCatalogue? {
+        guard let bound = await binding().bound else { return nil }
+        return currentCatalogue(bound)
+    }
+
     func catalogueValue(_ bound: Bound) -> ValueType {
         let catalogue = currentCatalogue(bound)
         var roles = ValueTypeList()
