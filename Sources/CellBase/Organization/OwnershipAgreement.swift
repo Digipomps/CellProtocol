@@ -84,21 +84,27 @@ public enum OwnershipAgreementError: Error, Equatable, Sendable {
 }
 
 public struct OwnershipAgreement: Codable, Equatable, Sendable {
-    /// The rule that decides role issue and revocation. An id, never shown:
-    /// a surface says it through `GroupMessageCode.ruleRoles`.
-    public static let rolesRuleID = "roles"
-    /// The rule that decides owners and policy amendments. An id, never
-    /// shown: a surface says it through `GroupMessageCode.ruleGovernance`.
-    public static let governanceRuleID = "governance"
-    /// The rule that admits and revokes members, present only in a policy
-    /// that admits members: moderators alone, or owners by the roles
-    /// quorum. An id, never shown: a surface says it through
-    /// `GroupMessageCode.ruleMembership`.
-    public static let membershipRuleID = "membership"
+    // purpose://candidate.informasjonssystemer-gruppeentitet.quorum-per-access
+    //
+    // Rule and template ids mean nothing (`GroupIdentifier`). They only point
+    // at a rule (`amendmentRuleID`) or record which template built a policy.
+    // What a rule requires is read from its action classes and role counts,
+    // and a surface names it from the action class, never from the id.
+
+    /// The rule for role issue and revocation (`role.*`).
+    public static let rolesRuleID = "zjvs21ajbrx8"
+    /// The rule for owners and policy amendments (`policy.amend`); the
+    /// policy's `amendmentRuleID`.
+    public static let governanceRuleID = "irp22kteeet5"
+    /// The rule that admits and revokes members (`membership.*`), present
+    /// only in a policy that admits members: moderators alone, or owners by
+    /// the roles quorum.
+    public static let membershipRuleID = "4ctzes9n47n8"
     /// Evidence kind that records which template built a policy version.
     public static let evidenceKind = "ownershipAgreement"
 
-    /// A stable name so surfaces can show which template is in force.
+    /// Which template this is: an id that means nothing. A surface names
+    /// the template from its label, looked up by this id.
     public var templateID: String
     public var roles: OwnerQuorum
     public var governance: OwnerQuorum
@@ -111,13 +117,13 @@ public struct OwnershipAgreement: Codable, Equatable, Sendable {
 
     /// Roles: one owner. Governance: all owners. The starting agreement for
     /// Informasjonssystemer (Kjetil 2026-11-18).
-    public static let rolesOneGovernanceAll = OwnershipAgreement(templateID: "roles-one-governance-all", roles: .one, governance: .all)
+    public static let rolesOneGovernanceAll = OwnershipAgreement(templateID: "t5mldasy6an7", roles: .one, governance: .all)
     /// Everything needs two owners.
-    public static let allTwo = OwnershipAgreement(templateID: "all-two", roles: .atLeast(2), governance: .atLeast(2))
+    public static let allTwo = OwnershipAgreement(templateID: "u0g9tw6zabro", roles: .atLeast(2), governance: .atLeast(2))
     /// Any one owner may do anything.
-    public static let oneAlone = OwnershipAgreement(templateID: "one-alone", roles: .one, governance: .one)
+    public static let oneAlone = OwnershipAgreement(templateID: "1h147n3qo0gx", roles: .one, governance: .one)
     /// Two owners for everything; meant for three owners.
-    public static let twoOfThree = OwnershipAgreement(templateID: "two-of-three", roles: .atLeast(2), governance: .atLeast(2))
+    public static let twoOfThree = OwnershipAgreement(templateID: "zvwnkzsnj4e7", roles: .atLeast(2), governance: .atLeast(2))
 
     public static let templates = [rolesOneGovernanceAll, allTwo, oneAlone, twoOfThree]
 
@@ -234,13 +240,20 @@ public extension GovernancePolicy {
         return policy
     }
 
-    /// Moderators in this policy version: members who hold a role, other
-    /// than `ownerRoleID`, that a rule for `membership.*` requires.
-    var moderators: [IdentityPublicKeyDescriptor] {
+    /// The moderator roles of this policy version: every role, other than
+    /// `ownerRoleID`, that a rule for `membership.*` requires, sorted.
+    var moderatorRoleIDs: [OrganizationRole] {
         var admitting = Set(rules.filter { rule in
             rule.actionClasses.contains { $0.hasPrefix(Self.membershipActionPrefix) }
         }.flatMap { $0.anyOf.flatMap { $0.requirements.map(\.role) } })
         admitting.remove(ownerRoleID)
+        return admitting.sorted { $0.rawValue < $1.rawValue }
+    }
+
+    /// Moderators in this policy version: members who hold a role, other
+    /// than `ownerRoleID`, that a rule for `membership.*` requires.
+    var moderators: [IdentityPublicKeyDescriptor] {
+        let admitting = Set(moderatorRoleIDs)
         return members.filter { $0.roles.contains(where: admitting.contains) }.map(\.identity)
     }
 }

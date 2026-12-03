@@ -39,6 +39,49 @@ public enum GovernancePolicyEvaluator {
         bundle: ApprovalBundle,
         now: Date = Date()
     ) throws -> GovernanceEvaluation {
+        try evaluate(policy: policy, bundle: bundle, now: now, among: policy.rules)
+    }
+
+    /// The same checks, with `ruleID` as the only candidate rule: it must
+    /// exist and cover the action. Used for a policy amendment, which binds
+    /// only under the rule `amendmentRuleID` names, however many other rules
+    /// also cover `policy.amend`.
+    /// purpose://candidate.informasjonssystemer-gruppeentitet.quorum-per-access
+    public static func evaluate(
+        policy: GovernancePolicy,
+        bundle: ApprovalBundle,
+        underRule ruleID: String,
+        now: Date = Date()
+    ) throws -> GovernanceEvaluation {
+        try evaluate(policy: policy, bundle: bundle, now: now, among: policy.rules.filter { $0.ruleID == ruleID })
+    }
+
+    /// The decision for a proposal: a `policy.amend` under the policy's
+    /// `amendmentRuleID`, any other action under every rule covering it.
+    /// Everything that decides whether the group signs or adopts calls this.
+    public static func decide(
+        policy: GovernancePolicy,
+        bundle: ApprovalBundle,
+        now: Date = Date()
+    ) throws -> GovernanceEvaluation {
+        if bundle.proposal.actionClass == OrganizationActionClass.policyAmend {
+            return try evaluate(policy: policy, bundle: bundle, underRule: policy.amendmentRuleID, now: now)
+        }
+        return try evaluate(policy: policy, bundle: bundle, now: now)
+    }
+
+    /// True when `rule` is a candidate for `actionClass`: it names the class
+    /// or the wildcard. The one filter for evaluator and surfaces.
+    public static func covers(_ rule: SigningRule, actionClass: String) -> Bool {
+        rule.actionClasses.contains(actionClass) || rule.actionClasses.contains(wildcardActionClass)
+    }
+
+    private static func evaluate(
+        policy: GovernancePolicy,
+        bundle: ApprovalBundle,
+        now: Date,
+        among rules: [SigningRule]
+    ) throws -> GovernanceEvaluation {
         let proposal = bundle.proposal
         guard try policy.policyHash() == proposal.policyHash else {
             throw GovernanceEvaluationError.policyHashMismatch
@@ -77,9 +120,7 @@ public enum GovernancePolicyEvaluator {
             validApprovals.append((member, approval))
         }
 
-        let candidates = policy.rules.filter { rule in
-            rule.actionClasses.contains(proposal.actionClass) || rule.actionClasses.contains(wildcardActionClass)
-        }
+        let candidates = rules.filter { covers($0, actionClass: proposal.actionClass) }
         guard candidates.isEmpty == false else {
             throw GovernanceEvaluationError.noRuleCoversAction(proposal.actionClass)
         }

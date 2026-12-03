@@ -358,7 +358,7 @@ public actor OrganizationVault {
                   proposal.policyHash == (try inForce.policyHash()),
                   nonces.insert(proposal.nonce).inserted,
                   let recordedAt = ISO8601DateFormatter().date(from: entry.recordedAt),
-                  let evaluation = try? GovernancePolicyEvaluator.evaluate(policy: inForce, bundle: bundle, now: recordedAt),
+                  let evaluation = try? GovernancePolicyEvaluator.decide(policy: inForce, bundle: bundle, now: recordedAt),
                   evaluation.ruleID == entry.ruleID, evaluation.approverUUIDs == entry.approverUUIDs else {
                 throw unbacked
             }
@@ -806,7 +806,7 @@ public actor OrganizationVault {
         guard proposal.payloadHash == payloadHash else { throw OrganizationVaultError.payloadDoesNotMatchApprovedHash }
         guard proposal.payloadSummary == summary else { throw OrganizationVaultError.summaryDoesNotMatchPayload }
         do {
-            return try GovernancePolicyEvaluator.evaluate(policy: state.policy, bundle: bundle, now: now)
+            return try GovernancePolicyEvaluator.decide(policy: state.policy, bundle: bundle, now: now)
         } catch let error as GovernanceEvaluationError {
             throw OrganizationVaultError.refused(error)
         }
