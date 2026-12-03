@@ -36,8 +36,90 @@ extension GroupEntityCell {
             $0[StateField.catalogue] = ExploreContract.schema(type: "object", description: "The roles the group gives, and the version of that decision.")
             $0[StateField.anchor] = ExploreContract.schema(type: "string")
             $0[StateField.trustTier] = ExploreContract.schema(type: "string", description: "pinned, same_node or externally_anchored.")
+            $0[StateField.locale] = ExploreContract.schema(type: "string", description: "The language role, action and template labels are shown in.")
+            $0[StateField.labelGaps] = ExploreContract.schema(type: "list", description: "Every label shown from another language, or as a placeholder: kind, id, locale, shownLocale.")
             $0[StateField.testHost] = ExploreContract.schema(type: "bool", description: "Present and true on a test host only.")
         }, requiredKeys: [StateField.phase, StateField.keyNote])
+    }
+
+    // MARK: Labels
+
+    /// What the group's labels and summaries are named from: the CellBase
+    /// labels, the catalogue in force (or `catalogue`), the policy in force,
+    /// and the names of the policy's members. Never the message table.
+    func labelContext(
+        _ ledger: Ledger?,
+        _ bound: Bound,
+        catalogue: GroupRoleCatalogue? = nil,
+        nextPolicy: GovernancePolicy? = nil
+    ) -> GroupSummaryContext {
+        var names: [String: String] = [:]
+        var credentials: [String: GroupSummaryCredential] = [:]
+        if let ledger {
+            for policy in [ledger.policy, nextPolicy].compactMap({ $0 }) {
+                for member in policy.members {
+                    let name = Self.displayName(of: member.identity, bound.messages)
+                    names[member.identity.uuid] = names[member.identity.uuid] ?? name
+                    if let did = try? IdentityLinkProtocolService.identity(from: member.identity).did() {
+                        names[did] = names[did] ?? name
+                    }
+                }
+            }
+            for credential in ledger.credentials {
+                let subject = credential.credentialSubject
+                if case .string(let role)? = subject[OrganizationRoleCredential.Field.role],
+                   case .string(let holder)? = subject["id"] {
+                    credentials[credential.id] = GroupSummaryCredential(roleID: role, holder: holder)
+                }
+            }
+        }
+        return GroupSummaryContext(
+            locale: bound.definition.displayLocale,
+            catalogue: catalogue ?? currentCatalogue(bound),
+            policy: ledger?.policy,
+            nextPolicy: nextPolicy,
+            names: names,
+            credentials: credentials,
+            timeZoneID: bound.definition.timeZoneID
+        )
+    }
+
+    static func gapsValue(_ gaps: [GroupLabelGap]) -> ValueType {
+        var seen: [GroupLabelGap] = []
+        for gap in gaps where seen.contains(gap) == false {
+            seen.append(gap)
+        }
+        return .list(seen.map { gap in
+            .object(GroupEntitySchema.object {
+                $0["kind"] = .string(gap.kind.rawValue)
+                $0["id"] = .string(gap.id)
+                $0["locale"] = .string(gap.locale)
+                $0["shownLocale"] = gap.shownLocale.map(ValueType.string) ?? .null
+            })
+        })
+    }
+
+    /// A signed summary as text for the group's language, with what it
+    /// takes to name it: for a catalogue proposal the proposed catalogue,
+    /// for an amendment the proposed policy.
+    func summaryText(
+        _ payloadSummary: String,
+        payloadJSON: Data?,
+        proposal: OrganizationActionProposal?,
+        ledger: Ledger,
+        bound: Bound
+    ) -> GroupSummaryText {
+        var catalogue: GroupRoleCatalogue?
+        var next: GovernancePolicy?
+        if let proposal, let payloadJSON {
+            if Self.isCatalogue(proposal, anchorID: bound.definition.anchor.id) {
+                catalogue = (try? JSONDecoder().decode(GroupCataloguePayload.self, from: payloadJSON))?.catalogue
+            } else if proposal.actionClass == OrganizationActionClass.policyAmend {
+                next = try? JSONDecoder().decode(GovernancePolicy.self, from: payloadJSON)
+            }
+        }
+        return GroupLabels.shipped.render(
+            payloadSummary, context: labelContext(ledger, bound, catalogue: catalogue, nextPolicy: next))
     }
 
     // MARK: Sentences
@@ -230,21 +312,24 @@ extension GroupEntityCell {
         }
         object[StateField.owners] = .list(owners)
 
-        let roleRule = Self.requirementText(for: OrganizationActionClass.roleIssue, in: policy, messages)
-        let governanceRule = Self.requirementText(for: OrganizationActionClass.policyAmend, in: policy, messages)
-        var rows = [
-            (GroupMessageCode.actionRole, roleRule),
-            (GroupMessageCode.actionOwner, governanceRule),
-            (GroupMessageCode.actionAgreement, governanceRule),
-        ]
+        // One row per action-class name, as CellBase names it: `role.issue`
+        // and `role.revoke` share theirs. The requirement comes from the
+        // rules that cover the class.
+        let labels = GroupLabels.shipped
+        let locale = bound.definition.displayLocale
+        var gaps: [GroupLabelGap] = []
+        var classes = [OrganizationActionClass.roleIssue, OrganizationActionClass.policyAmend]
         if policy.coversMembership {
-            rows.append((.actionMembership, Self.requirementText(for: OrganizationActionClass.membershipAdmit, in: policy, messages)))
+            classes.append(OrganizationActionClass.membershipAdmit)
         }
         var agreement = ValueTypeList()
-        for (action, requires) in rows {
+        for actionClass in classes {
+            let name = labels.actionName(actionClass, locale: locale)
+            if let gap = name.gap { gaps.append(gap) }
+            let requires = Self.requirementText(for: actionClass, in: policy, messages)
             agreement.append(.object([
-                "action": .string(messages.sentence(action)),
-                "actionCode": .string(action.rawValue),
+                "action": .string(name.text),
+                "actionClass": .string(actionClass),
                 "requires": .string(requires.text),
                 "requiresCode": .string(requires.code.rawValue),
             ]))
@@ -253,11 +338,11 @@ extension GroupEntityCell {
 
         var templates = ValueTypeList()
         for template in OwnershipAgreement.templates {
-            let code = GroupMessageCode.template(template.templateID)
+            let name = labels.templateName(template.templateID, locale: locale)
+            if let gap = name.gap { gaps.append(gap) }
             templates.append(.object(GroupEntitySchema.object {
                 $0["id"] = .string(template.templateID)
-                $0["label"] = .string(code.map { messages.sentence($0) } ?? template.templateID)
-                $0["labelCode"] = code.map { .string($0.rawValue) } ?? .null
+                $0["label"] = .string(name.text)
             }))
         }
         object[StateField.agreementTemplates] = .list(templates)
@@ -268,23 +353,31 @@ extension GroupEntityCell {
             (draft.selectedTemplate ?? Self.templateID(of: policy)).map(ValueType.string) ?? .null
         object[StateField.newRole] = newRoleValue(draft.newRole, ledger: ledger, bound: bound)
 
-        let roles = Self.roleRows(ledger, bound)
+        let roles = roleRows(ledger, bound, gaps: &gaps)
         object[StateField.roles] = .list(roles.rows)
         object[StateField.rolesCount] = .string(roles.count)
         object[StateField.rolesCountCode] = .string(roles.code.rawValue)
 
-        let proposals = proposalRows(ledger: ledger, requester: requester, bound: bound)
+        let proposals = proposalRows(ledger: ledger, requester: requester, bound: bound, gaps: &gaps)
         object[StateField.proposals] = .list(proposals)
         object[StateField.hasProposals] = .bool(proposals.isEmpty == false)
-        object[StateField.journal] = .list(journalRows(ledger: ledger, bound: bound))
+        object[StateField.journal] = .list(journalRows(ledger: ledger, bound: bound, gaps: &gaps))
+        object[StateField.locale] = .string(locale)
+        object[StateField.labelGaps] = Self.gapsValue(gaps)
         return .object(object)
     }
 
     /// One row per issued credential, from the vault's ledger.
-    static func roleRows(_ ledger: Ledger, _ bound: Bound) -> (rows: ValueTypeList, count: String, code: GroupMessageCode) {
+    func roleRows(
+        _ ledger: Ledger,
+        _ bound: Bound,
+        gaps: inout [GroupLabelGap]
+    ) -> (rows: ValueTypeList, count: String, code: GroupMessageCode) {
         let messages = bound.messages
+        let catalogue = currentCatalogue(bound)
+        let locale = bound.definition.displayLocale
         let names = Dictionary(
-            ledger.policy.members.map { ($0.identity.uuid, displayName(of: $0.identity, messages)) },
+            ledger.policy.members.map { ($0.identity.uuid, Self.displayName(of: $0.identity, messages)) },
             uniquingKeysWith: { first, _ in first }
         )
         let separator = messages.sentence(.detailSeparator)
@@ -301,19 +394,22 @@ extension GroupEntityCell {
             }
             var detail: [String] = []
             if case .string(let role)? = subject[OrganizationRoleCredential.Field.role] {
-                detail.append(role)
+                // The role's label, never its id.
+                let name = GroupLabels.shipped.roleName(role, catalogue: catalogue, policy: ledger.policy, locale: locale)
+                if let gap = name.gap { gaps.append(gap) }
+                detail.append(name.text)
             }
             if case .string(let cohort)? = subject[OrganizationRoleCredential.Field.cohort] {
                 detail.append(cohort)
             }
             if isRevoked == false, case .string(let until)? = subject[OrganizationRoleCredential.Field.validUntil] {
-                detail.append(messages.sentence(.roleValidUntil, ["date": formatted(until, .dateFormat, bound)]))
+                detail.append(messages.sentence(.roleValidUntil, ["date": Self.formatted(until, .dateFormat, bound)]))
             }
             // Who approved it is in the journal entry that carries the hash
             // of this credential.
             if let hash = try? OrganizationRoleCredential.payloadHash(of: credential),
                let entry = ledger.journal.first(where: { $0.payloadHash == hash }) {
-                let approvers = entry.approverUUIDs.map { names[$0] ?? shortIdentity($0, messages) }
+                let approvers = entry.approverUUIDs.map { names[$0] ?? Self.shortIdentity($0, messages) }
                 if approvers.isEmpty == false {
                     detail.append(messages.sentence(.roleGivenBy, [
                         "names": approvers.joined(separator: messages.sentence(.nameSeparator)),
@@ -366,7 +462,7 @@ extension GroupEntityCell {
     }
 
     /// The proposals that wait for a decision.
-    func proposalRows(ledger: Ledger, requester: Identity, bound: Bound) -> ValueTypeList {
+    func proposalRows(ledger: Ledger, requester: Identity, bound: Bound, gaps: inout [GroupLabelGap]) -> ValueTypeList {
         let messages = bound.messages
         let anchorID = bound.definition.anchor.id
         var rows = ValueTypeList()
@@ -380,19 +476,26 @@ extension GroupEntityCell {
             var ruleCode = GroupMessageCode.proposalExpires
             if Self.rules(for: proposal.actionClass, in: ledger.policy).isEmpty == false {
                 let requires = Self.requirementText(for: proposal.actionClass, in: ledger.policy, messages)
+                let name = GroupLabels.shipped.actionName(proposal.actionClass, locale: bound.definition.displayLocale)
+                if let gap = name.gap { gaps.append(gap) }
                 ruleText = messages.sentence(.proposalRule, [
-                    "rule": messages.ruleName(forActionClass: proposal.actionClass),
+                    "rule": name.text,
                     "requires": requires.text,
                     "approved": String(approved),
                 ]) + " " + ruleText
                 ruleCode = .proposalRule
             }
             let hash = (try? proposal.proposalHash())?.base64EncodedString()
+            let summary = summaryText(proposal.payloadSummary, payloadJSON: record.payloadJSON, proposal: proposal,
+                                      ledger: ledger, bound: bound)
+            gaps.append(contentsOf: summary.gaps)
             rows.append(.object(GroupEntitySchema.object {
                 $0["id"] = .string(proposal.proposalID)
                 $0["title"] = .string(messages.sentence(titleCode, titleValues))
                 $0["titleCode"] = .string(titleCode.rawValue)
-                $0["summary"] = .string(proposal.payloadSummary)
+                $0["summary"] = .string(summary.display)
+                $0["summaryCode"] = summary.code.map(ValueType.string) ?? .null
+                $0["summaryFingerprint"] = .string(summary.fingerprint)
                 $0["rule"] = .string(ruleText)
                 $0["ruleCode"] = .string(ruleCode.rawValue)
                 $0[ProposalField.proposalHash] = hash.map(ValueType.string) ?? .null
@@ -406,7 +509,7 @@ extension GroupEntityCell {
     /// What has happened in the group, oldest first: what the vault signed,
     /// from its journal, and what the owners proposed and decided, from the
     /// group's own log.
-    func journalRows(ledger: Ledger, bound: Bound) -> ValueTypeList {
+    func journalRows(ledger: Ledger, bound: Bound, gaps: inout [GroupLabelGap]) -> ValueTypeList {
         let messages = bound.messages
         let names = Dictionary(
             ledger.policy.members.map { ($0.identity.uuid, Self.displayName(of: $0.identity, messages)) },
@@ -415,16 +518,26 @@ extension GroupEntityCell {
         let log = read { $0.log }
         var entries: [(at: Date, order: Int, when: String, what: String, code: GroupMessageCode?)] = []
         for entry in ledger.journal {
+            // The vault's journal holds what was signed; the policy it was
+            // signed under names the roles as well as the policy in force.
+            let summary = summaryText(entry.payloadSummary, payloadJSON: nil, proposal: nil, ledger: ledger, bound: bound)
+            gaps.append(contentsOf: summary.gaps)
             entries.append((
                 GroupDefinition.date(entry.recordedAt) ?? .distantPast,
                 entries.count,
                 entry.recordedAt,
-                entry.payloadSummary,
+                summary.text,
                 nil
             ))
         }
         for event in log.events {
-            let summary = log.records.first { $0.proposal.proposalID == event.proposalID }?.proposal.payloadSummary ?? ""
+            var summary = ""
+            if let record = log.records.first(where: { $0.proposal.proposalID == event.proposalID }) {
+                let text = summaryText(record.proposal.payloadSummary, payloadJSON: record.payloadJSON,
+                                       proposal: record.proposal, ledger: ledger, bound: bound)
+                gaps.append(contentsOf: text.gaps)
+                summary = text.text
+            }
             let actor = names[event.actorUUID] ?? Self.shortIdentity(event.actorUUID, messages)
             let code: GroupMessageCode
             switch event.kind {

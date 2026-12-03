@@ -743,7 +743,8 @@ public actor OrganizationVault {
     // MARK: Internals
 
     private static let genesisRuleID = "genesis"
-    private static let genesisSummary = "Tom statusliste ved opprettelsen"
+    /// The empty status list signed at genesis: a code with no arguments.
+    private static let genesisSummary = OrganizationSummary(code: .statusListGenesis).encoded()
     private static let approvedActionClasses: Set<String> = [
         OrganizationActionClass.roleIssue, OrganizationActionClass.roleRevoke, OrganizationActionClass.policyAmend,
         OrganizationActionClass.membershipAdmit, OrganizationActionClass.membershipRevoke,

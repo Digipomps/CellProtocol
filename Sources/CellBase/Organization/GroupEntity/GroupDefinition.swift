@@ -15,22 +15,27 @@ import Crypto
 // definition and from nothing else, so nothing in cell storage or in the
 // identity vault decides what to expect.
 
-/// One role a group gives, with the text a picker shows. The id means
-/// nothing (`GroupIdentifier`); the label is only for recognising it.
+/// One role a group gives. The id means nothing (`GroupIdentifier`); the
+/// labels, one per language in the form of `Term.labels`, are only for
+/// recognising it. They are group state outside the policy hash, so a new
+/// translation changes no decision and no hash a decision rests on.
+/// (Iteration 6, localized-labels.)
 public struct GroupRole: Codable, Equatable, Sendable {
     public var id: String
-    public var label: String
+    /// Language tag (`nb-NO`, `en-US`) to label.
+    public var labels: [String: String]
 
-    public init(id: String, label: String) {
+    public init(id: String, labels: [String: String]) {
         self.id = id
-        self.label = label
+        self.labels = labels
     }
 }
 
 /// The roles a group gives. A closed catalogue guards against typing
 /// mistakes; issuing any role still needs the owners' quorum.
 ///
-/// Wire: `{"mode":"closed","roles":[{"id":..,"label":..}]}` or `{"mode":"open"}`.
+/// Wire: `{"mode":"closed","roles":[{"id":..,"labels":{"nb-NO":..}}]}` or
+/// `{"mode":"open"}`.
 public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
     case closed([GroupRole])
     case open
@@ -40,6 +45,8 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
     /// other limit of a group's texts.
     public static let maximumIDLength = GroupIdentifier.length
     public static let maximumLabelLength = 120
+    /// Languages one role may be labelled in.
+    public static let maximumLabelsPerRole = 16
 
     private enum CodingKeys: String, CodingKey {
         case mode
@@ -61,24 +68,47 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
         }
     }
 
+    /// The role with this id, when the catalogue is closed and lists it.
+    public func role(_ roleID: String) -> GroupRole? {
+        guard case .closed(let roles) = self else { return nil }
+        return roles.first { $0.id == roleID }
+    }
+
     /// A role id is a `GroupIdentifier`, checked as given: nothing is
     /// trimmed first.
     public static func isValidRoleID(_ id: String) -> Bool {
         GroupIdentifier.isValid(id)
     }
 
-    /// Every id is well formed and used once, and every label can be shown.
+    /// Every id is well formed and used once; every role has at least one
+    /// label, each under a well-formed language tag and one that can be
+    /// shown; and no two roles have the same label in one language, compared
+    /// as display names are (`GroupNameFolding`).
     public func validate() throws {
         guard case .closed(let roles) = self else { return }
         guard roles.count <= Self.maximumRoles else { throw GroupDefinitionError.invalidRoleCatalogue }
         var seen = Set<String>()
+        var labelsSeen: [String: Set<String>] = [:]
         for role in roles {
             guard Self.isValidRoleID(role.id),
                   seen.insert(role.id).inserted,
-                  role.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
-                  GroupNameRules.length(role.label) <= Self.maximumLabelLength,
-                  GroupNameRules.hasUnprintableInDisplayText(role.label) == false else {
+                  role.labels.isEmpty == false,
+                  role.labels.count <= Self.maximumLabelsPerRole else {
                 throw GroupDefinitionError.invalidRoleCatalogue
+            }
+            for (locale, label) in role.labels {
+                let folded = GroupNameFolding.fold(label)
+                guard GroupLabelLocale.isValid(locale),
+                      label == label.trimmingCharacters(in: .whitespacesAndNewlines),
+                      label.isEmpty == false,
+                      GroupNameRules.length(label) <= Self.maximumLabelLength,
+                      GroupNameRules.hasUnprintableInDisplayText(label) == false,
+                      folded.isEmpty == false else {
+                    throw GroupDefinitionError.invalidRoleCatalogue
+                }
+                guard labelsSeen[locale, default: []].insert(folded).inserted else {
+                    throw GroupDefinitionError.duplicateRoleLabel
+                }
             }
         }
     }
@@ -97,9 +127,9 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
         }
         do {
             try validate()
-        } catch {
+        } catch let error as GroupDefinitionError {
             throw Swift.DecodingError.dataCorruptedError(
-                forKey: .roles, in: container, debugDescription: "invalid_role_catalogue")
+                forKey: .roles, in: container, debugDescription: error.reasonCode)
         }
     }
 
@@ -168,6 +198,10 @@ public enum GroupDefinitionError: Error, Equatable, Sendable {
     case invalidTimeZone
     case invalidPurposePrefix
     case invalidRoleCatalogue
+    /// Two roles of a catalogue have the same label in one language.
+    case duplicateRoleLabel
+    /// `locale` is not a language tag.
+    case invalidLocale
     /// `ownerRoleID` is not a `GroupIdentifier`.
     case invalidOwnerRoleID
     case invalidMessages(GroupMessageTableError)
@@ -200,6 +234,8 @@ public enum GroupDefinitionError: Error, Equatable, Sendable {
         case .invalidTimeZone: return "invalid_time_zone"
         case .invalidPurposePrefix: return "invalid_purpose_prefix"
         case .invalidRoleCatalogue: return "invalid_role_catalogue"
+        case .duplicateRoleLabel: return "duplicate_role_label"
+        case .invalidLocale: return "invalid_locale"
         case .invalidOwnerRoleID: return "invalid_owner_role_id"
         case .invalidMessages: return "invalid_messages"
         case .invalidKeyDescriptor: return "invalid_key_descriptor"
@@ -264,7 +300,16 @@ public struct GroupDefinition: Equatable, Sendable {
     public let cellOwnerKey: IdentityPublicKeyDescriptor
     public let keyCustody: KeyCustodyRequirement
     public let messages: GroupMessageTable
+    /// The language the group's surfaces speak (a language tag such as
+    /// `nb-NO`): role, action and template labels are looked up in it, with
+    /// the fallback order of `LocalizationDefaults`. nil is `en-US`, the
+    /// language of the table CellBase ships. Outside the definition hash,
+    /// like the sentences.
+    public let locale: String?
     public let trust: GroupTrustAnchor
+
+    /// The language labels are shown in.
+    public var displayLocale: String { locale ?? GroupLabelLocale.neutral }
 
     /// A definition before it is checked.
     public struct Draft: Equatable, Sendable {
@@ -284,6 +329,7 @@ public struct GroupDefinition: Equatable, Sendable {
         public var cellOwnerKey: IdentityPublicKeyDescriptor
         public var keyCustody: KeyCustodyRequirement
         public var messages: GroupMessageTable
+        public var locale: String?
         public var trust: GroupTrustAnchor
 
         public init(
@@ -302,6 +348,7 @@ public struct GroupDefinition: Equatable, Sendable {
             cellOwnerKey: IdentityPublicKeyDescriptor,
             keyCustody: KeyCustodyRequirement,
             messages: GroupMessageTable = .neutralEnglish,
+            locale: String? = nil,
             trust: GroupTrustAnchor
         ) {
             self.anchor = anchor
@@ -319,6 +366,7 @@ public struct GroupDefinition: Equatable, Sendable {
             self.cellOwnerKey = cellOwnerKey
             self.keyCustody = keyCustody
             self.messages = messages
+            self.locale = locale
             self.trust = trust
         }
     }
@@ -330,7 +378,7 @@ public struct GroupDefinition: Equatable, Sendable {
             ownershipTemplateID: ownershipTemplateID, ownerRoleID: ownerRoleID, sealedAt: sealedAt, timeZoneID: timeZoneID,
             initialRoles: initialRoles, purposePrefix: purposePrefix, founders: founders,
             custodianKey: custodianKey, cellOwnerKey: cellOwnerKey, keyCustody: keyCustody,
-            messages: messages, trust: trust)
+            messages: messages, locale: locale, trust: trust)
     }
 
     /// One owner is one key, the group key is not the cell owner, neither of
@@ -361,6 +409,9 @@ public struct GroupDefinition: Equatable, Sendable {
             throw GroupDefinitionError.invalidPurposePrefix
         }
         try draft.initialRoles.validate()
+        if let locale = draft.locale, GroupLabelLocale.isValid(locale) == false {
+            throw GroupDefinitionError.invalidLocale
+        }
         guard GroupIdentifier.isValid(draft.ownerRoleID) else {
             throw GroupDefinitionError.invalidOwnerRoleID
         }
@@ -420,6 +471,7 @@ public struct GroupDefinition: Equatable, Sendable {
         self.cellOwnerKey = draft.cellOwnerKey
         self.keyCustody = draft.keyCustody
         self.messages = draft.messages
+        self.locale = draft.locale
         self.trust = draft.trust
     }
 
@@ -457,6 +509,7 @@ public struct GroupDefinition: Equatable, Sendable {
         case purposePrefix
         case keyCustody
         case messages
+        case locale
         case genesisOpenUntil
     }
 
@@ -481,6 +534,7 @@ public struct GroupDefinition: Equatable, Sendable {
         var purposePrefix: String
         var keyCustody: String
         var messages: [String: String]?
+        var locale: String?
         var genesisOpenUntil: String?
     }
 
@@ -494,7 +548,7 @@ public struct GroupDefinition: Equatable, Sendable {
     private static let descriptorKeys: Set<String> = ["uuid", "displayName", "publicKey", "algorithm", "curveType"]
     private static let namesKeys: Set<String> = ["group", "vault"]
     private static let catalogueKeys: Set<String> = ["mode", "roles"]
-    private static let roleKeys: Set<String> = ["id", "label"]
+    private static let roleKeys: Set<String> = ["id", "labels"]
 
     /// A definition from a start-time file. Reads the JSON object first and
     /// refuses any key the format does not have, then decodes and validates.
@@ -588,6 +642,7 @@ public struct GroupDefinition: Equatable, Sendable {
             cellOwnerKey: file.cellOwnerKey,
             keyCustody: keyCustody,
             messages: messages,
+            locale: file.locale,
             trust: recorded ? .nodeLedger : .pinned(genesisOpenUntil: file.genesisOpenUntil)
         ))
     }
@@ -632,6 +687,7 @@ public struct GroupDefinition: Equatable, Sendable {
             purposePrefix: purposePrefix,
             keyCustody: keyCustody.rawValue,
             messages: Dictionary(uniqueKeysWithValues: messages.sentences.map { ($0.key.rawValue, $0.value) }),
+            locale: locale,
             genesisOpenUntil: genesisOpenUntil
         )
     }

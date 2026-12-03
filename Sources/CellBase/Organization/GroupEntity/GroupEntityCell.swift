@@ -99,6 +99,10 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let catalogue = "catalogue"
         static let anchor = "anchor"
         static let trustTier = "trustTier"
+        /// The language labels are shown in, and every label shown from
+        /// another language or as a placeholder.
+        static let locale = "locale"
+        static let labelGaps = "labelGaps"
         /// Present, and true, only on a test host.
         static let testHost = "testHost"
         /// All a reader gets while the group is refused or its vault's store
@@ -140,6 +144,7 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let proposalHash = "proposalHash"
         static let proposalJSON = "proposalJSON"
         static let summary = "summary"
+        static let summaryFingerprint = "summaryFingerprint"
         static let rule = "rule"
         static let expiresAt = "expiresAt"
         static let approvalJSON = "approvalJSON"

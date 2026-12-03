@@ -46,13 +46,9 @@ public enum OrganizationRoleCredential {
         /// or D-nummer) through an eID the group trusts; one membership per number.
         case nationalIDNorway = "national-id:NO"
 
-        /// What the owner or moderator is shown.
-        public var displayText: String {
-            switch self {
-            case .moderator: return "godtatt av moderator"
-            case .nationalIDNorway: return "godtatt med eID (norsk nummer)"
-            }
-        }
+        // What a person is shown for a route is a label CellBase ships
+        // (`admitted-via.<value>` in group-labels.v1.json), put in only when
+        // a summary is shown.
     }
 
     public enum CredentialError: Error, Equatable, Sendable {
@@ -105,18 +101,22 @@ public enum OrganizationRoleCredential {
         OrganizationHashing.sha256(try claim.canonicalUnsignedClaimData())
     }
 
-    /// What the owner is shown, derived only from the credential.
+    /// What the owner approves, derived only from the credential: a
+    /// language-neutral code with the credential's ids
+    /// (`OrganizationSummary.Code.roleIssue`). A missing field is "?" so a
+    /// malformed credential still gives a summary that differs from a
+    /// well-formed one.
     public static func summary(of claim: VCClaim, displayName: String) -> String {
         let subject = claim.credentialSubject
-        let role = subject[Field.role].flatMap(stringValue) ?? "?"
-        let until = subject[Field.validUntil].flatMap(stringValue) ?? "?"
-        let holder = subject["id"].flatMap(stringValue) ?? "?"
-        var text = "\(displayName) gir rollen «\(role)» til \(holder)"
-        if let cohort = subject[Field.cohort].flatMap(stringValue) { text += " i kullet \(cohort)" }
-        if let via = subject[Field.admittedVia].flatMap(stringValue) {
-            text += " (\(AdmissionRoute(rawValue: via)?.displayText ?? via))"
-        }
-        return text + ", gyldig til \(until)."
+        var args: [String: OrganizationSummary.Argument] = [
+            "group": .text(displayName),
+            "holder": .text(subject["id"].flatMap(stringValue) ?? "?"),
+            "role": .text(subject[Field.role].flatMap(stringValue) ?? "?"),
+            "validUntil": .text(subject[Field.validUntil].flatMap(stringValue) ?? "?"),
+        ]
+        if let cohort = subject[Field.cohort].flatMap(stringValue) { args["cohort"] = .text(cohort) }
+        if let via = subject[Field.admittedVia].flatMap(stringValue) { args["admittedVia"] = .text(via) }
+        return OrganizationSummary(code: .roleIssue, args: args).encoded()
     }
 
     /// The role a credential carries, if any.
@@ -200,9 +200,16 @@ public struct OrganizationRoleStatusList: Codable, Equatable, Sendable, Canonica
         )
     }
 
-    /// What the owner is shown when a revocation is proposed.
+    /// What the owner approves when a revocation is proposed: a
+    /// language-neutral code with the ids it revokes
+    /// (`OrganizationSummary.Code.roleRevoke`).
     public func summary(displayName: String, newlyRevoked: [String]) -> String {
-        "\(displayName) trekker tilbake \(newlyRevoked.count) rolle(r): \(newlyRevoked.sorted().joined(separator: ", ")). Statusliste nr. \(sequence)."
+        OrganizationSummary(code: .roleRevoke, args: [
+            "group": .text(displayName),
+            "count": .text(String(newlyRevoked.count)),
+            "credentials": .list(newlyRevoked.sorted()),
+            "sequence": .text(String(sequence)),
+        ]).encoded()
     }
 }
 
