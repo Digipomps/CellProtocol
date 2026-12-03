@@ -593,7 +593,7 @@ extension GroupDirectoryCell {
                 let listing = try await host.listTrust(for: anchor, context: GroupTrustContext(
                     contextID: try Self.text(payload, Field.contextID),
                     claimPath: try Self.text(payload, Field.claimPath),
-                    expectedValue: try Self.text(payload, Field.expectedValue),
+                    expectedValue: try Self.rawText(payload, Field.expectedValue),
                     requireRevocationCheck: requireRevocationCheck,
                     maximumCredentialAgeSeconds: maximumAge))
                 return .object([
@@ -637,6 +637,15 @@ extension GroupDirectoryCell {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.isEmpty == false else { throw GroupDirectoryError.invalidPayload }
         return trimmed
+    }
+
+    /// The value as given, not trimmed: a claim value is compared byte for
+    /// byte, so padding must reach the check and be refused there.
+    private static func rawText(_ payload: Object, _ key: String) throws -> String {
+        guard case .string(let raw)? = payload[key], raw.isEmpty == false else {
+            throw GroupDirectoryError.invalidPayload
+        }
+        return raw
     }
 
     private static func anchor(_ payload: Object) throws -> GroupAnchor {

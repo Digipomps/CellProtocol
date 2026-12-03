@@ -59,6 +59,9 @@ public struct GroupDirectoryError: Error, Equatable, Sendable {
     public static let trustContextConflict = GroupDirectoryError("trust_context_conflict")
     /// TrustedIssuers holds the group's issuer as suspended or revoked.
     public static let trustedIssuerNotActive = GroupDirectoryError("trusted_issuer_not_active")
+    /// A listing for the role claim names a value that is no role id of the
+    /// group's catalogue, such as a label.
+    public static let trustRoleUnknown = GroupDirectoryError("trust_role_unknown")
 }
 
 /// What a node owner states to declare a group at runtime. The host fills in
@@ -358,6 +361,7 @@ extension GroupEntityHost {
         displayName: String,
         credentialType: String,
         ownershipTemplateID: String,
+        ownerRoleID: String,
         timeZoneID: String,
         initialRoles: GroupRoleCatalogue,
         messages: GroupMessageTable,
@@ -370,6 +374,7 @@ extension GroupEntityHost {
             displayName: displayName,
             credentialType: credentialType,
             ownershipTemplateID: ownershipTemplateID,
+            ownerRoleID: ownerRoleID,
             sealedAt: sealedAt,
             timeZoneID: timeZoneID,
             initialRoles: initialRoles,
@@ -405,10 +410,14 @@ extension GroupEntityHost {
             if let fault = await freshNameFault(anchor: anchor, displayName: request.displayName, view: view) {
                 throw fault
             }
+            // The owner role is an id that means nothing, made once here
+            // and kept in the definition.
+            let ownerRoleID = GroupIdentifier.random()
             func definition(_ keys: GroupProvisionedKeys) throws -> GroupDefinition {
                 try runtimeDefinition(
                     anchor: anchor, displayName: request.displayName, credentialType: request.credentialType,
-                    ownershipTemplateID: request.ownershipTemplateID, timeZoneID: request.timeZoneID,
+                    ownershipTemplateID: request.ownershipTemplateID, ownerRoleID: ownerRoleID,
+                    timeZoneID: request.timeZoneID,
                     initialRoles: request.initialRoles, messages: request.messages,
                     founders: request.founders, keys: keys)
             }
@@ -594,6 +603,15 @@ extension GroupEntityHost {
               trust.maximumCredentialAgeSeconds.isFinite, trust.maximumCredentialAgeSeconds > 0 else {
             throw GroupDirectoryError.invalidPayload
         }
+        // A listing for the role claim names a role by its id in the
+        // group's catalogue, never by a word or a label: the node owner
+        // never types the role.
+        if trust.claimPath == Self.roleClaimPath {
+            let catalogue = await catalogueInForce(anchor, definition: definition)
+            guard catalogue.allows(trust.expectedValue) else {
+                throw GroupDirectoryError.trustRoleUnknown
+            }
+        }
         guard let issuerDID = try? IdentityLinkProtocolService.did(for: definition.custodianKey) else {
             throw GroupDirectoryError.trustedIssuersUnavailable
         }
@@ -667,6 +685,21 @@ extension GroupEntityHost {
         }
         return GroupTrustListing(
             anchor: anchor, issuerDID: issuerDID, contextID: trust.contextID, policyWritten: policyWritten)
+    }
+
+    /// Where a group's role credential carries the role.
+    static let roleClaimPath = "credentialSubject." + OrganizationRoleCredential.Field.role
+
+    /// The role catalogue in force for `anchor`: the live group cell's, or
+    /// the definition's while no group cell runs.
+    private func catalogueInForce(_ anchor: GroupAnchor, definition: GroupDefinition) async -> GroupRoleCatalogue {
+        if let uuid = entry(for: anchor)?.state.groupCellUUID,
+           let group = await resolver.liveNamedCell(named: definition.names.group) as? GroupEntityCell,
+           group.uuid == uuid,
+           let catalogue = await group.catalogueInForce() {
+            return catalogue
+        }
+        return definition.initialRoles
     }
 
     /// The node's TrustedIssuers, at the endpoint relying conditions read,
@@ -804,11 +837,13 @@ extension GroupEntityHost {
             if let fault = await freshNameFault(anchor: anchor, displayName: displayName, view: view) {
                 throw fault
             }
+            let ownerRoleID = GroupIdentifier.random()
             func made(_ keys: GroupProvisionedKeys) throws -> GroupDefinition {
                 try runtimeDefinition(
                     anchor: anchor, displayName: displayName,
                     credentialType: GroupDeclarationRequest.defaultCredentialType,
-                    ownershipTemplateID: ownershipTemplateID, timeZoneID: "UTC", initialRoles: .open,
+                    ownershipTemplateID: ownershipTemplateID, ownerRoleID: ownerRoleID,
+                    timeZoneID: "UTC", initialRoles: .open,
                     messages: .neutralEnglish, founders: [creator], keys: keys)
             }
             // Checked whole, with stand-in keys, before any key is made.

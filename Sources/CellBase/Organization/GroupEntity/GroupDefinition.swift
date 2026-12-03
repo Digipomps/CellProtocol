@@ -15,7 +15,8 @@ import Crypto
 // definition and from nothing else, so nothing in cell storage or in the
 // identity vault decides what to expect.
 
-/// One role a group gives, with the text a picker shows.
+/// One role a group gives, with the text a picker shows. The id means
+/// nothing (`GroupIdentifier`); the label is only for recognising it.
 public struct GroupRole: Codable, Equatable, Sendable {
     public var id: String
     public var label: String
@@ -37,7 +38,7 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
     public static let maximumRoles = 64
     /// Lengths are in Unicode scalars (code points), here and for every
     /// other limit of a group's texts.
-    public static let maximumIDLength = 64
+    public static let maximumIDLength = GroupIdentifier.length
     public static let maximumLabelLength = 120
 
     private enum CodingKeys: String, CodingKey {
@@ -60,11 +61,10 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
         }
     }
 
+    /// A role id is a `GroupIdentifier`, checked as given: nothing is
+    /// trimmed first.
     public static func isValidRoleID(_ id: String) -> Bool {
-        id.isEmpty == false
-            && GroupNameRules.length(id) <= maximumIDLength
-            && id == id.trimmingCharacters(in: .whitespacesAndNewlines)
-            && GroupNameRules.hasUnprintable(id) == false
+        GroupIdentifier.isValid(id)
     }
 
     /// Every id is well formed and used once, and every label can be shown.
@@ -168,6 +168,8 @@ public enum GroupDefinitionError: Error, Equatable, Sendable {
     case invalidTimeZone
     case invalidPurposePrefix
     case invalidRoleCatalogue
+    /// `ownerRoleID` is not a `GroupIdentifier`.
+    case invalidOwnerRoleID
     case invalidMessages(GroupMessageTableError)
     case invalidKeyDescriptor(field: String)
     case unknownOwnershipTemplate(String)
@@ -198,6 +200,7 @@ public enum GroupDefinitionError: Error, Equatable, Sendable {
         case .invalidTimeZone: return "invalid_time_zone"
         case .invalidPurposePrefix: return "invalid_purpose_prefix"
         case .invalidRoleCatalogue: return "invalid_role_catalogue"
+        case .invalidOwnerRoleID: return "invalid_owner_role_id"
         case .invalidMessages: return "invalid_messages"
         case .invalidKeyDescriptor: return "invalid_key_descriptor"
         case .unknownOwnershipTemplate: return "unknown_ownership_template"
@@ -241,6 +244,9 @@ public struct GroupDefinition: Equatable, Sendable {
     public let credentialType: String
     /// One of `OwnershipAgreement.templates`.
     public let ownershipTemplateID: String
+    /// The role the founders hold in policy version 1, and so the policy's
+    /// `ownerRoleID`. An id that means nothing (`GroupIdentifier`).
+    public let ownerRoleID: String
     /// Fixed ISO 8601 time. Also the initial policy's `validFrom`.
     public let sealedAt: String
     /// Dates are shown, and typed dates are read, in this time zone.
@@ -268,6 +274,7 @@ public struct GroupDefinition: Equatable, Sendable {
         public var displayName: String
         public var credentialType: String
         public var ownershipTemplateID: String
+        public var ownerRoleID: String
         public var sealedAt: String
         public var timeZoneID: String
         public var initialRoles: GroupRoleCatalogue
@@ -285,6 +292,7 @@ public struct GroupDefinition: Equatable, Sendable {
             displayName: String,
             credentialType: String,
             ownershipTemplateID: String,
+            ownerRoleID: String,
             sealedAt: String,
             timeZoneID: String,
             initialRoles: GroupRoleCatalogue,
@@ -301,6 +309,7 @@ public struct GroupDefinition: Equatable, Sendable {
             self.displayName = displayName
             self.credentialType = credentialType
             self.ownershipTemplateID = ownershipTemplateID
+            self.ownerRoleID = ownerRoleID
             self.sealedAt = sealedAt
             self.timeZoneID = timeZoneID
             self.initialRoles = initialRoles
@@ -318,7 +327,7 @@ public struct GroupDefinition: Equatable, Sendable {
     public var draft: Draft {
         Draft(
             anchor: anchor, names: names, displayName: displayName, credentialType: credentialType,
-            ownershipTemplateID: ownershipTemplateID, sealedAt: sealedAt, timeZoneID: timeZoneID,
+            ownershipTemplateID: ownershipTemplateID, ownerRoleID: ownerRoleID, sealedAt: sealedAt, timeZoneID: timeZoneID,
             initialRoles: initialRoles, purposePrefix: purposePrefix, founders: founders,
             custodianKey: custodianKey, cellOwnerKey: cellOwnerKey, keyCustody: keyCustody,
             messages: messages, trust: trust)
@@ -352,6 +361,9 @@ public struct GroupDefinition: Equatable, Sendable {
             throw GroupDefinitionError.invalidPurposePrefix
         }
         try draft.initialRoles.validate()
+        guard GroupIdentifier.isValid(draft.ownerRoleID) else {
+            throw GroupDefinitionError.invalidOwnerRoleID
+        }
         guard let agreement = OwnershipAgreement.templates.first(where: { $0.templateID == draft.ownershipTemplateID }) else {
             throw GroupDefinitionError.unknownOwnershipTemplate(draft.ownershipTemplateID)
         }
@@ -387,7 +399,8 @@ public struct GroupDefinition: Equatable, Sendable {
             // A group whose founders can never meet the template's quorum is
             // a configuration fault now, not a refusal at genesis.
             do {
-                _ = try agreement.signingRules(ownerCount: draft.founders.count)
+                _ = try agreement.signingRules(ownerCount: draft.founders.count,
+                                               ownerRoleID: OrganizationRole(rawValue: draft.ownerRoleID))
             } catch {
                 throw GroupDefinitionError.ownershipTemplateUnmet
             }
@@ -397,6 +410,7 @@ public struct GroupDefinition: Equatable, Sendable {
         self.displayName = draft.displayName
         self.credentialType = draft.credentialType
         self.ownershipTemplateID = draft.ownershipTemplateID
+        self.ownerRoleID = draft.ownerRoleID
         self.sealedAt = draft.sealedAt
         self.timeZoneID = draft.timeZoneID
         self.initialRoles = draft.initialRoles
@@ -436,6 +450,7 @@ public struct GroupDefinition: Equatable, Sendable {
         case custodianKey
         case cellOwnerKey
         case ownershipTemplateID
+        case ownerRoleID
         case sealedAt
         case timeZoneID
         case initialRoles
@@ -459,6 +474,7 @@ public struct GroupDefinition: Equatable, Sendable {
         var custodianKey: IdentityPublicKeyDescriptor
         var cellOwnerKey: IdentityPublicKeyDescriptor
         var ownershipTemplateID: String
+        var ownerRoleID: String
         var sealedAt: String
         var timeZoneID: String
         var initialRoles: FileCatalogue
@@ -562,6 +578,7 @@ public struct GroupDefinition: Equatable, Sendable {
             displayName: file.displayName,
             credentialType: file.credentialType,
             ownershipTemplateID: file.ownershipTemplateID,
+            ownerRoleID: file.ownerRoleID,
             sealedAt: file.sealedAt,
             timeZoneID: file.timeZoneID,
             initialRoles: catalogue,
@@ -608,6 +625,7 @@ public struct GroupDefinition: Equatable, Sendable {
             custodianKey: custodianKey,
             cellOwnerKey: cellOwnerKey,
             ownershipTemplateID: ownershipTemplateID,
+            ownerRoleID: ownerRoleID,
             sealedAt: sealedAt,
             timeZoneID: timeZoneID,
             initialRoles: catalogue,
@@ -639,6 +657,7 @@ public struct GroupDefinition: Equatable, Sendable {
             previousPolicyHash: nil,
             owners: founders,
             agreement: agreement,
+            ownerRoleID: OrganizationRole(rawValue: ownerRoleID),
             evidence: [],
             validFrom: sealedAt,
             ownerValidFrom: [:]
@@ -672,6 +691,7 @@ public struct GroupDefinition: Equatable, Sendable {
         var custodianKey: IdentityPublicKeyDescriptor
         var cellOwnerKey: IdentityPublicKeyDescriptor
         var ownershipTemplateID: String
+        var ownerRoleID: String
         var sealedAt: String
         var timeZoneID: String
         var purposePrefix: String
@@ -696,6 +716,7 @@ public struct GroupDefinition: Equatable, Sendable {
             custodianKey: custodianKey,
             cellOwnerKey: cellOwnerKey,
             ownershipTemplateID: ownershipTemplateID,
+            ownerRoleID: ownerRoleID,
             sealedAt: sealedAt,
             timeZoneID: timeZoneID,
             purposePrefix: purposePrefix,

@@ -92,7 +92,9 @@ public struct GroupRoleCondition: Equatable, Codable, Condition {
     public var fault: GroupRoleConditionFault? {
         guard (try? GroupAnchor(validating: organizationAnchorID)) != nil else { return .invalidAnchor }
         guard issuerDID.hasPrefix("did:key:"), issuerDID.count > "did:key:".count else { return .issuerNotDIDKey }
-        guard role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return .roleMissing }
+        guard role.isEmpty == false else { return .roleMissing }
+        // The id as given, not trimmed: a role is a `GroupIdentifier`.
+        guard GroupIdentifier.isValid(role) else { return .roleInvalid }
         guard credentialPath != nil else { return .keypathNotRequesters }
         guard trustContextID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
             return .trustContextMissing
@@ -247,6 +249,8 @@ public enum GroupRoleConditionFault: String, Equatable, Sendable, CaseIterable {
     case invalidAnchor = "invalid_anchor"
     case issuerNotDIDKey = "issuer_not_did_key"
     case roleMissing = "role_missing"
+    /// The role is not a `GroupIdentifier` (ASCII `[a-z0-9-]`, fixed length).
+    case roleInvalid = "role_invalid"
     case keypathNotRequesters = "keypath_not_requesters"
     case trustContextMissing = "trust_context_missing"
 }
