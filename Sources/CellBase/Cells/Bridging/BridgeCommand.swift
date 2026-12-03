@@ -75,6 +75,8 @@ public struct BridgeCommand: Codable {
     public var resumeFromSequence: UInt64?
     /// Peer reconnect fence, not cryptographic message authentication. Absent on WS/auth frames.
     public var peerGeneration: String?
+    /// Advertised only on a description response from a renewal-capable single bridge.
+    var supportsInPlaceRenewal: Bool?
     
     enum CodingKeys: String, CodingKey
     {
@@ -88,6 +90,7 @@ public struct BridgeCommand: Codable {
         case sequence = "&sequence"
         case resumeFromSequence = "&resumeFromSequence"
         case peerGeneration = "&peerGeneration"
+        case supportsInPlaceRenewal = "&supportsInPlaceRenewal"
         case description = "&description"
         case connectState = "&connectState"
         case agreementState = "&agreementState"
@@ -179,6 +182,7 @@ public struct BridgeCommand: Codable {
             payload = Self.decodePayload(from: values)
         }
         peerGeneration = try values.decodeIfPresent(String.self, forKey: .peerGeneration)
+        supportsInPlaceRenewal = try values.decodeIfPresent(Bool.self, forKey: .supportsInPlaceRenewal)
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -195,6 +199,7 @@ public struct BridgeCommand: Codable {
         try container.encodeIfPresent(sequence, forKey: .sequence)
         try container.encodeIfPresent(resumeFromSequence, forKey: .resumeFromSequence)
         try container.encodeIfPresent(peerGeneration, forKey: .peerGeneration)
+        try container.encodeIfPresent(supportsInPlaceRenewal, forKey: .supportsInPlaceRenewal)
         if let payload = payload {
             switch payload {
             case let .description(value):

@@ -156,6 +156,23 @@ final class BridgeChannelInPlaceRenewalTests: XCTestCase {
         await third.clientGate.close(); await third.serverGate.close()
     }
 
+    func testOnlyAuthenticatedServerAdvertisesRenewalOnTheCellDescription() async throws {
+        let owner = await identity()
+        let pair = try await connected(owner: owner)
+        XCTAssertFalse(pair.clientGate.advertisesInPlaceRenewal)
+        XCTAssertTrue(pair.serverGate.advertisesInPlaceRenewal)
+        await pair.client.sendCommand(command: .description, identity: owner, payload: nil)
+        let response = try XCTUnwrap(pair.serverWire.snapshot.first { command in
+            if case .description = command.payload { return true }
+            return false
+        })
+        XCTAssertEqual(response.supportsInPlaceRenewal, true)
+        XCTAssertTrue(pair.serverWire.snapshot.filter { $0.cmd.hasPrefix("channelAuth") }
+            .allSatisfy { $0.supportsInPlaceRenewal == nil })
+        await pair.clientGate.close()
+        await pair.serverGate.close()
+    }
+
     func testRenewalIsOffByDefaultForClients() {
         XCTAssertFalse(A.inPlaceRenewalEnabled, "a server without renewal would close every lease early")
     }

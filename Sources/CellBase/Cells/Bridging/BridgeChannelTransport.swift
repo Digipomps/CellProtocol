@@ -72,6 +72,7 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
     private var pendingSends = 0
     private var inFlight: [UUID: Task<Void, Error>] = [:]
     private let isServer: Bool
+    var advertisesInPlaceRenewal: Bool { isServer && session.endpoint != nil && session.state == .authenticated }
 
     /// The host must supply its configured public endpoint, not request headers.
     /// Construct before installing any callback capable of resolving Cells.
@@ -553,7 +554,7 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
     }
 
     private func consumeAuthentication(_ command: BridgeCommand) async throws {
-        guard command.identity == nil, command.cid == 0, command.protocolVersion == nil,
+        guard command.identity == nil, command.cid == 0, command.protocolVersion == nil, command.supportsInPlaceRenewal == nil,
               command.channelID == nil, command.targetEndpoint == nil,
               command.streamID == nil, command.sequence == nil, command.resumeFromSequence == nil, command.peerGeneration == nil,
               case let .string(payload) = command.payload else { throw Auth.Failure.malformed }

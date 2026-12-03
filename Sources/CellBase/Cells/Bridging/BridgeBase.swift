@@ -2002,7 +2002,10 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         do {
             let advertisedPublisher = try await publisher.advertise(for: identity)
             let payload = ValueType.description(advertisedPublisher)
-            let response = BridgeCommand(cmd: "response", payload: payload, cid: command.cid)
+            var response = BridgeCommand(cmd: "response", payload: payload, cid: command.cid)
+            if let gate = transport as? BridgeChannelTransport, gate.advertisesInPlaceRenewal {
+                response.supportsInPlaceRenewal = true
+            }
             
             if let responseJSONData = try? JSONEncoder().encode(response),
                let transport = transport {
