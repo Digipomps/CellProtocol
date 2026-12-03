@@ -2280,6 +2280,10 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
                 guard reply == nil || reply?.session === channelSession else { return }
                 if case let .description(value) = command.payload {
                     self.configure(from: value)
+                    if let reply, command.supportsInPlaceRenewal == true,
+                       let gate = transportValue as? BridgeChannelTransport {
+                        gate.peerAdvertisedInPlaceRenewal(on: reply.session)
+                    }
                     reply?.promise(.success(true))
                 } else {
                     bridgeLog("Bridge payload rejected code=expected_description \(command.diagnosticMetadata)")

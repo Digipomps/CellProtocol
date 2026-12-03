@@ -3,7 +3,7 @@
 
 import Foundation
 import XCTest
-@_spi(HAVENRuntime) @testable import CellBase
+@_spi(Testing) @_spi(HAVENRuntime) @testable import CellBase
 
 /// HD-0352 WP8: the 300 s lease is renewed on the same physical connection.
 /// Kjetil 19.11: one websocket from the Mac, owned by the agent, and «forny»
@@ -22,6 +22,8 @@ final class BridgeChannelInPlaceRenewalTests: XCTestCase {
     }
 
     private func connected(owner: Identity, limits: BridgeChannelLimits = BridgeChannelLimits(),
+                           waitForRenewal: BridgeChannelTransport.RenewalWait? = nil,
+                           legacyServer: Bool = false,
                            policy: @escaping @Sendable (A.PublicIdentity) async throws -> Void = { _ in }) async throws ->
         (client: BridgeBase, clientGate: BridgeChannelTransport, serverGate: BridgeChannelTransport,
          clientWire: RenewalWire, serverWire: RenewalWire) {
@@ -39,7 +41,14 @@ final class BridgeChannelInPlaceRenewalTests: XCTestCase {
             try await bridge.setTransport(transport, connection: .inbound(publisherUuid: "Protected"))
             return bridge
         }
-        let clientGate = try BridgeChannelTransport(underlying: clientWire, endpoint: endpoint)
+        serverWire.omitRenewalAdvertisement = legacyServer
+        let clientGate: BridgeChannelTransport
+        if let waitForRenewal {
+            clientGate = try BridgeChannelTransport(underlying: clientWire, endpoint: endpoint,
+                                                    renewsLocalLease: true, wait: waitForRenewal)
+        } else {
+            clientGate = try BridgeChannelTransport(underlying: clientWire, endpoint: endpoint)
+        }
         let client = try await BridgeBase(.init(owner: owner, transport: clientGate, connection: .outbound,
             identityProofScopes: [.init(domain: publisher.identityDomain, resource: publisher.uuid)]))
         try await client.setTransport(clientGate, connection: .outbound)
@@ -176,6 +185,73 @@ final class BridgeChannelInPlaceRenewalTests: XCTestCase {
     func testRenewalIsOffByDefaultForClients() {
         XCTAssertFalse(A.inPlaceRenewalEnabled, "a server without renewal would close every lease early")
     }
+
+    func testDedicatedRenewalRequiresBothRouteOptInAndLiveServerAdvertisement() async throws {
+        let owner = await identity()
+        let optedOut = try await connected(owner: owner)
+        try await optedOut.client.retrieveProxyRepresentation(for: owner)
+        XCTAssertFalse(optedOut.clientGate.hasScheduledRenewal)
+        await optedOut.clientGate.close()
+        await optedOut.serverGate.close()
+
+        let legacy = try await connected(owner: owner, waitForRenewal: { _ in
+            XCTFail("An old server cannot be sent a renewal")
+            throw CancellationError()
+        }, legacyServer: true)
+        try await legacy.client.retrieveProxyRepresentation(for: owner)
+        XCTAssertFalse(legacy.clientGate.hasScheduledRenewal)
+        await legacy.clientGate.close()
+        await legacy.serverGate.close()
+
+        let waits = RenewalTestWait()
+        let pair = try await connected(owner: owner, waitForRenewal: { try await waits.wait($0) })
+        XCTAssertFalse(pair.clientGate.hasScheduledRenewal)
+        // An unsolicited capability frame with no outstanding description is inert.
+        var unsolicited = BridgeCommand(cmd: "response", payload: nil, cid: 99999)
+        unsolicited.supportsInPlaceRenewal = true
+        try await pair.client.consumeResponse(command: unsolicited)
+        XCTAssertFalse(pair.clientGate.hasScheduledRenewal)
+        try await pair.client.retrieveProxyRepresentation(for: owner)
+        try await pair.client.retrieveProxyRepresentation(for: owner)
+        await orderingEventually { waits.delays.count == 2 }
+        XCTAssertTrue(pair.clientGate.hasScheduledRenewal)
+        XCTAssertEqual(pair.clientWire.snapshot.filter { $0.cmd == "channelAuthRenewProof" }.count, 1)
+        for delay in waits.delays {
+            XCTAssertEqual(delay, A.channelLifetime - A.renewalLeadTime, accuracy: 3)
+        }
+        await pair.clientGate.close()
+        await pair.serverGate.close()
+        XCTAssertFalse(pair.clientGate.hasScheduledRenewal)
+    }
+
+    func testResolverOffersOnlyExactLocalWebSocketRoutesToRenewalPolicy() throws {
+        let resolver = CellResolver.makeIsolatedForTesting()
+        let qualified = try XCTUnwrap(URL(string: "ws://127.0.0.1:5000/bridgehead/agent-supervisor"))
+        XCTAssertFalse(resolver.permitsLocalBridgeRenewal(qualified))
+        resolver.setLocalBridgeRenewalPolicy { $0 == qualified }
+        XCTAssertTrue(resolver.permitsLocalBridgeRenewal(qualified))
+        XCTAssertFalse(resolver.permitsLocalBridgeRenewal(qualified.appendingPathComponent("other")))
+        resolver.setLocalBridgeRenewalPolicy { _ in true }
+        for address in ["wss://remote.example/a", "http://localhost/a", "ws://user@localhost/a",
+                        "ws://localhost/a?q=1", "ws://localhost/a#x"] {
+            XCTAssertFalse(resolver.permitsLocalBridgeRenewal(try XCTUnwrap(URL(string: address))))
+        }
+    }
+
+}
+
+private final class RenewalTestWait: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [TimeInterval] = []
+    var delays: [TimeInterval] { lock.withLock { recorded } }
+
+    func wait(_ delay: TimeInterval) async throws {
+        let first = lock.withLock {
+            recorded.append(delay)
+            return recorded.count == 1
+        }
+        if !first { try await Task.sleep(nanoseconds: 300_000_000_000) }
+    }
 }
 
 private final class RenewalFlag: @unchecked Sendable {
@@ -188,6 +264,7 @@ final class RenewalWire: BridgeTransportProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var delegate: BridgeDelegateProtocol?
     weak var peer: RenewalWire?
+    var omitRenewalAdvertisement = false
     private var commands: [BridgeCommand] = []
     private var closed = false
     var snapshot: [BridgeCommand] { lock.withLock { commands } }
@@ -197,7 +274,8 @@ final class RenewalWire: BridgeTransportProtocol, @unchecked Sendable {
     func setup(_ endpointURL: URL, identity: Identity) async throws {}
     func sendData(_ data: Data) async throws {
         guard !isClosed else { throw BridgeChannelAuthentication.Failure.closed }
-        let command = try JSONDecoder().decode(BridgeCommand.self, from: data)
+        var command = try JSONDecoder().decode(BridgeCommand.self, from: data)
+        if omitRenewalAdvertisement { command.supportsInPlaceRenewal = nil }
         lock.withLock { commands.append(command) }
         guard let peer, let destination = peer.lock.withLock({ peer.delegate }) else { throw BridgeChannelAuthentication.Failure.unavailable }
         try destination.validateInboundPayload(data)
