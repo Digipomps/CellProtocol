@@ -75,6 +75,8 @@ public enum OrganizationVaultError: Error, Equatable, Sendable {
     case notAMembershipCredential(String)
     /// Nobody may admit themselves: the credential's subject is among the approvers.
     case approverIsSubject
+    /// The policy in force names no `memberRoleID`, so it admits no member.
+    case noMemberRole
 }
 
 /// Why a stored vault state was not adopted. Restoring fails closed: a vault
@@ -418,8 +420,11 @@ public actor OrganizationVault {
                 throw OrganizationVaultError.snapshotRefused(.credentialUnderUnknownPolicy(claim.id))
             }
             // A membership credential was signed under membership.admit and no
-            // other credential was; nobody approved their own admission.
-            let isMembership = OrganizationRoleCredential.isMembership(claim)
+            // other credential was; nobody approved their own admission. Its
+            // role is the member role of the policy it names.
+            let chain = [snapshot.initialPolicy] + snapshot.amendments.map(\.policy)
+            let isMembership = OrganizationRoleCredential.isMembership(
+                claim, memberRoleID: Self.memberRoleID(namedBy: claim, in: chain))
             guard isMembership == (entry.actionClass == OrganizationActionClass.membershipAdmit),
                   isMembership == false || Self.subjectIsAmongApprovers(claim, bundle: snapshot.bundles[entry.sequence - 2]) == false else {
                 throw OrganizationVaultError.snapshotRefused(.membershipNotBackedByApprovals(claim.id))
@@ -470,6 +475,23 @@ public actor OrganizationVault {
         try IdentityLinkProtocolService.did(for: seal.custodianKey)
     }
 
+    /// The member role of the policy a credential names, as the chain
+    /// holds it. Nil when the credential names no policy of the chain, or
+    /// that policy names no member role: then it is no membership.
+    static func memberRoleID(namedBy claim: VCClaim, in chain: [GovernancePolicy]) -> String? {
+        guard case .string(let named)? = claim.credentialSubject[OrganizationRoleCredential.Field.policyHash] else {
+            return nil
+        }
+        return chain.first { (try? $0.policyHash().base64EncodedString()) == named }?.memberRoleID?.rawValue
+    }
+
+    /// True for a credential whose role is the member role of the policy it
+    /// names.
+    private func isMembership(_ claim: VCClaim) -> Bool {
+        OrganizationRoleCredential.isMembership(
+            claim, memberRoleID: Self.memberRoleID(namedBy: claim, in: [initialPolicy] + state.amendments.map(\.policy)))
+    }
+
     // MARK: Proposals (built here so the summary always comes from the payload)
 
     public func proposeRole(
@@ -484,7 +506,7 @@ public actor OrganizationVault {
         let credential = try OrganizationRoleCredential.unsigned(
             organizationAnchorID: seal.anchorID, credentialType: credentialType, custodian: seal.custodianKey,
             subject: subject, role: role, cohort: cohort, validUntil: validUntil,
-            policyHash: try policy.policyHash(), issuedAt: now)
+            policyHash: try policy.policyHash(), issuedAt: now, memberRoleID: policy.memberRoleID?.rawValue)
         let proposal = OrganizationActionProposal(
             organizationAnchorID: seal.anchorID, policyHash: try policy.policyHash(),
             actionClass: OrganizationActionClass.roleIssue,
@@ -507,10 +529,12 @@ public actor OrganizationVault {
         now: Date = Date(),
         lifetime: TimeInterval = 7 * 86_400
     ) throws -> (proposal: OrganizationActionProposal, credential: VCClaim) {
+        guard let memberRoleID = policy.memberRoleID else { throw OrganizationVaultError.noMemberRole }
         let credential = try OrganizationRoleCredential.unsigned(
             organizationAnchorID: seal.anchorID, credentialType: credentialType, custodian: seal.custodianKey,
-            subject: subject, role: OrganizationRoleCredential.memberRole, cohort: nil, validUntil: validUntil,
-            policyHash: try policy.policyHash(), issuedAt: now, admittedVia: admittedVia)
+            subject: subject, role: memberRoleID.rawValue, cohort: nil, validUntil: validUntil,
+            policyHash: try policy.policyHash(), issuedAt: now, memberRoleID: memberRoleID.rawValue,
+            admittedVia: admittedVia)
         let proposal = OrganizationActionProposal(
             organizationAnchorID: seal.anchorID, policyHash: try policy.policyHash(),
             actionClass: OrganizationActionClass.membershipAdmit,
@@ -531,7 +555,7 @@ public actor OrganizationVault {
     ) throws -> (proposal: OrganizationActionProposal, list: OrganizationRoleStatusList) {
         for id in credentialIDs {
             guard let claim = state.issued[id] else { throw OrganizationVaultError.unknownCredential(id) }
-            guard OrganizationRoleCredential.isMembership(claim) else { throw OrganizationVaultError.notAMembershipCredential(id) }
+            guard isMembership(claim) else { throw OrganizationVaultError.notAMembershipCredential(id) }
         }
         return try proposeRevocation(credentialIDs: credentialIDs, proposer: proposer, now: now, lifetime: lifetime,
                                      actionClass: OrganizationActionClass.membershipRevoke)
@@ -584,8 +608,11 @@ public actor OrganizationVault {
 
     /// Signs the role credential if the bundle binds the organization. The
     /// credential passed in is left unsigned; the signed one is the result.
+    /// The credential's role is never the policy's `memberRoleID`: a member
+    /// is admitted under `membership.admit` only.
     public func issueRole(credential: VCClaim, bundle: ApprovalBundle, now: Date = Date()) async throws -> VCClaim {
-        guard OrganizationRoleCredential.isMembership(credential) == false else {
+        guard OrganizationRoleCredential.isMembership(credential, memberRoleID: state.policy.memberRoleID?.rawValue) == false,
+              credential.credentialSubject[OrganizationRoleCredential.Field.admittedVia] == nil else {
             throw OrganizationVaultError.membershipNeedsMembershipAdmit
         }
         return try await signCredential(credential, bundle: bundle, actionClass: OrganizationActionClass.roleIssue, now: now)
@@ -594,8 +621,10 @@ public actor OrganizationVault {
     /// Signs a membership credential if one moderator (or the owners) approved
     /// it, and nobody approved their own admission.
     /// purpose://candidate.medlemsbevis-gruppe.moderator-admits
+    /// The credential's role is the policy's `memberRoleID`, so a moderator
+    /// can never sign any other role.
     public func admitMember(credential: VCClaim, bundle: ApprovalBundle, now: Date = Date()) async throws -> VCClaim {
-        guard OrganizationRoleCredential.isMembership(credential),
+        guard OrganizationRoleCredential.isMembership(credential, memberRoleID: state.policy.memberRoleID?.rawValue),
               case .string(let via)? = credential.credentialSubject[OrganizationRoleCredential.Field.admittedVia],
               OrganizationRoleCredential.AdmissionRoute(rawValue: via) != nil else {
             throw OrganizationVaultError.notAMembershipCredential(credential.id)
@@ -643,7 +672,7 @@ public actor OrganizationVault {
         let previous = Set(state.statusList?.revokedCredentialIDs ?? [])
         for id in list.revokedCredentialIDs where previous.contains(id) == false {
             guard let claim = state.issued[id] else { throw OrganizationVaultError.unknownCredential(id) }
-            guard OrganizationRoleCredential.isMembership(claim) else { throw OrganizationVaultError.notAMembershipCredential(id) }
+            guard isMembership(claim) else { throw OrganizationVaultError.notAMembershipCredential(id) }
         }
         return try await signStatusList(list, bundle: bundle, actionClass: OrganizationActionClass.membershipRevoke, now: now)
     }
