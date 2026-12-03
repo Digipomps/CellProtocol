@@ -84,7 +84,7 @@ extension GroupEntityCell {
             $0[ProposalField.proposalHash] = ExploreContract.schema(type: "string", description: "Base64. What the approval challenge is derived from.")
             $0[ProposalField.proposalJSON] = ExploreContract.schema(type: "data", description: "The proposal to approve, as JSON bytes.")
             $0[ProposalField.summary] = ExploreContract.schema(type: "string", description: "The summary of what will be signed or applied.")
-            $0[ProposalField.rule] = GroupEntitySchema.nullable("string", description: "The rule of the policy in force that covers the action.")
+            $0[ProposalField.rule] = GroupEntitySchema.nullable("string", description: "The id of the rule of the policy in force that decides the action: the amendment rule for policy.amend, otherwise the first rule covering it. An id, never shown.")
             $0[ProposalField.expiresAt] = ExploreContract.schema(type: "string", description: "ISO 8601.")
         }, requiredKeys: [ProposalField.proposalID, ProposalField.proposalHash, ProposalField.proposalJSON, ProposalField.summary, ProposalField.expiresAt])
     }
@@ -218,21 +218,53 @@ extension GroupEntityCell {
         guard let agreement = OwnershipAgreement.templates.first(where: { $0.templateID == templateID }) else {
             throw GroupEntityCellError.refused("template_unknown")
         }
+        return try nextPolicy(
+            replacing: current, hash: ledger.policyHash, owners: owners, agreement: agreement,
+            validFrom: IdentityLinkProtocolService.iso8601(bound.context.now))
+    }
+
+    /// The next version of `current` with `owners` and `agreement`: same id,
+    /// the next version number, `hash` as the one it replaces. Everything
+    /// else the owners did not change carries over: the owner role, every
+    /// member's start date, other evidence, and, in a group that admits
+    /// members, its moderators, its membership rule and its member role.
+    static func nextPolicy(
+        replacing current: GovernancePolicy,
+        hash: Data,
+        owners: [IdentityPublicKeyDescriptor],
+        agreement: OwnershipAgreement,
+        validFrom: String
+    ) throws -> GovernancePolicy {
         var since: [String: String] = [:]
         for member in current.members {
             since[member.identity.uuid] = member.validFrom
+        }
+        // A group that admits members keeps doing so: its moderators, its
+        // membership rule and its member role carry over to the next
+        // version. Only an amendment that says so may change them.
+        var moderatorRoleID: OrganizationRole?
+        if current.coversMembership {
+            let roles = current.moderatorRoleIDs
+            guard roles.count == 1, current.memberRoleID != nil else {
+                throw GroupEntityCellError.refused("membership_roles_unknown")
+            }
+            moderatorRoleID = roles[0]
         }
         do {
             return try GovernancePolicy.ownerGroup(
                 policyID: current.policyID,
                 version: current.version + 1,
-                previousPolicyHash: ledger.policyHash,
+                previousPolicyHash: hash,
                 owners: owners,
                 agreement: agreement,
                 ownerRoleID: current.ownerRoleID,
+                moderatorRoleID: moderatorRoleID,
+                memberRoleID: moderatorRoleID == nil ? nil : current.memberRoleID,
                 evidence: current.evidence.filter { $0.kind != OwnershipAgreement.evidenceKind },
-                validFrom: IdentityLinkProtocolService.iso8601(bound.context.now),
-                ownerValidFrom: since
+                validFrom: validFrom,
+                ownerValidFrom: since,
+                moderators: current.moderators,
+                admitsMembers: moderatorRoleID != nil
             )
         } catch OwnershipAgreementError.noOwners {
             throw GroupEntityCellError.refused("no_owners")
@@ -240,6 +272,10 @@ extension GroupEntityCell {
             throw GroupEntityCellError.refused("duplicate_owner")
         } catch OwnershipAgreementError.quorumCannotBeMet {
             throw GroupEntityCellError.refused("quorum_cannot_be_met")
+        } catch OwnershipAgreementError.duplicateModerator,
+                OwnershipAgreementError.membershipRolesMissing,
+                OwnershipAgreementError.moderatorRoleIsOwnerRole {
+            throw GroupEntityCellError.refused("membership_roles_unknown")
         } catch OwnershipAgreementError.invalidPolicy(let reason) {
             throw GroupEntityCellError.refused(reason.reasonCode)
         }
@@ -363,7 +399,11 @@ extension GroupEntityCell {
         }
         try await persistLog(next)
         emit(Self.proposalCreatedTopic, [ProposalField.proposalID: .string(proposal.proposalID)])
-        let rule = Self.rule(for: proposal.actionClass, in: ledger.policy)?.ruleID
+        // The rule that decides: the amendment rule for `policy.amend`,
+        // otherwise the first rule the evaluator tries.
+        let rule = proposal.actionClass == OrganizationActionClass.policyAmend
+            ? ledger.policy.amendmentRuleID
+            : Self.rules(for: proposal.actionClass, in: ledger.policy).first?.ruleID
         return .object(GroupEntitySchema.object {
             $0[ProposalField.proposalID] = .string(proposal.proposalID)
             $0[ProposalField.proposalHash] = .string(proposalHash.base64EncodedString())
@@ -734,9 +774,10 @@ extension GroupEntityCell {
         }
         var rule = ""
         var ruleCode: GroupMessageCode?
-        if let covering = Self.rule(for: OrganizationActionClass.roleIssue, in: ledger.policy) {
-            let requires = Self.requirementText(ruleID: covering.ruleID, in: ledger.policy, messages)
-            rule = messages.sentence(.newRoleRule, ["rule": messages.ruleName(covering.ruleID), "requires": requires.text])
+        let roleIssue = OrganizationActionClass.roleIssue
+        if Self.rules(for: roleIssue, in: ledger.policy).isEmpty == false {
+            let requires = Self.requirementText(for: roleIssue, in: ledger.policy, messages)
+            rule = messages.sentence(.newRoleRule, ["rule": messages.ruleName(forActionClass: roleIssue), "requires": requires.text])
             ruleCode = .newRoleRule
         }
         return .object(GroupEntitySchema.object {
@@ -978,7 +1019,7 @@ extension GroupEntityCell {
         // when it was made. An approval the vault would refuse is not kept,
         // because it would block every later bundle.
         do {
-            _ = try GovernancePolicyEvaluator.evaluate(
+            _ = try GovernancePolicyEvaluator.decide(
                 policy: ledger.policy,
                 bundle: ApprovalBundle(proposal: record.proposal, approvals: [approval]),
                 now: now
@@ -1100,7 +1141,7 @@ extension GroupEntityCell {
         // record's status, which storage could have turned back to pending.
         let bundle = ApprovalBundle(proposal: record.proposal, approvals: record.approvals)
         do {
-            _ = try GovernancePolicyEvaluator.evaluate(policy: ledger.policy, bundle: bundle, now: bound.context.now)
+            _ = try GovernancePolicyEvaluator.decide(policy: ledger.policy, bundle: bundle, now: bound.context.now)
         } catch GovernanceEvaluationError.rejected {
             // A record that waits while it holds a rejection was not left so
             // by this cell. It is over, as the rejection said.

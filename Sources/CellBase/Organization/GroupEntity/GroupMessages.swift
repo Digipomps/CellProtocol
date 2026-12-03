@@ -28,12 +28,22 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case requiresCount = "requires.count"
     case requiresAll = "requires.all"
     case requiresUnknown = "requires.unknown"
+    /// Moderators a clause needs: one, and any other number.
+    case requiresModeratorOne = "requires.moderator-one"
+    case requiresModeratorCount = "requires.moderator-count"
+    /// Two requirements of one clause, both needed.
+    case requiresBoth = "requires.both"
+    /// Two clauses (of one rule or of two rules covering the action), either
+    /// enough.
+    case requiresEither = "requires.either"
 
     case policyLabel = "policy.label"
     case ownerSince = "owner.since"
     case actionRole = "action.role"
     case actionOwner = "action.owner"
     case actionAgreement = "action.agreement"
+    /// Shown only for a policy with a rule for `membership.*`.
+    case actionMembership = "action.membership"
 
     case roleValidUntil = "role.valid-until"
     case roleGivenBy = "role.given-by"
@@ -54,13 +64,12 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case proposalTitleCatalogue = "proposal.title.role-catalogue"
     case proposalExpires = "proposal.expires"
     case proposalRule = "proposal.rule"
-    /// Not a sentence: the name a surface gives the roles rule, said as
-    /// `{rule}`. The rule id itself is never shown.
+    /// Not a sentence: the name a surface gives what decides `role.*`, said
+    /// as `{rule}`. Chosen by the action class; a rule id is never shown.
     case ruleRoles = "rule.roles"
-    /// Not a sentence: the name a surface gives the governance rule.
+    /// Not a sentence: the name a surface gives what decides `policy.amend`.
     case ruleGovernance = "rule.governance"
-    /// Not a sentence: the name a surface gives the membership rule, in a
-    /// policy that admits members.
+    /// Not a sentence: the name a surface gives what decides `membership.*`.
     case ruleMembership = "rule.membership"
 
     /// What a closed catalogue proposal says it applies: the role ids.
@@ -148,7 +157,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// The names a sentence for this code may use as `{name}`.
     public var placeholders: Set<String> {
         switch self {
-        case .requiresCount: return ["count"]
+        case .requiresCount, .requiresModeratorCount: return ["count"]
+        case .requiresBoth, .requiresEither: return ["first", "second"]
         case .policyLabel: return ["version", "date"]
         case .ownerSince, .roleValidUntil, .proposalExpires: return ["date"]
         case .roleGivenBy: return ["names"]
@@ -190,20 +200,27 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// True for the codes whose text stands between two others.
     public var isSeparator: Bool { self == .detailSeparator || self == .nameSeparator }
 
-    /// The code that names a rule of an ownership agreement, when it is one
-    /// of the rules the agreement builds.
-    public static func rule(_ ruleID: String) -> GroupMessageCode? {
-        switch ruleID {
-        case OwnershipAgreement.rolesRuleID: return .ruleRoles
-        case OwnershipAgreement.governanceRuleID: return .ruleGovernance
-        case OwnershipAgreement.membershipRuleID: return .ruleMembership
-        default: return nil
-        }
+    /// The code that names what decides an action class. Read from the
+    /// action class, never from a rule id, so any rule covering the class
+    /// is named the same.
+    public static func rule(forActionClass actionClass: String) -> GroupMessageCode? {
+        if actionClass == OrganizationActionClass.policyAmend { return .ruleGovernance }
+        if OrganizationActionClass.roleActions.contains(actionClass) { return .ruleRoles }
+        if OrganizationActionClass.membershipActions.contains(actionClass) { return .ruleMembership }
+        return nil
     }
 
-    /// The label code of an ownership agreement template, when it has one.
+    /// The label code of an ownership agreement template, when it is one of
+    /// the templates CellBase ships. The template id means nothing; the
+    /// code is the protocol's readable key for its label.
     public static func template(_ templateID: String) -> GroupMessageCode? {
-        GroupMessageCode(rawValue: "agreement.template." + templateID)
+        switch templateID {
+        case OwnershipAgreement.rolesOneGovernanceAll.templateID: return .templateRolesOneGovernanceAll
+        case OwnershipAgreement.allTwo.templateID: return .templateAllTwo
+        case OwnershipAgreement.oneAlone.templateID: return .templateOneAlone
+        case OwnershipAgreement.twoOfThree.templateID: return .templateTwoOfThree
+        default: return nil
+        }
     }
 
     /// The sentence CellBase ships.
@@ -220,11 +237,16 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .requiresCount: return "{count} owners"
         case .requiresAll: return "all owners"
         case .requiresUnknown: return "unknown"
+        case .requiresModeratorOne: return "one moderator"
+        case .requiresModeratorCount: return "{count} moderators"
+        case .requiresBoth: return "{first} and {second}"
+        case .requiresEither: return "{first}, or {second}"
         case .policyLabel: return "Policy v{version} · since {date}"
         case .ownerSince: return "owner since {date}"
         case .actionRole: return "Give or revoke a role"
         case .actionOwner: return "Add or remove an owner"
         case .actionAgreement: return "Change the ownership agreement"
+        case .actionMembership: return "Admit or remove members"
         case .roleValidUntil: return "valid until {date}"
         case .roleGivenBy: return "given by {names}"
         case .identityShort: return "identity …{suffix}"
@@ -371,10 +393,11 @@ public struct GroupMessageTable: Equatable, Sendable, Codable {
         return code.neutralEnglish
     }
 
-    /// What a surface calls the rule `ruleID`: the group's word for one of
-    /// the two agreement rules, or the id of any other rule as it is.
-    public func ruleName(_ ruleID: String) -> String {
-        GroupMessageCode.rule(ruleID).map { sentence($0) } ?? ruleID
+    /// What a surface calls what decides `actionClass`: the group's word for
+    /// it, whichever rule covers the class. Empty for a class without one;
+    /// a rule id is never shown.
+    public func ruleName(forActionClass actionClass: String) -> String {
+        GroupMessageCode.rule(forActionClass: actionClass).map { sentence($0) } ?? ""
     }
 
     /// The sentence for `code`. Each `{name}` the code has is replaced by its

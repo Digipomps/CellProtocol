@@ -303,6 +303,6 @@ extension GroupEntityCell {
             $0.actionClass == OrganizationActionClass.policyAmend && $0.payloadHash == policyHash
         }
         guard known else { return false }
-        return (try? GovernancePolicyEvaluator.evaluate(policy: policy, bundle: state.bundle, now: appliedAt)) != nil
+        return (try? GovernancePolicyEvaluator.decide(policy: policy, bundle: state.bundle, now: appliedAt)) != nil
     }
 }

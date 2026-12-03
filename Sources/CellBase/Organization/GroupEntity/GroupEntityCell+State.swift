@@ -68,39 +68,84 @@ extension GroupEntityCell {
         policy.evidence.first { $0.kind == OwnershipAgreement.evidenceKind }?.reference
     }
 
-    /// How many owners a rule needs, as a code.
-    static func requirement(ruleID: String, in policy: GovernancePolicy) -> (code: GroupMessageCode, count: Int?) {
-        let template = templateID(of: policy).flatMap { id in
-            OwnershipAgreement.templates.first { $0.templateID == id }
-        }
-        let quorum = ruleID == OwnershipAgreement.rolesRuleID ? template?.roles : template?.governance
-        let minimum = policy.rule(id: ruleID)?.anyOf.first?.requirements.first?.minimum
-        switch quorum?.kind {
-        case .one?:
-            return (.requiresOne, nil)
-        case .all?:
-            return (.requiresAll, nil)
-        case .atLeast?, nil:
-            guard let minimum else { return (.requiresUnknown, nil) }
-            switch minimum {
+    /// What one role count of a clause needs, as a code. The owner role is
+    /// counted by the template's quorum for the action class when the clause
+    /// asks exactly what the template asks; a moderator role (one a rule for
+    /// `membership.*` requires) by its count; any other role is unknown
+    /// until its label is shown (iteration 6, localized-labels).
+    static func requirement(
+        _ count: RoleCount,
+        actionClass: String,
+        in policy: GovernancePolicy,
+        templates: [OwnershipAgreement] = OwnershipAgreement.templates
+    ) -> (code: GroupMessageCode, count: Int?) {
+        if count.role == policy.ownerRoleID {
+            let template = templateID(of: policy).flatMap { id in
+                templates.first { $0.templateID == id }
+            }
+            let quorum = actionClass == OrganizationActionClass.policyAmend ? template?.governance : template?.roles
+            if let quorum, quorum.required(ownerCount: policy.owners.count) == count.minimum {
+                switch quorum.kind {
+                case .one: return (.requiresOne, nil)
+                case .all: return (.requiresAll, nil)
+                case .atLeast: break
+                }
+            }
+            switch count.minimum {
             case 1: return (.requiresOne, nil)
             case 2: return (.requiresTwo, nil)
             case 3: return (.requiresThree, nil)
-            default: return (.requiresCount, minimum)
+            default: return count.minimum > 3 ? (.requiresCount, count.minimum) : (.requiresUnknown, nil)
             }
         }
+        if policy.moderatorRoleIDs.contains(count.role) {
+            if count.minimum == 1 { return (.requiresModeratorOne, nil) }
+            return count.minimum > 1 ? (.requiresModeratorCount, count.minimum) : (.requiresUnknown, nil)
+        }
+        return (.requiresUnknown, nil)
     }
 
-    static func requirementText(ruleID: String, in policy: GovernancePolicy, _ messages: GroupMessageTable) -> (text: String, code: GroupMessageCode) {
-        let found = requirement(ruleID: ruleID, in: policy)
-        let values = found.count.map { ["count": String($0)] } ?? [:]
-        return (messages.sentence(found.code, values), found.code)
+    /// What it takes for the group to act on `actionClass`, said from the
+    /// action class and the roles: every clause of every rule that covers
+    /// the class (the evaluator's filter), either one enough. Rule ids play
+    /// no part, so renaming them changes no word. The code is the one
+    /// requirement's code when there is one, otherwise `requires.either` or
+    /// `requires.both`. `templates` is where the template the policy names
+    /// is looked up; only a test passes another list.
+    static func requirementText(
+        for actionClass: String,
+        in policy: GovernancePolicy,
+        _ messages: GroupMessageTable,
+        templates: [OwnershipAgreement] = OwnershipAgreement.templates
+    ) -> (text: String, code: GroupMessageCode) {
+        var options: [(text: String, code: GroupMessageCode)] = []
+        for rule in rules(for: actionClass, in: policy) {
+            for clause in rule.anyOf {
+                var said: (text: String, code: GroupMessageCode)?
+                for count in clause.requirements {
+                    let found = requirement(count, actionClass: actionClass, in: policy, templates: templates)
+                    let text = messages.sentence(found.code, found.count.map { ["count": String($0)] } ?? [:])
+                    said = said.map { (messages.sentence(.requiresBoth, ["first": $0.text, "second": text]), .requiresBoth) }
+                        ?? (text, found.code)
+                }
+                if let said, options.contains(where: { $0.text == said.text }) == false {
+                    options.append(said)
+                }
+            }
+        }
+        guard var result = options.first else {
+            return (messages.sentence(.requiresUnknown), .requiresUnknown)
+        }
+        for option in options.dropFirst() {
+            result = (messages.sentence(.requiresEither, ["first": result.text, "second": option.text]), .requiresEither)
+        }
+        return result
     }
 
-    /// The rule of the policy in force that covers an action class.
-    static func rule(for actionClass: String, in policy: GovernancePolicy) -> SigningRule? {
-        policy.rules.first { $0.actionClasses.contains(actionClass) }
-            ?? policy.rules.first { $0.actionClasses.contains(GovernancePolicyEvaluator.wildcardActionClass) }
+    /// Every rule of the policy in force that covers an action class, with
+    /// the filter the evaluator uses.
+    static func rules(for actionClass: String, in policy: GovernancePolicy) -> [SigningRule] {
+        policy.rules(covering: actionClass)
     }
 
     // MARK: state
@@ -185,14 +230,18 @@ extension GroupEntityCell {
         }
         object[StateField.owners] = .list(owners)
 
-        let roleRule = Self.requirementText(ruleID: OwnershipAgreement.rolesRuleID, in: policy, messages)
-        let governanceRule = Self.requirementText(ruleID: policy.amendmentRuleID, in: policy, messages)
-        var agreement = ValueTypeList()
-        for (action, requires) in [
+        let roleRule = Self.requirementText(for: OrganizationActionClass.roleIssue, in: policy, messages)
+        let governanceRule = Self.requirementText(for: OrganizationActionClass.policyAmend, in: policy, messages)
+        var rows = [
             (GroupMessageCode.actionRole, roleRule),
             (GroupMessageCode.actionOwner, governanceRule),
             (GroupMessageCode.actionAgreement, governanceRule),
-        ] {
+        ]
+        if policy.coversMembership {
+            rows.append((.actionMembership, Self.requirementText(for: OrganizationActionClass.membershipAdmit, in: policy, messages)))
+        }
+        var agreement = ValueTypeList()
+        for (action, requires) in rows {
             agreement.append(.object([
                 "action": .string(messages.sentence(action)),
                 "actionCode": .string(action.rawValue),
@@ -329,10 +378,10 @@ extension GroupEntityCell {
                 "date": Self.formatted(proposal.expiresAt, .dateFormat, bound),
             ])
             var ruleCode = GroupMessageCode.proposalExpires
-            if let rule = Self.rule(for: proposal.actionClass, in: ledger.policy) {
-                let requires = Self.requirementText(ruleID: rule.ruleID, in: ledger.policy, messages)
+            if Self.rules(for: proposal.actionClass, in: ledger.policy).isEmpty == false {
+                let requires = Self.requirementText(for: proposal.actionClass, in: ledger.policy, messages)
                 ruleText = messages.sentence(.proposalRule, [
-                    "rule": messages.ruleName(rule.ruleID),
+                    "rule": messages.ruleName(forActionClass: proposal.actionClass),
                     "requires": requires.text,
                     "approved": String(approved),
                 ]) + " " + ruleText
