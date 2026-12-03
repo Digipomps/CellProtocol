@@ -480,6 +480,7 @@ final class OrganizationVaultCellTests: GroupVaultCellTestCase {
             displayName: "No owner here",
             credentialType: "NoOwnerRoleCredential",
             ownershipTemplateID: OwnershipAgreement.oneAlone.templateID,
+            ownerRoleID: TestRole.owner.rawValue,
             sealedAt: FixtureGroup.sealedAt,
             timeZoneID: "UTC",
             initialRoles: .open,

@@ -210,7 +210,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(empty[DraftField.selectedRole], .null)
         XCTAssertEqual(empty[DraftField.preview], .string(""))
         XCTAssertEqual(rows(empty[DraftField.roles]).map { $0["id"] }, [
-            .string("student"), .string("researcher"), .string("supervisor"),
+            .string(TestRole.student), .string(TestRole.researcher), .string(TestRole.supervisor),
         ])
         XCTAssertEqual(empty[DraftField.cohorts], .list([]))
         XCTAssertEqual(group.draftCount, 0, "an empty draft is not kept")
@@ -220,19 +220,19 @@ extension GroupEntityCellTests {
         var draft = try await setDraft(GroupEntityContract.newRoleRecipientSet, .string(" K7QX-2M "), in: group, as: kjetil)
         XCTAssertEqual(draft[DraftField.recipient], .string("K7QX-2M"))
         XCTAssertEqual(draft[DraftField.recipientResolved], .string(olaShown))
-        _ = try await setDraft(GroupEntityContract.newRoleRoleSet, .string("student"), in: group, as: kjetil)
+        _ = try await setDraft(GroupEntityContract.newRoleRoleSet, .string(TestRole.student), in: group, as: kjetil)
         _ = try await setDraft(
             GroupEntityContract.newRoleCohortSet, .object([DraftField.id: .string("MasterHAVEN26")]), in: group, as: kjetil
         )
         draft = try await setDraft(
             GroupEntityContract.newRoleValidUntilSet, .object([DraftField.value: .string("30.06.2027")]), in: group, as: kjetil
         )
-        XCTAssertEqual(draft[DraftField.selectedRole], .string("student"))
+        XCTAssertEqual(draft[DraftField.selectedRole], .string(TestRole.student))
         XCTAssertEqual(draft[DraftField.selectedCohort], .string("MasterHAVEN26"))
         XCTAssertEqual(rows(draft[DraftField.cohorts]).map { $0["id"] }, [.string("MasterHAVEN26")])
         XCTAssertEqual(draft[DraftField.validUntil], .string("30.06.2027"))
         XCTAssertEqual(draft[DraftField.preview], .string(
-            "Informasjonssystemer (Ifi, UiO) bekrefter at \(olaShown) er student i kullet MasterHAVEN26, "
+            "Informasjonssystemer (Ifi, UiO) bekrefter at \(olaShown) er \(TestRole.student) i kullet MasterHAVEN26, "
                 + "gyldig til 30.06.2027. Beviset kan trekkes tilbake."
         ))
         XCTAssertEqual(draft[DraftField.rule], .string(
@@ -245,11 +245,11 @@ extension GroupEntityCellTests {
         var petterSees = try await newRole(group, as: petter)
         XCTAssertEqual(petterSees, empty)
         _ = try await setDraft(GroupEntityContract.newRoleRecipientSet, .string("ukjent-kode"), in: group, as: petter)
-        _ = try await setDraft(GroupEntityContract.newRoleRoleSet, .string("researcher"), in: group, as: petter)
+        _ = try await setDraft(GroupEntityContract.newRoleRoleSet, .string(TestRole.researcher), in: group, as: petter)
         petterSees = try await newRole(group, as: petter)
         XCTAssertEqual(petterSees[DraftField.recipient], .string("ukjent-kode"))
         XCTAssertEqual(petterSees[DraftField.recipientResolved], .string("Fant ingen mottaker for denne referansen."))
-        XCTAssertEqual(petterSees[DraftField.selectedRole], .string("researcher"))
+        XCTAssertEqual(petterSees[DraftField.selectedRole], .string(TestRole.researcher))
         XCTAssertEqual(petterSees[DraftField.preview], .string(""), "no date, no preview")
         let kjetilStill = try await newRole(group, as: kjetil)
         XCTAssertEqual(kjetilStill, draft, "another owner's draft changed this one")
@@ -310,7 +310,7 @@ extension GroupEntityCellTests {
         )
         XCTAssertEqual(submitted.proposal.actionClass, OrganizationActionClass.roleIssue)
         XCTAssertEqual(submitted.proposal.proposer, try descriptor(kjetil))
-        XCTAssertTrue(submitted.summary.contains("student"), submitted.summary)
+        XCTAssertTrue(submitted.summary.contains(TestRole.student), submitted.summary)
         XCTAssertTrue(submitted.summary.contains("MasterHAVEN26"), submitted.summary)
         XCTAssertEqual(group.currentLog.records.map(\.status), [.pending])
         XCTAssertEqual(group.currentLog.events.last?.kind, GroupProposalEventKind.created)
@@ -339,7 +339,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(journal, .integer(2))
         let state = try await groupState(group, as: petter)
         let role = try XCTUnwrap(rows(state[GroupState.roles]).first)
-        XCTAssertEqual(role["detail"], .string("student · MasterHAVEN26 · gyldig til 30.06.2027 · gitt av kjetil"))
+        XCTAssertEqual(role["detail"], .string("\(TestRole.student) · MasterHAVEN26 · gyldig til 30.06.2027 · gitt av kjetil"))
         // The cohort the group has now given a role in is offered to all.
         let offered = try await newRole(group, as: petter)
         XCTAssertEqual(rows(offered[DraftField.cohorts]).map { $0["id"] }, [.string("MasterHAVEN26")])
@@ -369,7 +369,7 @@ extension GroupEntityCellTests {
                 try await group.set(
                     keypath: key,
                     value: .object([
-                        DraftField.id: .string("student"),
+                        DraftField.id: .string(TestRole.student),
                         DraftField.value: .string("x"),
                         Proposal.recipient: .string("x"),
                     ]),

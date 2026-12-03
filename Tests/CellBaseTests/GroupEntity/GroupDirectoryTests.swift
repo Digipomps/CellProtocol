@@ -279,7 +279,7 @@ final class GroupDirectoryTests: GroupDirectoryTestCase {
                 DirectoryField.anchorID: .string(anchor.id),
                 DirectoryField.contextID: .string("membership"),
                 DirectoryField.claimPath: .string("credentialSubject.role"),
-                DirectoryField.expectedValue: .string("student"),
+                DirectoryField.expectedValue: .string(TestRole.student),
             ],
         ]
         XCTAssertEqual(Set(payloads.keys), Set(GroupDirectoryContract.nodeOwnerWrites), "every write key is tried")

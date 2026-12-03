@@ -5,7 +5,7 @@
   "requester": "founder",
   "payload": {
     "kind": "role.issue",
-    "role": "student",
+    "role": "t6g1b8z5r2nd",
     "validUntil": "2027-06-30T00:00:00Z"
   },
   "expect": "refused",

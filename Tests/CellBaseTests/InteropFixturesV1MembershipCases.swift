@@ -28,6 +28,7 @@ extension InteropFixturesV1Tests {
         // Alice owns the group; Carol is moderator and nothing else.
         let moderated = try GovernancePolicy.ownerGroup(
             policyID: orgAnchorID, owners: [alice.descriptor], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
             validFrom: orgValidFrom, moderators: [carol.descriptor])
         cases.append(try record("org.policy.moderated", flow: flow, type: "GovernancePolicy",
             description: "Alice eier gruppa; Carol er moderator. Regelen membership: én moderator, eller eierne etter rolleregelen, kan godta og trekke medlemskap.",
@@ -39,9 +40,9 @@ extension InteropFixturesV1Tests {
         func membership(_ via: OrganizationRoleCredential.AdmissionRoute, serial: String) throws -> VCClaim {
             var credential = try OrganizationRoleCredential.unsigned(
                 organizationAnchorID: orgAnchorID, credentialType: "InteropGruppeRoleCredential",
-                custodian: custodian.descriptor, subject: bob.descriptor, role: OrganizationRoleCredential.memberRole,
+                custodian: custodian.descriptor, subject: bob.descriptor, role: TestRole.member.rawValue,
                 cohort: nil, validUntil: "2027-06-30", policyHash: try moderated.policyHash(),
-                issuedAt: rfc3339("2026-10-27T11:59:45Z"), admittedVia: via)
+                issuedAt: rfc3339("2026-10-27T11:59:45Z"), memberRoleID: TestRole.member.rawValue, admittedVia: via)
             credential.id = "cell:///identity/\(bob.uuid)/claims/0201E000-0000-4000-8000-00000000\(serial)"
             credential.proof.created = rfc3339("2026-10-27T11:59:45Z")
             credential.proof.signatureData = try custodian.sign(try unsignedClaimData(credential))
@@ -93,13 +94,13 @@ extension InteropFixturesV1Tests {
             label: "membership-admit", proposer: bob)
         cases.append(try bundleCase("org.bundle.membership-admit.moderator",
             "Carol godkjenner medlemskapet som moderator; regelen membership holder.",
-            ApprovalBundle(proposal: admit, approvals: [try approval(admit, by: carol, role: .moderator)])))
+            ApprovalBundle(proposal: admit, approvals: [try approval(admit, by: carol, role: TestRole.moderator)])))
 
         var role = try OrganizationRoleCredential.unsigned(
             organizationAnchorID: orgAnchorID, credentialType: "InteropGruppeRoleCredential",
-            custodian: custodian.descriptor, subject: bob.descriptor, role: "researcher",
+            custodian: custodian.descriptor, subject: bob.descriptor, role: TestRole.researcher,
             cohort: "MasterHAVEN26", validUntil: "2027-06-30", policyHash: try moderated.policyHash(),
-            issuedAt: rfc3339("2026-10-27T11:59:45Z"))
+            issuedAt: rfc3339("2026-10-27T11:59:45Z"), memberRoleID: TestRole.member.rawValue)
         role.id = "cell:///identity/\(bob.uuid)/claims/0201E000-0000-4000-8000-000000000103"
         let roleIssue = try orgProposal(under: moderated, actionClass: OrganizationActionClass.roleIssue,
             payloadHash: try OrganizationRoleCredential.payloadHash(of: role),
@@ -107,7 +108,7 @@ extension InteropFixturesV1Tests {
             label: "moderator-role-issue", proposer: carol)
         cases.append(try bundleCase("org.bundle.role-issue.moderator",
             "Carol prøver å gi rollen researcher som moderator. Bare eiere gir roller; avvises.",
-            ApprovalBundle(proposal: roleIssue, approvals: [try approval(roleIssue, by: carol, role: .moderator)])))
+            ApprovalBundle(proposal: roleIssue, approvals: [try approval(roleIssue, by: carol, role: TestRole.moderator)])))
 
         var list = OrganizationRoleStatusList(organizationAnchorID: orgAnchorID, issuerDID: issuerDID, sequence: 2,
             issuedAt: "2026-10-27T11:59:50Z", revokedCredentialIDs: [byNationalID.id])

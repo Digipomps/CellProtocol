@@ -60,6 +60,7 @@ extension InteropFixturesV1Tests {
             displayName: displayName,
             credentialType: "InteropLedgerRoleCredential",
             ownershipTemplateID: OwnershipAgreement.oneAlone.templateID,
+            ownerRoleID: TestRole.owner.rawValue,
             sealedAt: groupSealedAt,
             timeZoneID: "UTC",
             initialRoles: .open,

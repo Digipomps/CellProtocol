@@ -25,9 +25,9 @@ enum FixtureGroup {
     static let purposePrefix = "purpose://candidate.informasjonssystemer-gruppeentitet."
     static let timeZoneID = "Europe/Oslo"
     static let roles = GroupRoleCatalogue.closed([
-        GroupRole(id: "student", label: "Student"),
-        GroupRole(id: "researcher", label: "Forsker (researcher)"),
-        GroupRole(id: "supervisor", label: "Veileder (supervisor)"),
+        GroupRole(id: TestRole.student, label: "Student"),
+        GroupRole(id: TestRole.researcher, label: "Forsker (researcher)"),
+        GroupRole(id: TestRole.supervisor, label: "Veileder (supervisor)"),
     ])
 
     static let sealedAt = "2026-12-01T00:00:00Z"
@@ -119,6 +119,7 @@ class GroupEntityPureTestCase: XCTestCase {
             displayName: FixtureGroup.displayName,
             credentialType: FixtureGroup.credentialType,
             ownershipTemplateID: OwnershipAgreement.rolesOneGovernanceAll.templateID,
+            ownerRoleID: TestRole.owner.rawValue,
             sealedAt: FixtureGroup.sealedAt,
             timeZoneID: FixtureGroup.timeZoneID,
             initialRoles: FixtureGroup.roles,
@@ -151,6 +152,7 @@ class GroupEntityPureTestCase: XCTestCase {
             displayName: displayName,
             credentialType: "AnotherRoleCredential",
             ownershipTemplateID: OwnershipAgreement.oneAlone.templateID,
+            ownerRoleID: TestRole.owner.rawValue,
             sealedAt: FixtureGroup.sealedAt,
             timeZoneID: "UTC",
             initialRoles: .open,
@@ -189,6 +191,7 @@ class GroupEntityPureTestCase: XCTestCase {
             "custodianKey": descriptorJSON(definition.custodianKey),
             "cellOwnerKey": descriptorJSON(definition.cellOwnerKey),
             "ownershipTemplateID": definition.ownershipTemplateID,
+            "ownerRoleID": definition.ownerRoleID,
             "sealedAt": definition.sealedAt,
             "timeZoneID": definition.timeZoneID,
             "purposePrefix": definition.purposePrefix,

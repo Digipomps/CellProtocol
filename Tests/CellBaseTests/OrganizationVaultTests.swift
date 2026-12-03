@@ -51,7 +51,7 @@ final class OrganizationVaultTests: XCTestCase {
     func testVaultSignsOnlyApprovedRoleAndRefusesReplayAndTampering() async throws {
         let org = try await makeVault()
         let (proposal, credential) = try await org.proposeRole(
-            subject: try d(student), role: "researcher", cohort: "MasterHAVEN26",
+            subject: try d(student), role: TestRole.researcher, cohort: "MasterHAVEN26",
             validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         let bundle = try await approve(proposal, by: [kjetil])
         let signed = try await org.issueRole(credential: credential, bundle: bundle, now: t0)
@@ -64,22 +64,22 @@ final class OrganizationVaultTests: XCTestCase {
         await assertVault(.nonceAlreadyUsed) { try await org.issueRole(credential: credential, bundle: bundle, now: self.t0) }
 
         // Another role under an approval for this one.
-        let (proposal2, _) = try await org.proposeRole(subject: try d(student), role: "student", cohort: "MasterHAVEN26",
+        let (proposal2, _) = try await org.proposeRole(subject: try d(student), role: TestRole.student, cohort: "MasterHAVEN26",
             validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         var swapped = credential
-        swapped.credentialSubject[OrganizationRoleCredential.Field.role] = .string("supervisor")
+        swapped.credentialSubject[OrganizationRoleCredential.Field.role] = .string(TestRole.supervisor)
         let bundle2 = try await approve(proposal2, by: [kjetil])
         await assertVault(.payloadDoesNotMatchApprovedHash) { try await org.issueRole(credential: swapped, bundle: bundle2, now: self.t0) }
 
         // Proposer-written summary that differs from the payload.
-        var (proposal3, credential3) = try await org.proposeRole(subject: try d(student), role: "student", cohort: nil,
+        var (proposal3, credential3) = try await org.proposeRole(subject: try d(student), role: TestRole.student, cohort: nil,
             validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         proposal3.payloadSummary = "Ufarlig endring"
         let bundle3 = try await approve(proposal3, by: [kjetil])
         await assertVault(.summaryDoesNotMatchPayload) { try await org.issueRole(credential: credential3, bundle: bundle3, now: self.t0) }
 
         // An outsider's approval, and an expired proposal.
-        let (proposal4, credential4) = try await org.proposeRole(subject: try d(student), role: "student", cohort: nil,
+        let (proposal4, credential4) = try await org.proposeRole(subject: try d(student), role: TestRole.student, cohort: nil,
             validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         let bundle4 = try await approve(proposal4, by: [outsider])
         await assertVault(.refused(.approverNotMember(approver: outsider.uuid))) {
@@ -121,7 +121,7 @@ final class OrganizationVaultTests: XCTestCase {
     func testRoleOpensCellUntilRevokedAndStatusMirrorFailsClosedWhenStale() async throws {
         let org = try await makeVault()
         let issuerDID = try await org.issuerDID()
-        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: "researcher",
+        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: TestRole.researcher,
             cohort: "MasterHAVEN26", validUntil: "2099-06-30", proposer: try d(kjetil), now: Date())
         let signed = try await org.issueRole(credential: credential, bundle: try await approve(proposal, by: [kjetil]), now: Date())
         let firstListOptional = await org.statusList
@@ -134,7 +134,7 @@ final class OrganizationVaultTests: XCTestCase {
 
         // Wrong role in the statement.
         let wrongRole = ProvedClaimCondition(name: rig.contextID,
-            statement: "identity.claims.informasjonssystemer_researcher = \"supervisor\"",
+            statement: "identity.claims.informasjonssystemer_researcher = \"\(TestRole.supervisor)\"",
             requiredCredentialType: credentialType, subjectClaimPath: OrganizationRoleCredential.Field.role)
         state = await wrongRole.isMet(context: ConnectContext(source: nil, target: rig.target, identity: student))
         XCTAssertEqual(state, .unresolved)
@@ -163,7 +163,7 @@ final class OrganizationVaultTests: XCTestCase {
     func testIssuerNotTrustedOrExpiredRoleIsRefused() async throws {
         let org = try await makeVault()
         let issuerDID = try await org.issuerDID()
-        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: "researcher",
+        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: TestRole.researcher,
             cohort: "MasterHAVEN26", validUntil: "2020-01-01", proposer: try d(kjetil), now: Date())
         let expired = try await org.issueRole(credential: credential, bundle: try await approve(proposal, by: [kjetil]), now: Date())
         let expiredListOptional = await org.statusList
@@ -172,7 +172,7 @@ final class OrganizationVaultTests: XCTestCase {
         let expiredState = await rig.condition.isMet(context: ConnectContext(source: nil, target: rig.target, identity: student))
         XCTAssertEqual(expiredState, .unresolved, "validUntil inside credentialSubject is enforced")
 
-        let (p2, c2) = try await org.proposeRole(subject: try d(student), role: "researcher",
+        let (p2, c2) = try await org.proposeRole(subject: try d(student), role: TestRole.researcher,
             cohort: "MasterHAVEN26", validUntil: "2099-01-01", proposer: try d(kjetil), now: Date())
         let valid = try await org.issueRole(credential: c2, bundle: try await approve(p2, by: [kjetil]), now: Date())
         let untrusted = try await conditionRig(issuerDID: issuerDID, credential: valid, registerIssuer: false)
@@ -182,7 +182,7 @@ final class OrganizationVaultTests: XCTestCase {
 
     func testCredentialSurvivesJSONRoundTrip() async throws {
         let org = try await makeVault()
-        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: "student",
+        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: TestRole.student,
             cohort: "MasterHAVEN26", validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         let signed = try await org.issueRole(credential: credential, bundle: try await approve(proposal, by: [kjetil]), now: t0)
         let decoded = try JSONDecoder().decode(VCClaim.self, from: try JSONEncoder().encode(signed))
@@ -220,7 +220,7 @@ final class OrganizationVaultTests: XCTestCase {
             await CredentialStatusRegistry.shared.clear()
             let org = try await makeVault()
             let issuerDID = try await org.issuerDID()
-            let (proposal, unsigned) = try await org.proposeRole(subject: try d(student), role: "researcher",
+            let (proposal, unsigned) = try await org.proposeRole(subject: try d(student), role: TestRole.researcher,
                 cohort: "MasterHAVEN26", validUntil: scenario.credential == "expired" ? "2020-01-01" : "2099-06-30",
                 proposer: try d(kjetil), now: Date())
             var credential = try await org.issueRole(credential: unsigned, bundle: try await approve(proposal, by: [kjetil]), now: Date())
@@ -270,7 +270,7 @@ final class OrganizationVaultTests: XCTestCase {
     }
 
     private func conditionRig(issuerDID: String, credential: VCClaim, registerIssuer: Bool = true,
-                              expectedRole: String = "researcher") async throws -> ConditionRig {
+                              expectedRole: String = TestRole.researcher) async throws -> ConditionRig {
         CellBase.debugValidateAccessForEverything = false
         let resolver = MockCellResolver()
         CellBase.defaultCellResolver = resolver
@@ -333,7 +333,7 @@ final class OrganizationVaultTests: XCTestCase {
 
     private func policy(_ owners: [Identity], version: Int = 1, previous: Data? = nil) throws -> GovernancePolicy {
         try GovernancePolicy.ownerGroup(policyID: anchorID, version: version, previousPolicyHash: previous,
-            owners: try owners.map(d), agreement: .rolesOneGovernanceAll,
+            owners: try owners.map(d), agreement: .rolesOneGovernanceAll, ownerRoleID: TestRole.owner,
             validFrom: iso(Date(timeIntervalSince1970: 1_700_000_000)))
     }
 
@@ -356,7 +356,7 @@ final class OrganizationVaultTests: XCTestCase {
         var approvals: [OrganizationApproval] = []
         let at = ISO8601DateFormatter().date(from: proposal.createdAt) ?? t0
         for approver in approvers {
-            approvals.append(try await OrganizationApproval.signed(proposal: proposal, approver: approver, role: .owner, now: at))
+            approvals.append(try await OrganizationApproval.signed(proposal: proposal, approver: approver, role: TestRole.owner, now: at))
         }
         return ApprovalBundle(proposal: proposal, approvals: approvals)
     }

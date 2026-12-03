@@ -175,12 +175,13 @@ final class GovernancePolicyEvaluatorTests: XCTestCase {
     }
 
     func testSoleProprietorshipOwnerAlone() async throws {
-        let enk = GovernancePolicy.soleProprietorship(
+        let enk = try GovernancePolicy.soleProprietorship(
             policyID: "enk-1",
             owner: try IdentityLinkProtocolService.descriptor(for: ceo),
+            ownerRoleID: TestRole.owner,
             validFrom: iso(t0.addingTimeInterval(-86_400))
         )
-        let bundle = try await bundle(policy: enk, action: "anything.at.all", approvals: [(ceo, .owner)])
+        let bundle = try await bundle(policy: enk, action: "anything.at.all", approvals: [(ceo, TestRole.owner)])
         XCTAssertEqual(try GovernancePolicyEvaluator.evaluate(policy: enk, bundle: bundle, now: t0).ruleID, "signatur")
     }
 
@@ -247,6 +248,7 @@ final class GovernancePolicyEvaluatorTests: XCTestCase {
                 ),
             ],
             amendmentRuleID: "signatur",
+            ownerRoleID: .chair,
             validFrom: since
         )
     }

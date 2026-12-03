@@ -63,13 +63,13 @@ final class OrganizationVaultCellSigningTests: GroupVaultCellTestCase {
         XCTAssertEqual(proposed.proposal.proposer, try descriptor(founder))
         XCTAssertEqual(proposed.summary, proposed.proposal.payloadSummary)
         XCTAssertEqual(proposed.proposal.createdAt, "2026-12-02T12:00:00Z")
-        XCTAssertTrue(proposed.summary.contains("student"))
+        XCTAssertTrue(proposed.summary.contains(TestRole.student))
 
         // The payload bytes are what the proposal's hash is a hash of, also
         // after they have crossed the cell boundary and been decoded again.
         let credential = try JSONDecoder().decode(VCClaim.self, from: proposed.payloadJSON)
         XCTAssertEqual(try OrganizationRoleCredential.payloadHash(of: credential), proposed.proposal.payloadHash)
-        XCTAssertEqual(credential.credentialSubject[OrganizationRoleCredential.Field.role], .string("student"))
+        XCTAssertEqual(credential.credentialSubject[OrganizationRoleCredential.Field.role], .string(TestRole.student))
         XCTAssertEqual(credential.credentialSubject[OrganizationRoleCredential.Field.cohort], .string("2026"))
         XCTAssertTrue(credential.type.contains(group.definition.credentialType))
 
@@ -178,7 +178,7 @@ final class OrganizationVaultCellSigningTests: GroupVaultCellTestCase {
             return XCTFail("the ledger has no members")
         }
         XCTAssertEqual(member["uuid"], .string(founder.uuid))
-        XCTAssertEqual(member["roles"], .list([.string("owner")]))
+        XCTAssertEqual(member["roles"], .list([.string(TestRole.owner.rawValue)]))
 
         // The same bundle a second time is refused: the nonce is used.
         await assertVaultRefuses(.nonceAlreadyUsed, "replayed bundle") {
@@ -226,6 +226,7 @@ final class OrganizationVaultCellSigningTests: GroupVaultCellTestCase {
             previousPolicyHash: try current.policyHash(),
             owners: current.owners + [try descriptor(petter)],
             agreement: .rolesOneGovernanceAll,
+            ownerRoleID: current.ownerRoleID,
             validFrom: "2026-12-02T12:00:00Z"
         )
         let amendment = try await propose(try amendmentPayload(next: next, proposer: founder), in: cell, as: owner)
@@ -339,7 +340,7 @@ final class OrganizationVaultCellSigningTests: GroupVaultCellTestCase {
 
         // An owner's approval whose signature is someone else's.
         var forgedApproval = try await OrganizationApproval.signed(
-            proposal: proposed.proposal, approver: founder, role: .owner, now: clock.now
+            proposal: proposed.proposal, approver: founder, role: TestRole.owner, now: clock.now
         )
         let strangerSignature = try await stranger.sign(data: try forgedApproval.canonicalPayloadData())
         forgedApproval.signature = try XCTUnwrap(strangerSignature)

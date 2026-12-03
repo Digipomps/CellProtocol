@@ -1047,7 +1047,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
     func rolePayload(
         subject: Identity,
         proposer: Identity,
-        role: String = "student",
+        role: String = TestRole.student,
         cohort: String? = "2026",
         validUntil: String = "2027-06-30T00:00:00Z"
     ) throws -> Object {
@@ -1092,7 +1092,7 @@ class GroupVaultCellTestCase: GroupEntityPureTestCase {
             approvals.append(try await OrganizationApproval.signed(
                 proposal: proposal,
                 approver: approver,
-                role: .owner,
+                role: TestRole.owner,
                 decision: decision,
                 now: clock.now
             ))

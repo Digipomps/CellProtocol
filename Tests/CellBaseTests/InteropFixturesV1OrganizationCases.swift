@@ -53,7 +53,8 @@ extension InteropFixturesV1Tests {
         try GovernancePolicy.ownerGroup(
             policyID: orgAnchorID, version: version,
             previousPolicyHash: try previous?.policyHash(),
-            owners: owners.map(\.descriptor), agreement: agreement, validFrom: orgValidFrom)
+            owners: owners.map(\.descriptor), agreement: agreement, ownerRoleID: TestRole.owner,
+            validFrom: orgValidFrom)
     }
 
     static func orgProposal(
@@ -71,7 +72,7 @@ extension InteropFixturesV1Tests {
     static func orgApproval(_ proposal: OrganizationActionProposal, by party: Party, signedBy signer: Party? = nil) throws -> OrganizationApproval {
         var approval = OrganizationApproval(
             proposalHash: try proposal.proposalHash(), approver: party.descriptor,
-            role: .owner, decision: .approve, approvedAt: orgApprovedAt)
+            role: TestRole.owner, decision: .approve, approvedAt: orgApprovedAt)
         approval.signature = try (signer ?? party).sign(try approval.canonicalPayloadData())
         return approval
     }
@@ -102,6 +103,60 @@ extension InteropFixturesV1Tests {
             cases.append(try record(id, flow: flow, type: "GovernancePolicy", description: text,
                 value: policy, excluded: [], canonical: try policy.canonicalPayloadData(),
                 signer: nil, signature: nil, verdict: "valid",
+                related: ["policyHashBase64": try policy.policyHash().base64EncodedString()]))
+        }
+
+        // purpose role-node (iterasjon 6, I6-1 point 2): the policy says which
+        // role owns the group and which role a member holds, in ids that mean
+        // nothing. Verdict: `valid` or the GovernancePolicyValidationError
+        // case name, the same in every runtime.
+        let moderatedBase = try GovernancePolicy.ownerGroup(
+            policyID: orgAnchorID, owners: [alice.descriptor], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
+            validFrom: orgValidFrom, moderators: [carol.descriptor])
+        func moderatedVariant(_ change: (inout GovernancePolicy) -> Void) -> GovernancePolicy {
+            var policy = moderatedBase
+            change(&policy)
+            return policy
+        }
+        let wordRole = OrganizationRole(rawValue: "owner")
+        let validations: [(String, GovernancePolicy, String)] = [
+            ("sole-proprietorship", try GovernancePolicy.soleProprietorship(
+                policyID: orgAnchorID, owner: alice.descriptor, ownerRoleID: TestRole.owner, validFrom: orgValidFrom),
+             "Én eier, regelen * og ingen medlemsrolle: godtas. En *-regel dekker ikke membership.*."),
+            ("owners-without-members", v1, "Eiergruppe uten moderator og uten memberRoleID: godtas."),
+            ("moderated", moderatedBase, "Eier, moderator og medlemsrolle med id-er uten mening: godtas."),
+            ("member-is-owner", moderatedVariant { $0.memberRoleID = $0.ownerRoleID },
+             "memberRoleID er lik ownerRoleID: avvises."),
+            ("member-approves", moderatedVariant { $0.memberRoleID = TestRole.moderator },
+             "memberRoleID står i en RoleCount (moderatorklausulen): avvises; medlemsrollen gir aldri godkjenningsrett."),
+            ("owner-not-held", moderatedVariant { $0.ownerRoleID = OrganizationRole(rawValue: "x9k2m4p6r8tq") },
+             "ownerRoleID holdes ikke av noe medlem: avvises."),
+            ("owner-not-required", moderatedVariant { policy in
+                for index in policy.rules.indices where policy.rules[index].ruleID == policy.amendmentRuleID {
+                    policy.rules[index].anyOf = [ApprovalClause(requirements: [RoleCount(role: TestRole.moderator, minimum: 1)])]
+                }
+            }, "Regelen amendmentRuleID peker på krever ikke ownerRoleID: avvises."),
+            ("membership-without-member-role", moderatedVariant { $0.memberRoleID = nil },
+             "En regel dekker membership.* og policyen har ingen memberRoleID: avvises."),
+            ("amendment-rule-missing", moderatedVariant { $0.amendmentRuleID = "nowhere" },
+             "amendmentRuleID peker ikke på noen regel: avvises."),
+            ("role-id-word", GovernancePolicy(
+                policyID: orgAnchorID, version: 1,
+                members: [OrganizationMember(identity: alice.descriptor, roles: [wordRole], validFrom: orgValidFrom)],
+                rules: [SigningRule(ruleID: "signatur", anyOf: [ApprovalClause(requirements: [RoleCount(role: wordRole, minimum: 1)])],
+                                    actionClasses: ["*"])],
+                amendmentRuleID: "signatur", ownerRoleID: wordRole, validFrom: orgValidFrom),
+             "Rolle-id-en er ordet owner, ikke en id uten mening: avvises."),
+            ("role-id-non-ascii", moderatedVariant { $0.members[0].roles.append(OrganizationRole(rawValue: "q7f2k9m4x1t\u{00E5}")) },
+             "En rolle-id med en bokstav utenfor ASCII: avvises."),
+            ("role-id-padded", moderatedVariant { $0.memberRoleID = OrganizationRole(rawValue: " h4j9s2d7l3e") },
+             "En rolle-id med mellomrom foran, riktig lengde: avvises; ingenting trimmes."),
+        ]
+        for (name, policy, text) in validations {
+            cases.append(try record("org.policy-validate.\(name)", flow: flow, type: "GovernancePolicy", description: text,
+                value: policy, excluded: [], canonical: try policy.canonicalPayloadData(),
+                signer: nil, signature: nil, verdict: orgVerdict { try policy.validate() },
                 related: ["policyHashBase64": try policy.policyHash().base64EncodedString()]))
         }
 
@@ -142,9 +197,9 @@ extension InteropFixturesV1Tests {
         // Role credential the owners approve, and the organization key signs.
         var credential = try OrganizationRoleCredential.unsigned(
             organizationAnchorID: orgAnchorID, credentialType: "InteropGruppeRoleCredential",
-            custodian: custodian.descriptor, subject: bob.descriptor, role: "researcher",
+            custodian: custodian.descriptor, subject: bob.descriptor, role: TestRole.researcher,
             cohort: "MasterHAVEN26", validUntil: "2027-06-30", policyHash: try v1.policyHash(),
-            issuedAt: rfc3339("2026-10-27T11:59:45Z"))
+            issuedAt: rfc3339("2026-10-27T11:59:45Z"), memberRoleID: nil)
         credential.id = "cell:///identity/\(bob.uuid)/claims/0201E000-0000-4000-8000-000000000001"
         credential.proof.created = rfc3339("2026-10-27T11:59:45Z")
         let rolePayloadHash = try OrganizationRoleCredential.payloadHash(of: credential)
@@ -163,7 +218,7 @@ extension InteropFixturesV1Tests {
             ]))
 
         var tamperedRole = credential
-        tamperedRole.credentialSubject[OrganizationRoleCredential.Field.role] = .string("supervisor")
+        tamperedRole.credentialSubject[OrganizationRoleCredential.Field.role] = .string(TestRole.supervisor)
         let tamperedVerdict = await asyncVerdict { [tamperedRole] in try await tamperedRole.verify() }
         cases.append(try record("org.role.tampered", flow: flow, type: "VCClaim",
             description: "Rollen er endret til supervisor etter signering.",

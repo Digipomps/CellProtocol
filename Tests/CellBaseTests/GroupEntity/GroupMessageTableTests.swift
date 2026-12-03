@@ -244,12 +244,12 @@ final class GroupMessageTableTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let closed = GroupRoleCatalogue.closed([
-            GroupRole(id: "student", label: "Student"),
-            GroupRole(id: "researcher", label: "Forsker (researcher)"),
+            GroupRole(id: TestRole.student, label: "Student"),
+            GroupRole(id: TestRole.researcher, label: "Forsker (researcher)"),
         ])
         XCTAssertEqual(
             String(decoding: try encoder.encode(closed), as: UTF8.self),
-            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"student\",\"label\":\"Student\"},{\"id\":\"researcher\",\"label\":\"Forsker (researcher)\"}]}"
+            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"\(TestRole.student)\",\"label\":\"Student\"},{\"id\":\"\(TestRole.researcher)\",\"label\":\"Forsker (researcher)\"}]}"
         )
         XCTAssertEqual(String(decoding: try encoder.encode(GroupRoleCatalogue.open), as: UTF8.self), "{\"mode\":\"open\"}")
         XCTAssertEqual(try JSONDecoder().decode(GroupRoleCatalogue.self, from: try encoder.encode(closed)), closed)
@@ -264,7 +264,9 @@ final class GroupMessageTableTests: XCTestCase {
             "{\"mode\":\"open\",\"roles\":[]}",
             "{\"mode\":\"anything\"}",
             "{\"roles\":[]}",
-            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"a\",\"label\":\"B\"}]}",
+            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"\(TestRole.student)\",\"label\":\"A\"},{\"id\":\"\(TestRole.student)\",\"label\":\"B\"}]}",
+            // A role id that is a word, not a `GroupIdentifier`.
+            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"student\",\"label\":\"Student\"}]}",
             "{\"mode\":\"closed\",\"roles\":[{\"id\":\"a\"}]}",
             "\"open\"",
         ] {
@@ -273,28 +275,32 @@ final class GroupMessageTableTests: XCTestCase {
     }
 
     func testRoleCatalogueValidates() {
-        let closed = GroupRoleCatalogue.closed([GroupRole(id: "student", label: "Student")])
+        let closed = GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, label: "Student")])
         XCTAssertNoThrow(try closed.validate())
         XCTAssertNoThrow(try GroupRoleCatalogue.open.validate())
         XCTAssertNoThrow(try GroupRoleCatalogue.closed([]).validate())
-        XCTAssertTrue(closed.allows("student"))
+        XCTAssertTrue(closed.allows(TestRole.student))
         XCTAssertFalse(closed.allows("Student"), "ids are compared as they are")
-        XCTAssertFalse(closed.allows("moderator"))
-        XCTAssertFalse(GroupRoleCatalogue.closed([]).allows("student"))
-        XCTAssertTrue(GroupRoleCatalogue.open.allows("moderator"))
+        XCTAssertFalse(closed.allows(TestRole.moderator.rawValue))
+        XCTAssertFalse(GroupRoleCatalogue.closed([]).allows(TestRole.student))
+        XCTAssertTrue(GroupRoleCatalogue.open.allows(TestRole.moderator.rawValue))
         XCTAssertFalse(GroupRoleCatalogue.open.allows(""))
-        XCTAssertFalse(GroupRoleCatalogue.open.allows(" moderator"))
-        XCTAssertFalse(GroupRoleCatalogue.open.allows("mod\nerator"))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows(" " + TestRole.moderator.rawValue))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows(TestRole.moderator.rawValue + " "), "nothing is trimmed")
+        XCTAssertFalse(GroupRoleCatalogue.open.allows("m8c3v6\nn2p5wb"))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows("moderator"), "a word is not a role id")
+        XCTAssertFalse(GroupRoleCatalogue.open.allows("M8C3V6N2P5WB"), "upper case is not in the alphabet")
 
         let bad: [[GroupRole]] = [
-            [GroupRole(id: "a", label: "A"), GroupRole(id: "a", label: "Again")],
+            [GroupRole(id: TestRole.student, label: "A"), GroupRole(id: TestRole.student, label: "Again")],
             [GroupRole(id: "", label: "A")],
-            [GroupRole(id: "a ", label: "A")],
-            [GroupRole(id: String(repeating: "a", count: 65), label: "A")],
-            [GroupRole(id: "a", label: "")],
-            [GroupRole(id: "a", label: String(repeating: "A", count: 121))],
-            [GroupRole(id: "a", label: "A\u{202E}")],
-            (0...GroupRoleCatalogue.maximumRoles).map { GroupRole(id: "role-\($0)", label: "Role \($0)") },
+            [GroupRole(id: TestRole.student + " ", label: "A")],
+            [GroupRole(id: "a", label: "A")],
+            [GroupRole(id: String(repeating: "a", count: GroupIdentifier.length + 1), label: "A")],
+            [GroupRole(id: TestRole.student, label: "")],
+            [GroupRole(id: TestRole.student, label: String(repeating: "A", count: 121))],
+            [GroupRole(id: TestRole.student, label: "A\u{202E}")],
+            (0...GroupRoleCatalogue.maximumRoles).map { GroupRole(id: String(format: "role-%07d", $0), label: "Role \($0)") },
         ]
         for roles in bad {
             XCTAssertThrowsError(try GroupRoleCatalogue.closed(roles).validate()) { error in

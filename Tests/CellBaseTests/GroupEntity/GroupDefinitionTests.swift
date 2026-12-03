@@ -34,6 +34,7 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             policyID: definition.anchor.id,
             owners: definition.founders,
             agreement: .rolesOneGovernanceAll,
+            ownerRoleID: OrganizationRole(rawValue: definition.ownerRoleID),
             validFrom: definition.sealedAt
         )
         let byHand = OrganizationGenesisSeal(
@@ -86,6 +87,8 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         XCTAssertNotEqual(try hash { $0.custodianKey = replacementKey }, expected)
         XCTAssertNotEqual(try hash { $0.founders = [definition.founders[0]] }, expected)
         XCTAssertNotEqual(try hash { $0.ownershipTemplateID = OwnershipAgreement.allTwo.templateID }, expected)
+        // The owner role is in policy v1, and so in the seal.
+        XCTAssertNotEqual(try hash { $0.ownerRoleID = TestRole.moderator.rawValue }, expected)
         XCTAssertNotEqual(try hash { $0.sealedAt = "2026-12-02T00:00:00Z" }, expected)
         XCTAssertNotEqual(try hash { $0.anchor = try GroupAnchor(validating: "entity:another-group") }, expected)
         XCTAssertNotEqual(try hash { $0.displayName = "Another name" }, expected)
@@ -164,11 +167,11 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         try assertRefused(.unknownKey("names.directory"), withThirdName)
 
         var withCatalogueExtra = good
-        withCatalogueExtra["initialRoles"] = ["mode": "open", "default": "student"]
+        withCatalogueExtra["initialRoles"] = ["mode": "open", "default": TestRole.student]
         try assertRefused(.unknownKey("initialRoles.default"), withCatalogueExtra)
 
         var withRoleExtra = good
-        withRoleExtra["initialRoles"] = ["mode": "closed", "roles": [["id": "student", "label": "Student", "grants": "all"]]] as [String: Any]
+        withRoleExtra["initialRoles"] = ["mode": "closed", "roles": [["id": TestRole.student, "label": "Student", "grants": "all"]]] as [String: Any]
         try assertRefused(.unknownKey("initialRoles.roles.grants"), withRoleExtra)
     }
 
@@ -263,10 +266,10 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             ["mode": "anything"],
             ["mode": "closed"],
             ["mode": "open", "roles": [[String: Any]]()],
-            ["mode": "closed", "roles": [["id": "student", "label": "A"], ["id": "student", "label": "B"]]],
+            ["mode": "closed", "roles": [["id": TestRole.student, "label": "A"], ["id": TestRole.student, "label": "B"]]],
             ["mode": "closed", "roles": [["id": "", "label": "A"]]],
             ["mode": "closed", "roles": [["id": " student", "label": "A"]]],
-            ["mode": "closed", "roles": [["id": "student", "label": " "]]],
+            ["mode": "closed", "roles": [["id": TestRole.student, "label": " "]]],
         ] {
             var bad = good
             bad["initialRoles"] = catalogue
@@ -360,17 +363,23 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             verdict { $0.founders[0].uuid = marked("u", scalars: GroupDefinition.maximumKeyUUIDLength + 1) },
             .invalidKeyDescriptor(field: "founders"))
 
-        // Roles: the id under an open catalogue, the id and label in a closed one.
-        XCTAssertTrue(GroupRoleCatalogue.open.allows(marked("a", scalars: GroupRoleCatalogue.maximumIDLength)))
-        XCTAssertFalse(GroupRoleCatalogue.open.allows(marked("a", scalars: GroupRoleCatalogue.maximumIDLength + 1)))
+        // Roles: the id is a `GroupIdentifier`, exactly its length in ASCII;
+        // the label in a closed catalogue is bounded in scalars.
+        XCTAssertEqual(GroupRoleCatalogue.maximumIDLength, GroupIdentifier.length)
+        XCTAssertTrue(GroupRoleCatalogue.open.allows(String(repeating: "a", count: GroupIdentifier.length)))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows(String(repeating: "a", count: GroupIdentifier.length - 1)))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows(String(repeating: "a", count: GroupIdentifier.length + 1)))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows(marked("a", scalars: GroupIdentifier.length)))
         XCTAssertFalse(GroupRoleCatalogue.open.allows(marked("a", scalars: 100_000)))
-        XCTAssertNil(verdict { $0.initialRoles = .closed([GroupRole(id: "a", label: marked("L", scalars: GroupRoleCatalogue.maximumLabelLength))]) })
+        XCTAssertNil(verdict { $0.initialRoles = .closed([GroupRole(id: TestRole.student, label: marked("L", scalars: GroupRoleCatalogue.maximumLabelLength))]) })
         XCTAssertEqual(
-            verdict { $0.initialRoles = .closed([GroupRole(id: "a", label: marked("L", scalars: GroupRoleCatalogue.maximumLabelLength + 1))]) },
+            verdict { $0.initialRoles = .closed([GroupRole(id: TestRole.student, label: marked("L", scalars: GroupRoleCatalogue.maximumLabelLength + 1))]) },
             .invalidRoleCatalogue)
         XCTAssertEqual(
             verdict { $0.initialRoles = .closed([GroupRole(id: marked("a", scalars: GroupRoleCatalogue.maximumIDLength + 1), label: "L")]) },
             .invalidRoleCatalogue)
+        XCTAssertEqual(verdict { $0.ownerRoleID = "owner" }, .invalidOwnerRoleID)
+        XCTAssertEqual(verdict { $0.ownerRoleID = marked("a", scalars: GroupIdentifier.length) }, .invalidOwnerRoleID)
 
         // What is accepted is bounded in bytes: four per scalar at most.
         let longest = try GroupDefinition(validating: {
@@ -410,7 +419,9 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         XCTAssertEqual(verdict("Group \u{E000}"), .invalidDisplayName, "private use")
         XCTAssertNil(verdict("Group \u{1FAE8}"))
         XCTAssertFalse(GroupRoleCatalogue.open.allows("role-\u{1FADC}"))
-        XCTAssertTrue(GroupRoleCatalogue.open.allows("role-\u{1FAE8}"))
+        // A role id is ASCII: a character every runtime knows is refused too.
+        XCTAssertFalse(GroupRoleCatalogue.open.allows("role-\u{1FAE8}"))
+        XCTAssertFalse(GroupRoleCatalogue.open.allows("r\u{00F8}lle-abcdef"))
 
         // A joiner inside a word is how some scripts are written. In a name
         // and a label it is let through; in an identifier it is not.
@@ -422,9 +433,9 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             XCTAssertEqual(verdict(misplaced), .invalidDisplayName, misplaced.debugDescription)
         }
         XCTAssertFalse(GroupRoleCatalogue.open.allows("stu\u{200C}dent"))
-        XCTAssertNoThrow(try GroupRoleCatalogue.closed([GroupRole(id: "a", label: persian)]).validate())
-        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: "a\u{200D}b", label: "A")]).validate())
-        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: "a", label: "A\u{3164}")]).validate())
+        XCTAssertNoThrow(try GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, label: persian)]).validate())
+        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: "t6g1b8\u{200D}z5r2n", label: "A")]).validate())
+        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, label: "A\u{3164}")]).validate())
         var withJoinerInType = definition.draft
         withJoinerInType.credentialType = "Role\u{200D}Credential"
         assertRefused(.invalidCredentialType, withJoinerInType)
@@ -727,6 +738,7 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             ("displayName", { $0.displayName = "Another name" }),
             ("credentialType", { $0.credentialType = "OtherCredential" }),
             ("template", { $0.ownershipTemplateID = OwnershipAgreement.allTwo.templateID }),
+            ("ownerRoleID", { $0.ownerRoleID = TestRole.moderator.rawValue }),
             ("sealedAt", { $0.sealedAt = "2026-12-02T00:00:00Z" }),
             ("timeZone", { $0.timeZoneID = "UTC" }),
             ("purposePrefix", { $0.purposePrefix = "purpose://other." }),

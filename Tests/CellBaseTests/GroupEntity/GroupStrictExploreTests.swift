@@ -111,7 +111,7 @@ final class GroupStrictExploreTests: GroupDirectoryTestCase {
         // The wrapper keys a surface sends: a new role built field by field.
         for (key, value) in [
             (GroupEntityContract.roleNew, ValueType.object([:])),
-            (GroupEntityContract.newRoleRoleSet, .string("student")),
+            (GroupEntityContract.newRoleRoleSet, .string(TestRole.student)),
             (GroupEntityContract.newRoleValidUntilSet, .string("30.06.2027")),
             (GroupEntityContract.newRoleCancel, .object([:])),
         ] {
@@ -205,7 +205,7 @@ final class GroupStrictExploreTests: GroupDirectoryTestCase {
             DirectoryField.anchorID: .string(anchor.id),
             DirectoryField.contextID: .string("strict-membership"),
             DirectoryField.claimPath: .string("credentialSubject.role"),
-            DirectoryField.expectedValue: .string("student"),
+            DirectoryField.expectedValue: .string(TestRole.student),
         ], as: nodeOwner)
         XCTAssertEqual(listed[DirectoryField.issuerDID], .string(try declared.definition.issuerDID()))
         // create.* answer, with creation closed, with the directory's code.

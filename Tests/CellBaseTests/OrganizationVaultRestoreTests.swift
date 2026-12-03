@@ -36,7 +36,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
 
     func testRestoredVaultRemembersRolesSequencePolicyAndNonces() async throws {
         let org = try await makeVault()
-        let (signed, roleBundle) = try await issue(on: org, role: "researcher")
+        let (signed, roleBundle) = try await issue(on: org, role: TestRole.researcher)
         let (revocation, list) = try await org.proposeRevocation(credentialIDs: [signed.id], proposer: try d(kjetil), now: t0)
         let published = try await org.revoke(list: list, bundle: try await approve(revocation, by: [kjetil]), now: t0)
         let current = await org.policy
@@ -63,7 +63,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
         XCTAssertEqual(Array(issued.keys), [signed.id])
 
         // The bundle that issued the role cannot be used again after a restart.
-        let (_, credentialAgain) = try await org.proposeRole(subject: try d(student), role: "researcher",
+        let (_, credentialAgain) = try await org.proposeRole(subject: try d(student), role: TestRole.researcher,
             cohort: "MasterHAVEN26", validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         await assertVault(.nonceAlreadyUsed) {
             try await restored.issueRole(credential: credentialAgain, bundle: roleBundle, now: self.t0)
@@ -71,7 +71,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
 
         // The restored vault goes on from where it was: sequence 3, and what it
         // signs next restores again.
-        let (second, _) = try await issue(on: restored, role: "student")
+        let (second, _) = try await issue(on: restored, role: TestRole.student)
         let (revocation2, list2) = try await restored.proposeRevocation(credentialIDs: [second.id], proposer: try d(kjetil), now: t0)
         XCTAssertEqual(list2.sequence, 3)
         XCTAssertEqual(Set(list2.revokedCredentialIDs), [signed.id, second.id])
@@ -94,7 +94,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
 
     func testSnapshotIsTiedToTheExpectedOrganization() async throws {
         let org = try await makeVault()
-        _ = try await issue(on: org, role: "researcher")
+        _ = try await issue(on: org, role: TestRole.researcher)
         let good = await org.snapshot()
 
         // Another key than the sealed custodian key.
@@ -124,8 +124,8 @@ final class OrganizationVaultRestoreTests: XCTestCase {
 
     func testJournalMustBeBackedByTheOwnersApprovals() async throws {
         let org = try await makeVault()
-        let (first, _) = try await issue(on: org, role: "researcher")
-        _ = try await issue(on: org, role: "student")
+        let (first, _) = try await issue(on: org, role: TestRole.researcher)
+        _ = try await issue(on: org, role: TestRole.student)
         let (revocation, list) = try await org.proposeRevocation(credentialIDs: [first.id], proposer: try d(kjetil), now: t0)
         _ = try await org.revoke(list: list, bundle: try await approve(revocation, by: [kjetil]), now: t0)
         let good = try copy(await org.snapshot())
@@ -234,8 +234,8 @@ final class OrganizationVaultRestoreTests: XCTestCase {
 
     func testStatusListAndCredentialsMustBeTheOnesTheJournalRecords() async throws {
         let org = try await makeVault()
-        let (first, _) = try await issue(on: org, role: "researcher")
-        let (second, _) = try await issue(on: org, role: "student")
+        let (first, _) = try await issue(on: org, role: TestRole.researcher)
+        let (second, _) = try await issue(on: org, role: TestRole.student)
         let genesisList = await org.statusList
         let (revocation, list) = try await org.proposeRevocation(credentialIDs: [first.id], proposer: try d(kjetil), now: t0)
         _ = try await org.revoke(list: list, bundle: try await approve(revocation, by: [kjetil]), now: t0)
@@ -280,7 +280,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
         dropped.issued.removeLast()
         await assertRefused(.credentialsDoNotMatchJournal, dropped)
         var edited = try copy(good)
-        edited.issued[0].credentialSubject[OrganizationRoleCredential.Field.role] = .string("supervisor")
+        edited.issued[0].credentialSubject[OrganizationRoleCredential.Field.role] = .string(TestRole.supervisor)
         await assertRefused(.credentialsDoNotMatchJournal, edited)
         var doubled = good
         doubled.issued.append(good.issued[0])
@@ -310,7 +310,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
         let amendment = try await org.proposeAmendment(next: v2, proposer: try d(kjetil), now: t0)
         try await org.amend(to: v2, bundle: try await approve(amendment, by: [kjetil]), now: t0)
         let afterAmend = try copy(await org.snapshot())
-        _ = try await issue(on: org, role: "researcher")
+        _ = try await issue(on: org, role: TestRole.researcher)
         let good = try copy(await org.snapshot())
         _ = try await restore(good)
 
@@ -395,16 +395,16 @@ final class OrganizationVaultRestoreTests: XCTestCase {
     func testVaultSignsOnlyCredentialsItCanRestore() async throws {
         let org = try await makeVault()
         let current = await org.policy
-        let (proposal, _) = try await org.proposeRole(subject: try d(student), role: "researcher",
+        let (proposal, _) = try await org.proposeRole(subject: try d(student), role: TestRole.researcher,
             cohort: "MasterHAVEN26", validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         let otherType = try OrganizationRoleCredential.unsigned(
             organizationAnchorID: anchorID, credentialType: "AnotherRoleCredential", custodian: try d(custodianIdentity),
-            subject: try d(student), role: "researcher", cohort: "MasterHAVEN26", validUntil: "2027-06-30",
-            policyHash: try current.policyHash(), issuedAt: t0)
+            subject: try d(student), role: TestRole.researcher, cohort: "MasterHAVEN26", validUntil: "2027-06-30",
+            policyHash: try current.policyHash(), issuedAt: t0, memberRoleID: nil)
         let otherPolicy = try OrganizationRoleCredential.unsigned(
             organizationAnchorID: anchorID, credentialType: credentialType, custodian: try d(custodianIdentity),
-            subject: try d(student), role: "researcher", cohort: "MasterHAVEN26", validUntil: "2027-06-30",
-            policyHash: Data("another policy".utf8), issuedAt: t0)
+            subject: try d(student), role: TestRole.researcher, cohort: "MasterHAVEN26", validUntil: "2027-06-30",
+            policyHash: Data("another policy".utf8), issuedAt: t0, memberRoleID: nil)
         for credential in [otherType, otherPolicy] {
             // The owners approve exactly this credential; the vault still refuses.
             var approved = proposal
@@ -423,7 +423,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
 
     func testCredentialIDIsSignedOnlyOnce() async throws {
         let org = try await makeVault()
-        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: "researcher",
+        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: TestRole.researcher,
             cohort: "MasterHAVEN26", validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         let signed = try await org.issueRole(credential: credential, bundle: try await approve(proposal, by: [kjetil]), now: t0)
         // The credential handed in stays unsigned, and what the vault hands
@@ -447,10 +447,10 @@ final class OrganizationVaultRestoreTests: XCTestCase {
     func testVaultSignsOneThingAtATime() async throws {
         let gate = Gate()
         let org = try await makeVault(custodian: GatedCustodian(inner: custodian(), gate: gate))
-        let (first, _) = try await issue(on: org, role: "researcher")
+        let (first, _) = try await issue(on: org, role: TestRole.researcher)
         let (revocation, list) = try await org.proposeRevocation(credentialIDs: [first.id], proposer: try d(kjetil), now: t0)
         let revocationBundle = try await approve(revocation, by: [kjetil])
-        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: "student",
+        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: TestRole.student,
             cohort: "MasterHAVEN26", validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         let roleBundle = try await approve(proposal, by: [kjetil])
 
@@ -487,7 +487,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
         let org = try await makeVault(store: { try stored.put($0) })
         XCTAssertEqual(stored.all.count, 1, "the genesis state is stored")
 
-        let (signed, _) = try await issue(on: org, role: "researcher")
+        let (signed, _) = try await issue(on: org, role: TestRole.researcher)
         XCTAssertEqual(stored.all.count, 2)
         XCTAssertEqual(stored.all.last?.issued.map(\.id), [signed.id])
 
@@ -500,10 +500,10 @@ final class OrganizationVaultRestoreTests: XCTestCase {
     func testVaultThatCannotStoreSignsNothingMore() async throws {
         let stored = StoredSnapshots()
         let org = try await makeVault(store: { try stored.put($0) })
-        let (first, _) = try await issue(on: org, role: "researcher")
+        let (first, _) = try await issue(on: org, role: TestRole.researcher)
 
         stored.failing = true
-        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: "student",
+        let (proposal, credential) = try await org.proposeRole(subject: try d(student), role: TestRole.student,
             cohort: "MasterHAVEN26", validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         let bundle = try await approve(proposal, by: [kjetil])
         do {
@@ -554,7 +554,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
 
     private func policy(_ owners: [Identity], version: Int = 1, previous: Data? = nil) throws -> GovernancePolicy {
         try GovernancePolicy.ownerGroup(policyID: anchorID, version: version, previousPolicyHash: previous,
-            owners: try owners.map(d), agreement: .rolesOneGovernanceAll,
+            owners: try owners.map(d), agreement: .rolesOneGovernanceAll, ownerRoleID: TestRole.owner,
             validFrom: IdentityLinkProtocolService.iso8601(Date(timeIntervalSince1970: 1_700_000_000)))
     }
 
@@ -615,7 +615,7 @@ final class OrganizationVaultRestoreTests: XCTestCase {
     private func approve(_ proposal: OrganizationActionProposal, by approvers: [Identity]) async throws -> ApprovalBundle {
         var approvals: [OrganizationApproval] = []
         for approver in approvers {
-            approvals.append(try await OrganizationApproval.signed(proposal: proposal, approver: approver, role: .owner, now: t0))
+            approvals.append(try await OrganizationApproval.signed(proposal: proposal, approver: approver, role: TestRole.owner, now: t0))
         }
         return ApprovalBundle(proposal: proposal, approvals: approvals)
     }

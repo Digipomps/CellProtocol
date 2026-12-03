@@ -32,7 +32,7 @@ extension GroupEntityCellTests {
 
     /// Creates a role proposal for `subject` and has `approver` approve it.
     /// Returns the id of the credential the vault signed.
-    private func issueThroughGroup(_ stage: GroupStage, to subject: Identity, role: String = "student") async throws -> String {
+    private func issueThroughGroup(_ stage: GroupStage, to subject: Identity, role: String = TestRole.student) async throws -> String {
         let created = try await createProposal(try roleRequest(subject: subject, role: role), in: stage.group, as: stage.founder)
         let decided = try await decide(created, in: stage.group, as: stage.founder)
         XCTAssertEqual(decided[Proposal.status], .string("signed"))
@@ -59,7 +59,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(created.proposal.actionClass, OrganizationActionClass.roleIssue)
         XCTAssertEqual(created.proposal.organizationAnchorID, stage.definition.anchor.id)
         XCTAssertEqual(created.summary, created.proposal.payloadSummary)
-        XCTAssertTrue(created.summary.contains("student"))
+        XCTAssertTrue(created.summary.contains(TestRole.student))
         XCTAssertEqual(created.rule, .string(OwnershipAgreement.rolesRuleID))
         XCTAssertEqual(created.expiresAt, "2026-12-09T12:00:00Z")
         var journal = try await vaultJournalCount(stage)
@@ -122,7 +122,7 @@ extension GroupEntityCellTests {
             return XCTFail("the ledger carries no credential bytes")
         }
         let credential = try JSONDecoder().decode(VCClaim.self, from: credentialJSON)
-        XCTAssertEqual(credential.credentialSubject[OrganizationRoleCredential.Field.role], .string("student"))
+        XCTAssertEqual(credential.credentialSubject[OrganizationRoleCredential.Field.role], .string(TestRole.student))
         XCTAssertEqual(try OrganizationRoleCredential.payloadHash(of: credential), created.proposal.payloadHash)
         let entries = rows(ledger[Ledger.journal])
         XCTAssertEqual(entries.count, 2)
@@ -166,7 +166,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(role["id"], .string(credentialID))
         XCTAssertEqual(role["status"], .string("aktiv"))
         XCTAssertEqual(role["revocable"], .bool(true))
-        XCTAssertEqual(role["detail"], .string("student · 2026 · gyldig til 30.06.2027 · gitt av kjetil"))
+        XCTAssertEqual(role["detail"], .string("\(TestRole.student) · 2026 · gyldig til 30.06.2027 · gitt av kjetil"))
         let told = rows(state[GroupState.journal]).compactMap { row -> String? in
             if case .string(let what)? = row["what"] { return what }
             return nil
@@ -272,7 +272,7 @@ extension GroupEntityCellTests {
         try await requestStop(on: stage.vault, as: stage.nodeOwner, reason: "Stoppet av drift etter varsel fra eierne.")
 
         // The owner can neither propose nor decide.
-        let roleValue = ValueType.object(try roleRequest(subject: student, role: "researcher"))
+        let roleValue = ValueType.object(try roleRequest(subject: student, role: TestRole.researcher))
         await assertGroupError(.stopped, "proposal.create on a stopped group") {
             try await group.set(keypath: GroupEntityContract.proposalCreate, value: roleValue, requester: founder)
         }
@@ -564,7 +564,7 @@ extension GroupEntityCellTests {
         let (kjetil, petter) = (stage.founders[0], stage.founders[1])
         let student = await identity("student:ada", displayName: "Ada")
         let created = try await createProposal(try roleRequest(subject: student), in: group, as: kjetil)
-        let other = try await createProposal(try roleRequest(subject: student, role: "researcher"), in: group, as: kjetil)
+        let other = try await createProposal(try roleRequest(subject: student, role: TestRole.researcher), in: group, as: kjetil)
 
         // `outstanding`: kjetil holds a nonce for approving this proposal,
         // and the evidence is held to it. Without one the answer would be
@@ -777,7 +777,7 @@ extension GroupEntityCellTests {
 
         // The policy moves. A role proposed under v1 is over when v2 is in
         // force, whoever has or has not approved it.
-        let underV1 = try await createProposal(try roleRequest(subject: ola, role: "researcher"), in: group, as: founder)
+        let underV1 = try await createProposal(try roleRequest(subject: ola, role: TestRole.researcher), in: group, as: founder)
         let amendment = try await createProposal(amendRequest(templateID: "one-alone"), in: group, as: founder)
         let adopted = try await decide(amendment, in: group, as: founder)
         XCTAssertEqual(adopted[Proposal.status], .string("signed"))
@@ -796,7 +796,7 @@ extension GroupEntityCellTests {
         ])
 
         // Time runs out. A proposal lives seven days.
-        let late = try await createProposal(try roleRequest(subject: ola, role: "supervisor"), in: group, as: founder)
+        let late = try await createProposal(try roleRequest(subject: ola, role: TestRole.supervisor), in: group, as: founder)
         clock.now = FixtureGroup.duringGenesis.addingTimeInterval(7 * 86_400 + 1)
         state = try await groupState(group, as: founder)
         XCTAssertEqual(state[GroupState.hasProposals], .bool(false))
@@ -813,7 +813,7 @@ extension GroupEntityCellTests {
         XCTAssertTrue(group.currentLog.isIntact())
         XCTAssertEqual(group.currentLog.events.filter { $0.kind == GroupProposalEventKind.expired }.count, 3)
         // The expiries reach storage with the next mutation.
-        let next = try await createProposal(try roleRequest(subject: ada, role: "researcher"), in: group, as: founder)
+        let next = try await createProposal(try roleRequest(subject: ada, role: TestRole.researcher), in: group, as: founder)
         let awaited2 = try await storedLog(of: group)
         XCTAssertEqual(awaited2, group.currentLog)
         XCTAssertEqual(try record(group, next).status, .pending)
@@ -971,7 +971,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(state[GroupState.phase], .string("refused"))
         XCTAssertEqual(state[GroupState.refusal], .string(GroupEntityRefusal.vaultBehindGroupLog.rawValue))
 
-        let roleValue = ValueType.object(try roleRequest(subject: student, role: "researcher"))
+        let roleValue = ValueType.object(try roleRequest(subject: student, role: TestRole.researcher))
         await assertGroupError(.notReady(.vaultBehindGroupLog), "a proposal on a group whose vault is behind") {
             try await restarted.group.set(keypath: GroupEntityContract.proposalCreate, value: roleValue, requester: founder)
         }

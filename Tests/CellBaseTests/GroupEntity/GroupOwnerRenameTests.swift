@@ -106,7 +106,7 @@ final class GroupOwnerRenameTests: GroupEntityCellTestCase {
         var approval = OrganizationApproval(
             proposalHash: created.proposalHash,
             approver: issued.approver,
-            role: .owner,
+            role: TestRole.owner,
             decision: .approve,
             approvedAt: IdentityLinkProtocolService.iso8601(clock.now),
             freshAuthEvidence: evidence(challenge: issued.challenge, approver: founder))

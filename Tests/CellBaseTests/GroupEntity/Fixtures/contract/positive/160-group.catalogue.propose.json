@@ -7,19 +7,19 @@
     "mode": "closed",
     "roles": [
       {
-        "id": "student",
+        "id": "t6g1b8z5r2nd",
         "label": "Student"
       },
       {
-        "id": "researcher",
+        "id": "y3w7e1u9i4of",
         "label": "Forsker (researcher)"
       },
       {
-        "id": "supervisor",
+        "id": "p2a6s9d4f8gh",
         "label": "Veileder (supervisor)"
       },
       {
-        "id": "alumnus",
+        "id": "c5x8r1t4y7ui",
         "label": "Alumnus"
       }
     ],

@@ -257,6 +257,7 @@ final class OrganizationGenesisTests: XCTestCase {
             previousPolicyHash: previous,
             owners: try owners.map(descriptor),
             agreement: agreement,
+            ownerRoleID: TestRole.owner,
             validFrom: iso(t0.addingTimeInterval(-86_400))
         )
     }
@@ -299,7 +300,7 @@ final class OrganizationGenesisTests: XCTestCase {
         )
         var approvals: [OrganizationApproval] = []
         for approver in approvers {
-            approvals.append(try await OrganizationApproval.signed(proposal: proposal, approver: approver, role: .owner, now: t0))
+            approvals.append(try await OrganizationApproval.signed(proposal: proposal, approver: approver, role: TestRole.owner, now: t0))
         }
         return ApprovalBundle(proposal: proposal, approvals: approvals)
     }
@@ -312,7 +313,7 @@ final class OrganizationGenesisTests: XCTestCase {
             nonce: Data(UUID().uuidString.utf8))
         var approvals: [OrganizationApproval] = []
         for approver in approvers {
-            approvals.append(try await OrganizationApproval.signed(proposal: proposal, approver: approver, role: .owner, now: t0))
+            approvals.append(try await OrganizationApproval.signed(proposal: proposal, approver: approver, role: TestRole.owner, now: t0))
         }
         return GovernancePolicyAmendment(policy: next, bundle: ApprovalBundle(proposal: proposal, approvals: approvals))
     }
