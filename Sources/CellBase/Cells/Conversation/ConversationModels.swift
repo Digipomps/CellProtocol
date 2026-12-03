@@ -162,7 +162,12 @@ public struct ConversationMeta: Codable, Equatable, Sendable {
 
     /// The message as members read it.
     public func presented(_ message: ConversationMessage) -> ConversationMessage {
-        message
+        guard keepMessagesOfDeletedMembers != true, deletedUUIDs?.contains(message.authorUUID) == true else { return message }
+        var shown = message
+        shown.content = ""
+        shown.authorDisplayName = Self.deletedAuthorDisplayName
+        shown.authorDeleted = true
+        return shown
     }
 }
 
