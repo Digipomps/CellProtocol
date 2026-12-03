@@ -39,8 +39,12 @@ public enum LocalizationDefaults {
         fallbackLocales: [String] = LocalizationDefaults.fallbackLocales,
         fallbackValue: String? = nil
     ) -> ResolvedLocalizedText? {
+        // Keys are read in sorted order, so when two keys normalize to the
+        // same locale the same one wins on every run and in every runtime.
+        // Which locales are chosen does not change.
         var normalizedValues: [String: String] = [:]
-        for (key, value) in values {
+        for key in values.keys.sorted() {
+            guard let value = values[key] else { continue }
             let normalizedKey = normalizedLocale(key)
             let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let normalizedKey, !trimmedValue.isEmpty, normalizedValues[normalizedKey] == nil else { continue }
