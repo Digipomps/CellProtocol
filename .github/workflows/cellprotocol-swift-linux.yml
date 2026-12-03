@@ -101,9 +101,9 @@ jobs:
             BridgeDiagnosticPrivacyTests BridgeSigningBackpressureTests BridgeSigningBackpressureCodecTests IdentityLinkGenesisClassificationTests \
             FlowElementPusherSecurityTests EntityRelationRecordV1Tests \
             EntityRelationAdmissionSecurityTests CellStoragePathPolicyTests VaultCellTests VaultIdeaRetentionTests \
-            SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases FlowPlacementTests \
+            SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases InteropFixturesV1MembershipCases ValueTypeEquatableTests EntityAuthorityReplicaStoreTests FlowPlacementTests \
             FlowPlacementRunnerTests IdentityLinkClientTests \
-            GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests; do
+            GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests GroupMembershipTests; do
             cp "Tests/CellBaseTests/${suite}.swift" "${gate_root}/Tests/DeviceIngressLinuxTests/"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \
