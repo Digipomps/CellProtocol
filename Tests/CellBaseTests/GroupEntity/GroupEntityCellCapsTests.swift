@@ -43,7 +43,7 @@ final class GroupEntityCellCapsTests: GroupEntityCellTestCase {
                 keypath: GroupEntityContract.cataloguePropose,
                 value: .object([
                     Proposal.mode: .string("closed"),
-                    Proposal.roles: .list([.object(["id": .string(TestRole.alumnus), "label": .string("Alumnus")])]),
+                    Proposal.roles: .list([.object(["id": .string(TestRole.alumnus), "labels": .object(["nb-NO": .string("Alumnus"), "en-US": .string("Alumnus")])])]),
                 ]),
                 requester: founder)
         }

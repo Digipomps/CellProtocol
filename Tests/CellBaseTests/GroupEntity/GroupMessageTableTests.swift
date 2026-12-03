@@ -53,12 +53,13 @@ final class GroupMessageTableTests: XCTestCase {
         XCTAssertEqual(table.sentence(.detailSeparator), " · ")
         XCTAssertEqual(table.sentence(.nameSeparator), ", ")
 
-        // Each ownership agreement template has a label code.
+        // Template names are not in the operator's table: they ship with
+        // CellBase as labels, looked up by template id.
         for template in OwnershipAgreement.templates {
-            let code = try XCTUnwrap(GroupMessageCode.template(template.templateID), template.templateID)
-            XCTAssertFalse(table.sentence(code).isEmpty)
+            let name = GroupLabels.shipped.templateName(template.templateID, locale: "en-US")
+            XCTAssertNil(name.gap, template.templateID)
+            XCTAssertFalse(name.text.isEmpty)
         }
-        XCTAssertNil(GroupMessageCode.template("no-such-template"))
     }
 
     func testARuleIsNamedByItsActionClassNotItsID() throws {
@@ -67,43 +68,39 @@ final class GroupMessageTableTests: XCTestCase {
                    OwnershipAgreement.membershipRuleID, GovernancePolicy.soleProprietorshipRuleID] {
             XCTAssertTrue(GroupIdentifier.isValid(id), id)
         }
-        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.roleIssue), .ruleRoles)
-        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.roleRevoke), .ruleRoles)
-        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.roleStatusPublish), .ruleRoles)
-        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.policyAmend), .ruleGovernance)
-        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.membershipAdmit), .ruleMembership)
-        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.membershipRevoke), .ruleMembership)
-        for notAClass in ["roles", "governance", "membership", "roller", "styring", "medlemskap",
-                          OwnershipAgreement.rolesRuleID, "contract.sign"] {
-            XCTAssertNil(GroupMessageCode.rule(forActionClass: notAClass), notAClass)
+        // What a surface calls what decides an action is the action class's
+        // name, from the labels CellBase ships; the operator's table has no
+        // code for it, and a definition that tries one is refused.
+        let labels = GroupLabels.shipped
+        XCTAssertEqual(labels.actionName(OrganizationActionClass.roleIssue, locale: "en-US").text, "Give or revoke a role")
+        XCTAssertEqual(labels.actionName(OrganizationActionClass.roleRevoke, locale: "nb-NO").text, "Gi eller trekke rolle")
+        XCTAssertEqual(labels.actionName(OrganizationActionClass.policyAmend, locale: "nb-NO").text, "Endre policy eller eiere")
+        XCTAssertEqual(labels.actionName(OrganizationActionClass.membershipAdmit, locale: "en-US").text, "Admit or remove members")
+        for notAClass in [OwnershipAgreement.rolesRuleID, "contract.sign"] {
+            let name = labels.actionName(notAClass, locale: "en-US")
+            XCTAssertNotNil(name.gap, notAClass)
+            XCTAssertFalse(name.text.contains(notAClass), name.text)
         }
-
-        let neutral = GroupMessageTable.neutralEnglish
-        XCTAssertEqual(neutral.ruleName(forActionClass: OrganizationActionClass.roleIssue), "roles")
-        XCTAssertEqual(neutral.ruleName(forActionClass: OrganizationActionClass.policyAmend), "governance")
-        XCTAssertEqual(neutral.ruleName(forActionClass: OrganizationActionClass.membershipAdmit), "membership")
-        // A class no template names is never shown by a rule id.
-        XCTAssertEqual(neutral.ruleName(forActionClass: "contract.sign"), "")
-
-        let norwegian = try GroupMessageTable(validating: [
-            "rule.roles": "roller", "rule.governance": "styring", "rule.membership": "medlemskap"])
-        XCTAssertEqual(norwegian.ruleName(forActionClass: OrganizationActionClass.roleRevoke), "roller")
-        XCTAssertEqual(norwegian.ruleName(forActionClass: OrganizationActionClass.policyAmend), "styring")
-        XCTAssertEqual(norwegian.ruleName(forActionClass: OrganizationActionClass.membershipRevoke), "medlemskap")
+        for code in ["rule.roles", "rule.governance", "rule.membership", "agreement.template.all-two",
+                     "action.role", "action.owner", "catalogue.summary"] {
+            XCTAssertThrowsError(try GroupMessageTable(validating: [code: "x"]), code) { error in
+                XCTAssertEqual(error as? GroupMessageTableError, .unknownCode)
+            }
+        }
     }
 
     func testAGroupWordsItsOwnSentences() throws {
         let table = try GroupMessageTable(validating: [
             "requires.all": "alle eiere",
             "owner.since": "eier siden {date}",
-            "proposal.rule": "Regel «{rule}» krever {requires}. {approved} har godkjent.",
+            "proposal.rule": "«{rule}» krever {requires}. {approved} har godkjent.",
             "format.date": "dd.MM.yyyy",
         ])
         XCTAssertEqual(table.sentence(.requiresAll), "alle eiere")
         XCTAssertEqual(table.sentence(.ownerSince, ["date": "01.12"]), "eier siden 01.12")
         XCTAssertEqual(
-            table.sentence(.proposalRule, ["rule": "roller", "requires": "alle eiere", "approved": "1"]),
-            "Regel «roller» krever alle eiere. 1 har godkjent."
+            table.sentence(.proposalRule, ["rule": "Gi eller trekke rolle", "requires": "alle eiere", "approved": "1"]),
+            "«Gi eller trekke rolle» krever alle eiere. 1 har godkjent."
         )
         XCTAssertEqual(table.sentence(.dateFormat), "dd.MM.yyyy")
         // What it does not word is said in neutral English.
@@ -199,7 +196,7 @@ final class GroupMessageTableTests: XCTestCase {
 
         // A script that is written with joiners can word its sentences; what
         // shows nothing, or is newer than every runtime knows, cannot be in one.
-        XCTAssertNil(refusal(["action.role": "\u{0645}\u{06CC}\u{200C}\u{062F}\u{0647}\u{062F}"]))
+        XCTAssertNil(refusal(["owner.roles.heading": "\u{0645}\u{06CC}\u{200C}\u{062F}\u{0647}\u{062F}"]))
         for text in ["\u{200C}first", "after \u{200D}space", "blank\u{3164}", "braille\u{2800}", "soft\u{00AD}hyphen", "new \u{1FADC}"] {
             XCTAssertEqual(refusal(["requires.one": text]), .unprintableCharacter(.requiresOne), text.debugDescription)
         }
@@ -249,12 +246,12 @@ final class GroupMessageTableTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let closed = GroupRoleCatalogue.closed([
-            GroupRole(id: TestRole.student, label: "Student"),
-            GroupRole(id: TestRole.researcher, label: "Forsker (researcher)"),
+            GroupRole(id: TestRole.student, labels: ["nb-NO": "Student", "en-US": "Student"]),
+            GroupRole(id: TestRole.researcher, labels: ["nb-NO": "Forsker", "en-US": "Researcher"]),
         ])
         XCTAssertEqual(
             String(decoding: try encoder.encode(closed), as: UTF8.self),
-            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"\(TestRole.student)\",\"label\":\"Student\"},{\"id\":\"\(TestRole.researcher)\",\"label\":\"Forsker (researcher)\"}]}"
+            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"\(TestRole.student)\",\"labels\":{\"en-US\":\"Student\",\"nb-NO\":\"Student\"}},{\"id\":\"\(TestRole.researcher)\",\"labels\":{\"en-US\":\"Researcher\",\"nb-NO\":\"Forsker\"}}]}"
         )
         XCTAssertEqual(String(decoding: try encoder.encode(GroupRoleCatalogue.open), as: UTF8.self), "{\"mode\":\"open\"}")
         XCTAssertEqual(try JSONDecoder().decode(GroupRoleCatalogue.self, from: try encoder.encode(closed)), closed)
@@ -269,9 +266,13 @@ final class GroupMessageTableTests: XCTestCase {
             "{\"mode\":\"open\",\"roles\":[]}",
             "{\"mode\":\"anything\"}",
             "{\"roles\":[]}",
-            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"\(TestRole.student)\",\"label\":\"A\"},{\"id\":\"\(TestRole.student)\",\"label\":\"B\"}]}",
+            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"\(TestRole.student)\",\"labels\":{\"en\":\"A\"}},{\"id\":\"\(TestRole.student)\",\"labels\":{\"en\":\"B\"}}]}",
             // A role id that is a word, not a `GroupIdentifier`.
-            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"student\",\"label\":\"Student\"}]}",
+            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"student\",\"labels\":{\"en\":\"Student\"}}]}",
+            // One label for the whole role, as before iteration 6.
+            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"\(TestRole.student)\",\"label\":\"Student\"}]}",
+            // Two roles with one label in one language.
+            "{\"mode\":\"closed\",\"roles\":[{\"id\":\"\(TestRole.student)\",\"labels\":{\"en\":\"A\"}},{\"id\":\"\(TestRole.researcher)\",\"labels\":{\"en\":\"A\"}}]}",
             "{\"mode\":\"closed\",\"roles\":[{\"id\":\"a\"}]}",
             "\"open\"",
         ] {
@@ -280,7 +281,7 @@ final class GroupMessageTableTests: XCTestCase {
     }
 
     func testRoleCatalogueValidates() {
-        let closed = GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, label: "Student")])
+        let closed = GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, labels: ["nb-NO": "Student", "en-US": "Student"])])
         XCTAssertNoThrow(try closed.validate())
         XCTAssertNoThrow(try GroupRoleCatalogue.open.validate())
         XCTAssertNoThrow(try GroupRoleCatalogue.closed([]).validate())
@@ -297,15 +298,25 @@ final class GroupMessageTableTests: XCTestCase {
         XCTAssertFalse(GroupRoleCatalogue.open.allows("M8C3V6N2P5WB"), "upper case is not in the alphabet")
 
         let bad: [[GroupRole]] = [
-            [GroupRole(id: TestRole.student, label: "A"), GroupRole(id: TestRole.student, label: "Again")],
-            [GroupRole(id: "", label: "A")],
-            [GroupRole(id: TestRole.student + " ", label: "A")],
-            [GroupRole(id: "a", label: "A")],
-            [GroupRole(id: String(repeating: "a", count: GroupIdentifier.length + 1), label: "A")],
-            [GroupRole(id: TestRole.student, label: "")],
-            [GroupRole(id: TestRole.student, label: String(repeating: "A", count: 121))],
-            [GroupRole(id: TestRole.student, label: "A\u{202E}")],
-            (0...GroupRoleCatalogue.maximumRoles).map { GroupRole(id: String(format: "role-%07d", $0), label: "Role \($0)") },
+            [GroupRole(id: TestRole.student, labels: ["en-US": "A"]), GroupRole(id: TestRole.student, labels: ["en-US": "Again"])],
+            [GroupRole(id: "", labels: ["en-US": "A"])],
+            [GroupRole(id: TestRole.student + " ", labels: ["en-US": "A"])],
+            [GroupRole(id: "a", labels: ["en-US": "A"])],
+            [GroupRole(id: String(repeating: "a", count: GroupIdentifier.length + 1), labels: ["en-US": "A"])],
+            [GroupRole(id: TestRole.student, labels: ["en-US": ""])],
+            [GroupRole(id: TestRole.student, labels: ["en-US": String(repeating: "A", count: 121)])],
+            [GroupRole(id: TestRole.student, labels: ["en-US": "A\u{202E}"])],
+            (0...GroupRoleCatalogue.maximumRoles).map { GroupRole(id: String(format: "role-%07d", $0), labels: ["en-US": "Role \($0)"]) },
+            // No label at all, a label under something that is not a
+            // language tag, and a label with space around it.
+            [GroupRole(id: TestRole.student, labels: [:])],
+            [GroupRole(id: TestRole.student, labels: ["english": "A"])],
+            [GroupRole(id: TestRole.student, labels: ["nb_NO": "A"])],
+            [GroupRole(id: TestRole.student, labels: [" en": "A"])],
+            [GroupRole(id: TestRole.student, labels: ["en-US": " A"])],
+            [GroupRole(id: TestRole.student, labels: Dictionary(uniqueKeysWithValues: (0...GroupRoleCatalogue.maximumLabelsPerRole).map {
+                (String(format: "x-%03d", $0).replacingOccurrences(of: "x-", with: "xx-"), "A\($0)")
+            }))],
         ]
         for roles in bad {
             XCTAssertThrowsError(try GroupRoleCatalogue.closed(roles).validate()) { error in

@@ -25,6 +25,13 @@ extension FixtureGroup {
         let messages = try! JSONSerialization.data(withJSONObject: object["messages"] as! [String: String])
         return try! JSONDecoder().decode(GroupMessageTable.self, from: messages)
     }
+
+    /// The language of the fixture group, as its definition file has it.
+    static var locale: String {
+        let data = try! Data(contentsOf: fixtureURL("group-definition.informasjonssystemer.json"))
+        let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        return object["locale"] as! String
+    }
 }
 
 /// Stands in for a host's fresh-authentication verifier. No WebAuthn: it
@@ -238,6 +245,7 @@ class GroupEntityCellTestCase: GroupVaultCellTestCase {
     func groupDefinition(_ parties: Parties, genesisOpenUntil: String? = FixtureGroup.genesisOpenUntil) throws -> GroupDefinition {
         var draft = try makeDraft(parties, genesisOpenUntil: genesisOpenUntil)
         draft.messages = FixtureGroup.messages
+        draft.locale = FixtureGroup.locale
         return try GroupDefinition(validating: draft)
     }
 
@@ -497,6 +505,13 @@ class GroupEntityCellTestCase: GroupVaultCellTestCase {
             payload[Proposal.removeOwnerUUID] = .string(removeOwnerUUID)
         }
         return payload
+    }
+
+    /// A shown summary without the reference (" Ref. <fingerprint>.") a
+    /// proposal row adds; what the journal says.
+    static func withoutReference(_ shown: String) -> String {
+        guard let range = shown.range(of: " Ref. ", options: .backwards) else { return shown }
+        return String(shown[..<range.lowerBound])
     }
 
     struct CreatedProposal {

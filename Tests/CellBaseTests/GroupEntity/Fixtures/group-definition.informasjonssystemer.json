@@ -38,27 +38,33 @@
     "roles": [
       {
         "id": "t6g1b8z5r2nd",
-        "label": "Student"
+        "labels": {
+          "nb-NO": "Student",
+          "en-US": "Student"
+        }
       },
       {
         "id": "y3w7e1u9i4of",
-        "label": "Forsker (researcher)"
+        "labels": {
+          "nb-NO": "Forsker",
+          "en-US": "Researcher"
+        }
       },
       {
         "id": "p2a6s9d4f8gh",
-        "label": "Veileder (supervisor)"
+        "labels": {
+          "nb-NO": "Veileder",
+          "en-US": "Supervisor"
+        }
       }
     ]
   },
   "purposePrefix": "purpose://candidate.informasjonssystemer-gruppeentitet.",
   "keyCustody": "softwareTestKeyAllowed",
   "genesisOpenUntil": "2026-12-08T00:00:00Z",
+  "locale": "nb-NO",
   "messages": {
     "key.note.software": "Testnøkkel på staging: gruppenøkkelen ligger i programvare i hvelvet til KMS finnes.",
-    "agreement.template.roles-one-governance-all": "Roller: én eier · Styring: alle eiere",
-    "agreement.template.all-two": "Alt krever to eiere",
-    "agreement.template.one-alone": "Én eier alene for alt",
-    "agreement.template.two-of-three": "To av tre eiere for alt",
     "requires.one": "én eier",
     "requires.two": "to eiere",
     "requires.three": "tre eiere",
@@ -71,10 +77,6 @@
     "requires.either": "{first}, eller {second}",
     "policy.label": "Policy v{version} · siden {date}",
     "owner.since": "eier siden {date}",
-    "action.role": "Gi eller trekke rolle",
-    "action.owner": "Legge til eller fjerne eier",
-    "action.agreement": "Endre eierskapsavtalen",
-    "action.membership": "Ta opp eller fjerne medlemmer",
     "role.valid-until": "gyldig til {date}",
     "role.given-by": "gitt av {names}",
     "identity.short": "identitet …{suffix}",
@@ -84,13 +86,8 @@
     "proposal.title.policy-amend": "Endre policy",
     "proposal.title.policy-amend-version": "Endre policy (v{version})",
     "proposal.title.role-catalogue": "Endre rollekatalog",
-    "catalogue.summary": "Rollekatalog: {roles}",
-    "catalogue.summary-open": "Rollekatalog: alle roller",
     "proposal.expires": "Utløper {date}.",
-    "proposal.rule": "Regel «{rule}» krever {requires}. {approved} har godkjent.",
-    "rule.roles": "roller",
-    "rule.governance": "styring",
-    "rule.membership": "medlemskap",
+    "proposal.rule": "{rule}: krever {requires}. {approved} har godkjent.",
     "journal.created": "Forslag: {summary}",
     "journal.approved": "Godkjent av {actor}: {summary}",
     "journal.rejected": "Avvist av {actor}: {summary}",
@@ -100,7 +97,7 @@
     "recipient.resolved": "{label} (identitet …{suffix})",
     "new-role.preview": "{group} bekrefter at {who} er {role}, gyldig til {date}. Beviset kan trekkes tilbake.",
     "new-role.preview-cohort": "{group} bekrefter at {who} er {role} i kullet {cohort}, gyldig til {date}. Beviset kan trekkes tilbake.",
-    "new-role.rule": "Regel «{rule}» krever {requires}. Du godkjenner med passkey, og hvelvet signerer.",
+    "new-role.rule": "{rule}: {requires} er nok. Du godkjenner med passkey, og hvelvet signerer.",
     "format.date": "dd.MM.yyyy",
     "format.day-month": "dd.MM",
     "format.day-month-time": "dd.MM HH:mm",

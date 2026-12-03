@@ -15,18 +15,24 @@ import CellBaseTestSupport
 // change by decision. A holder reads their own credentials, and the host is
 // told when a role is issued to a recipient it knows.
 final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
+    /// Each role with its labels: one string is its label in nb-NO and en-US.
     private func catalogueRequest(_ roles: [(String, String)]) -> Object {
+        catalogueRequest(roles.map { ($0.0, ["nb-NO": $0.1, "en-US": $0.1]) })
+    }
+
+    private func catalogueRequest(_ roles: [(String, [String: String])]) -> Object {
         [
             Proposal.mode: .string("closed"),
-            Proposal.roles: .list(roles.map { .object(["id": .string($0.0), "label": .string($0.1)]) }),
+            Proposal.roles: .list(roles.map { role in
+                .object(["id": .string(role.0), "labels": .object(role.1.mapValues { ValueType.string($0) })])
+            }),
         ]
     }
 
-    private var widened: [(String, String)] {
-        [
-            (TestRole.student, "Student"), (TestRole.researcher, "Forsker (researcher)"),
-            (TestRole.supervisor, "Veileder (supervisor)"), (TestRole.alumnus, "Alumnus"),
-        ]
+    /// The definition's catalogue, labels as it has them, and one role more.
+    private var widened: [(String, [String: String])] {
+        guard case .closed(let roles) = FixtureGroup.roles else { return [] }
+        return roles.map { ($0.id, $0.labels) } + [(TestRole.alumnus, ["nb-NO": "Alumnus", "en-US": "Alumnus"])]
     }
 
     private func catalogue(_ group: GroupEntityCell, as requester: Identity) async throws -> Object {
@@ -65,7 +71,18 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         let proposed = try await proposeCatalogue(catalogueRequest(widened), in: stage.group, as: founder)
         XCTAssertEqual(proposed.proposal.actionClass, OrganizationActionClass.policyAmend)
         XCTAssertEqual(proposed.proposal.organizationAnchorID, stage.definition.anchor.id + "#role-catalogue")
-        XCTAssertEqual(proposed.summary, "Rollekatalog: \(TestRole.student), \(TestRole.researcher), \(TestRole.supervisor), \(TestRole.alumnus)")
+        // The group speaks nb-NO: the proposed catalogue's labels, never the
+        // ids, with the fingerprint of the signed summary. What is signed is
+        // the code with the ids.
+        XCTAssertEqual(
+            proposed.proposal.payloadSummary,
+            OrganizationSummary(code: .catalogue, args: [
+                "version": .text("1"),
+                "roles": .list([TestRole.student, TestRole.researcher, TestRole.supervisor, TestRole.alumnus]),
+            ]).encoded())
+        XCTAssertEqual(
+            proposed.summary,
+            "Rollekatalog v1: Student, Forsker, Veileder, Alumnus. Ref. \(GroupLabels.fingerprint(proposed.proposal.payloadSummary)).")
         current = try await catalogue(stage.group, as: founder)
         XCTAssertEqual(current["version"], .integer(0))
         await assertGroupError(.invalidPayload("role_unknown"), "a role still outside the catalogue") {
@@ -98,7 +115,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
 
         // Open is a catalogue too.
         let open = try await proposeCatalogue([Proposal.mode: .string("open")], in: stage.group, as: founder)
-        XCTAssertEqual(open.summary, "Rollekatalog: alle roller")
+        XCTAssertEqual(open.summary, "Rollekatalog v2: alle roller. Ref. \(GroupLabels.fingerprint(open.proposal.payloadSummary)).")
         _ = try await decide(open, in: stage.group, as: founder)
         current = try await catalogue(stage.group, as: founder)
         XCTAssertEqual(current[Proposal.mode], .string("open"))
@@ -147,6 +164,13 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
             ([Proposal.mode: .string("open"), Proposal.roles: .list([])], "catalogue_invalid"),
             (catalogueRequest([(TestRole.student, "Student"), (TestRole.student, "Student igjen")]), "catalogue_invalid"),
             (catalogueRequest([(" student", "Student")]), "catalogue_invalid"),
+            // One label for a whole role, the format before iteration 6.
+            ([Proposal.mode: .string("closed"), Proposal.roles: .list([
+                .object(["id": .string(TestRole.student), "label": .string("Student")]),
+            ])], "catalogue_invalid"),
+            // Labels are unique per language in a catalogue.
+            (catalogueRequest([(TestRole.student, ["nb-NO": "Student"]), (TestRole.researcher, ["nb-NO": "STUDENT"])]),
+             "role_label_duplicate"),
         ]
         for (payload, code) in cases {
             await assertGroupError(.invalidPayload(code), "catalogue.propose with \(payload)") {
@@ -181,7 +205,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         var tampered = held
         tampered.payloadJSON = try CanonicalPayloadEncoder.data(for: GroupCataloguePayload(
             anchorID: stage.definition.anchor.id, version: 1,
-            catalogue: .closed([GroupRole(id: "k1d4w7q0z3xe", label: "Admin")])))
+            catalogue: .closed([GroupRole(id: "k1d4w7q0z3xe", labels: ["en-US": "Admin"])])))
         try await rewriteStoredGroupField(
             of: stage.group, "catalogueData", to: try JSONEncoder().encode(tampered).base64EncodedString())
         var restarted = try await restartGroup(stage)
@@ -231,7 +255,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         anchorID: String
     ) async throws -> GroupCatalogueState {
         let payloadJSON = try CanonicalPayloadEncoder.data(for: GroupCataloguePayload(
-            anchorID: anchorID, version: 1, catalogue: .closed([GroupRole(id: "k1d4w7q0z3xe", label: "Admin")])))
+            anchorID: anchorID, version: 1, catalogue: .closed([GroupRole(id: "k1d4w7q0z3xe", labels: ["en-US": "Admin"])])))
         let audience = anchorID + GroupEntityCell.catalogueAudienceSuffix
         let now = clock.now
         let proposal = OrganizationActionProposal(

@@ -125,7 +125,7 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
               let student = roles.first(where: { $0.id == TestRole.student }) else {
             return XCTFail("the fixture group has a closed catalogue with the student role")
         }
-        for refused in [student.label, "student", " " + student.id, student.id.uppercased(), TestRole.alumnus] {
+        for refused in Array(student.labels.values) + ["student", " " + student.id, student.id.uppercased(), TestRole.alumnus] {
             let refusal = await directoryRefusal {
                 try await self.directorySet(
                     GroupDirectoryContract.trustList, self.listPayload(anchor, context: "membership", expected: refused),

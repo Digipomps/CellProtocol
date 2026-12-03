@@ -93,8 +93,8 @@ final class GroupCellStackTests: GroupEntityCellTestCase {
             value: .object([
                 Proposal.mode: .string("closed"),
                 Proposal.roles: .list([
-                    .object(["id": .string(TestRole.student), "label": .string("Student")]),
-                    .object(["id": .string(TestRole.alumnus), "label": .string("Alumnus")]),
+                    .object(["id": .string(TestRole.student), "labels": .object(["nb-NO": .string("Student"), "en-US": .string("Student")])]),
+                    .object(["id": .string(TestRole.alumnus), "labels": .object(["nb-NO": .string("Alumnus"), "en-US": .string("Alumnus")])]),
                 ]),
             ]),
             requester: kjetil), "catalogue.propose")

@@ -25,9 +25,9 @@ enum FixtureGroup {
     static let purposePrefix = "purpose://candidate.informasjonssystemer-gruppeentitet."
     static let timeZoneID = "Europe/Oslo"
     static let roles = GroupRoleCatalogue.closed([
-        GroupRole(id: TestRole.student, label: "Student"),
-        GroupRole(id: TestRole.researcher, label: "Forsker (researcher)"),
-        GroupRole(id: TestRole.supervisor, label: "Veileder (supervisor)"),
+        GroupRole(id: TestRole.student, labels: ["nb-NO": "Student", "en-US": "Student"]),
+        GroupRole(id: TestRole.researcher, labels: ["nb-NO": "Forsker", "en-US": "Researcher"]),
+        GroupRole(id: TestRole.supervisor, labels: ["nb-NO": "Veileder", "en-US": "Supervisor"]),
     ])
 
     static let sealedAt = "2026-12-01T00:00:00Z"
@@ -201,10 +201,13 @@ class GroupEntityPureTestCase: XCTestCase {
         case .open:
             object["initialRoles"] = ["mode": "open"]
         case .closed(let roles):
-            object["initialRoles"] = ["mode": "closed", "roles": roles.map { ["id": $0.id, "label": $0.label] }] as [String: Any]
+            object["initialRoles"] = ["mode": "closed", "roles": roles.map { ["id": $0.id, "labels": $0.labels] }] as [String: Any]
         }
         if definition.messages.sentences.isEmpty == false {
             object["messages"] = Dictionary(uniqueKeysWithValues: definition.messages.sentences.map { ($0.key.rawValue, $0.value) })
+        }
+        if let locale = definition.locale {
+            object["locale"] = locale
         }
         if case .pinned(let until?) = definition.trust {
             object["genesisOpenUntil"] = until

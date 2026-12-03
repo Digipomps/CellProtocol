@@ -171,7 +171,7 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         try assertRefused(.unknownKey("initialRoles.default"), withCatalogueExtra)
 
         var withRoleExtra = good
-        withRoleExtra["initialRoles"] = ["mode": "closed", "roles": [["id": TestRole.student, "label": "Student", "grants": "all"]]] as [String: Any]
+        withRoleExtra["initialRoles"] = ["mode": "closed", "roles": [["id": TestRole.student, "labels": ["en": "Student"], "grants": "all"]]] as [String: Any]
         try assertRefused(.unknownKey("initialRoles.roles.grants"), withRoleExtra)
     }
 
@@ -266,14 +266,38 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             ["mode": "anything"],
             ["mode": "closed"],
             ["mode": "open", "roles": [[String: Any]]()],
-            ["mode": "closed", "roles": [["id": TestRole.student, "label": "A"], ["id": TestRole.student, "label": "B"]]],
-            ["mode": "closed", "roles": [["id": "", "label": "A"]]],
-            ["mode": "closed", "roles": [["id": " student", "label": "A"]]],
-            ["mode": "closed", "roles": [["id": TestRole.student, "label": " "]]],
+            ["mode": "closed", "roles": [["id": TestRole.student, "labels": ["en": "A"]], ["id": TestRole.student, "labels": ["en": "B"]]]],
+            ["mode": "closed", "roles": [["id": "", "labels": ["en": "A"]]]],
+            ["mode": "closed", "roles": [["id": " student", "labels": ["en": "A"]]]],
+            ["mode": "closed", "roles": [["id": TestRole.student, "labels": ["en": " "]]]],
+            ["mode": "closed", "roles": [["id": TestRole.student, "labels": [String: String]()]]],
+            ["mode": "closed", "roles": [["id": TestRole.student, "labels": ["e": "A"]]]],
         ] {
             var bad = good
             bad["initialRoles"] = catalogue
             try assertRefused(.invalidRoleCatalogue, bad)
+        }
+        // One label for a whole role is the format before iteration 6.
+        var oneLabel = good
+        oneLabel["initialRoles"] = ["mode": "closed", "roles": [["id": TestRole.student, "label": "A"]]] as [String: Any]
+        try assertRefused(.unknownKey("initialRoles.roles.label"), oneLabel)
+        // Labels are unique per language; the same word in two languages is fine.
+        var sameLabel = good
+        sameLabel["initialRoles"] = ["mode": "closed", "roles": [
+            ["id": TestRole.student, "labels": ["nb-NO": "Student"]],
+            ["id": TestRole.researcher, "labels": ["nb-NO": "student"]],
+        ]] as [String: Any]
+        try assertRefused(.duplicateRoleLabel, sameLabel)
+        sameLabel["initialRoles"] = ["mode": "closed", "roles": [
+            ["id": TestRole.student, "labels": ["nb-NO": "Student"]],
+            ["id": TestRole.researcher, "labels": ["en-US": "Student"]],
+        ]] as [String: Any]
+        XCTAssertNoThrow(try GroupDefinition.decode(try jsonData(sameLabel)))
+        // The group's language is a language tag, or left out.
+        for locale in ["", "norsk", "nb_NO", " nb-NO", "nb-NO-", "\u{00E6}\u{00F8}"] {
+            var bad = good
+            bad["locale"] = locale
+            try assertRefused(.invalidLocale, bad)
         }
         var emptyClosed = good
         emptyClosed["initialRoles"] = ["mode": "closed", "roles": [[String: Any]]()] as [String: Any]
@@ -371,12 +395,12 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         XCTAssertFalse(GroupRoleCatalogue.open.allows(String(repeating: "a", count: GroupIdentifier.length + 1)))
         XCTAssertFalse(GroupRoleCatalogue.open.allows(marked("a", scalars: GroupIdentifier.length)))
         XCTAssertFalse(GroupRoleCatalogue.open.allows(marked("a", scalars: 100_000)))
-        XCTAssertNil(verdict { $0.initialRoles = .closed([GroupRole(id: TestRole.student, label: marked("L", scalars: GroupRoleCatalogue.maximumLabelLength))]) })
+        XCTAssertNil(verdict { $0.initialRoles = .closed([GroupRole(id: TestRole.student, labels: ["en-US": marked("L", scalars: GroupRoleCatalogue.maximumLabelLength)])]) })
         XCTAssertEqual(
-            verdict { $0.initialRoles = .closed([GroupRole(id: TestRole.student, label: marked("L", scalars: GroupRoleCatalogue.maximumLabelLength + 1))]) },
+            verdict { $0.initialRoles = .closed([GroupRole(id: TestRole.student, labels: ["en-US": marked("L", scalars: GroupRoleCatalogue.maximumLabelLength + 1)])]) },
             .invalidRoleCatalogue)
         XCTAssertEqual(
-            verdict { $0.initialRoles = .closed([GroupRole(id: marked("a", scalars: GroupRoleCatalogue.maximumIDLength + 1), label: "L")]) },
+            verdict { $0.initialRoles = .closed([GroupRole(id: marked("a", scalars: GroupRoleCatalogue.maximumIDLength + 1), labels: ["en-US": "L"])]) },
             .invalidRoleCatalogue)
         XCTAssertEqual(verdict { $0.ownerRoleID = "owner" }, .invalidOwnerRoleID)
         XCTAssertEqual(verdict { $0.ownerRoleID = marked("a", scalars: GroupIdentifier.length) }, .invalidOwnerRoleID)
@@ -433,9 +457,9 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             XCTAssertEqual(verdict(misplaced), .invalidDisplayName, misplaced.debugDescription)
         }
         XCTAssertFalse(GroupRoleCatalogue.open.allows("stu\u{200C}dent"))
-        XCTAssertNoThrow(try GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, label: persian)]).validate())
-        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: "t6g1b8\u{200D}z5r2n", label: "A")]).validate())
-        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, label: "A\u{3164}")]).validate())
+        XCTAssertNoThrow(try GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, labels: ["en-US": persian])]).validate())
+        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: "t6g1b8\u{200D}z5r2n", labels: ["en-US": "A"])]).validate())
+        XCTAssertThrowsError(try GroupRoleCatalogue.closed([GroupRole(id: TestRole.student, labels: ["en-US": "A\u{3164}"])]).validate())
         var withJoinerInType = definition.draft
         withJoinerInType.credentialType = "Role\u{200D}Credential"
         assertRefused(.invalidCredentialType, withJoinerInType)
@@ -595,6 +619,8 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         XCTAssertEqual(definition.anchor.custodianContext, FixtureGroup.custodianContext)
         XCTAssertEqual(definition.initialRoles, FixtureGroup.roles)
         XCTAssertEqual(definition.timeZoneID, "Europe/Oslo")
+        XCTAssertEqual(definition.locale, "nb-NO")
+        XCTAssertEqual(definition.displayLocale, "nb-NO")
         XCTAssertEqual(definition.purposePrefix, FixtureGroup.purposePrefix)
         XCTAssertEqual(definition.keyCustody, .softwareTestKeyAllowed)
         XCTAssertEqual(definition.trust, .pinned(genesisOpenUntil: FixtureGroup.genesisOpenUntil))
@@ -618,10 +644,6 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         // as the surface has it: nothing is left for a cell to word.
         let said = definition.messages
         let approved: [(String, String)] = [
-            (said.sentence(.templateRolesOneGovernanceAll), "Roller: én eier · Styring: alle eiere"),
-            (said.sentence(.templateAllTwo), "Alt krever to eiere"),
-            (said.sentence(.templateOneAlone), "Én eier alene for alt"),
-            (said.sentence(.templateTwoOfThree), "To av tre eiere for alt"),
             (said.sentence(.requiresOne), "én eier"),
             (said.sentence(.requiresTwo), "to eiere"),
             (said.sentence(.requiresThree), "tre eiere"),
@@ -630,9 +652,6 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.requiresUnknown), "ukjent"),
             (said.sentence(.policyLabel, ["version": "1", "date": "01.12.2026"]), "Policy v1 · siden 01.12.2026"),
             (said.sentence(.ownerSince, ["date": "01.12"]), "eier siden 01.12"),
-            (said.sentence(.actionRole), "Gi eller trekke rolle"),
-            (said.sentence(.actionOwner), "Legge til eller fjerne eier"),
-            (said.sentence(.actionAgreement), "Endre eierskapsavtalen"),
             (said.sentence(.roleValidUntil, ["date": "30.06.2027"]), "gyldig til 30.06.2027"),
             (said.sentence(.roleGivenBy, ["names": ["kjetil", "petter"].joined(separator: said.sentence(.nameSeparator))]), "gitt av kjetil, petter"),
             (said.sentence(.identityShort, ["suffix": "A11C"]), "identitet …A11C"),
@@ -649,7 +668,7 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.proposalTitlePolicyAmend), "Endre policy"),
             (said.sentence(.proposalTitlePolicyAmendVersion, ["version": "2"]), "Endre policy (v2)"),
             (said.sentence(.proposalExpires, ["date": "08.12.2026"]), "Utløper 08.12.2026."),
-            (said.sentence(.proposalRule, ["rule": "roller", "requires": "én eier", "approved": "0"]), "Regel «roller» krever én eier. 0 har godkjent."),
+            (said.sentence(.proposalRule, ["rule": "Gi eller trekke rolle", "requires": "én eier", "approved": "0"]), "Gi eller trekke rolle: krever én eier. 0 har godkjent."),
             (said.sentence(.journalCreated, ["summary": "S"]), "Forslag: S"),
             (said.sentence(.journalApproved, ["actor": "kjetil", "summary": "S"]), "Godkjent av kjetil: S"),
             (said.sentence(.journalRejected, ["actor": "kjetil", "summary": "S"]), "Avvist av kjetil: S"),
@@ -659,8 +678,8 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.recipientResolved, ["label": "Ada", "suffix": "A11C"]), "Ada (identitet …A11C)"),
             (said.sentence(.newRolePreview, ["group": "G", "who": "Ada", "role": "student", "date": "30.06.2027"]),
              "G bekrefter at Ada er student, gyldig til 30.06.2027. Beviset kan trekkes tilbake."),
-            (said.sentence(.newRoleRule, ["rule": "roller", "requires": "én eier"]),
-             "Regel «roller» krever én eier. Du godkjenner med passkey, og hvelvet signerer."),
+            (said.sentence(.newRoleRule, ["rule": "Gi eller trekke rolle", "requires": "én eier"]),
+             "Gi eller trekke rolle: én eier er nok. Du godkjenner med passkey, og hvelvet signerer."),
             (said.sentence(.dateFormat), "dd.MM.yyyy"),
             (said.sentence(.dayMonthFormat), "dd.MM"),
             (said.sentence(.dayMonthTimeFormat), "dd.MM HH:mm"),

@@ -2,19 +2,13 @@
   "agreement": [
     {
       "action": "Gi eller trekke rolle",
-      "actionCode": "action.role",
+      "actionClass": "role.issue",
       "requires": "én eier",
       "requiresCode": "requires.one"
     },
     {
-      "action": "Legge til eller fjerne eier",
-      "actionCode": "action.owner",
-      "requires": "alle eiere",
-      "requiresCode": "requires.all"
-    },
-    {
-      "action": "Endre eierskapsavtalen",
-      "actionCode": "action.agreement",
+      "action": "Endre policy eller eiere",
+      "actionClass": "policy.amend",
       "requires": "alle eiere",
       "requiresCode": "requires.all"
     }
@@ -22,23 +16,19 @@
   "agreementTemplates": [
     {
       "id": "t5mldasy6an7",
-      "label": "Roller: én eier · Styring: alle eiere",
-      "labelCode": "agreement.template.roles-one-governance-all"
+      "label": "Én eier gir roller, alle endrer policy"
     },
     {
       "id": "u0g9tw6zabro",
-      "label": "Alt krever to eiere",
-      "labelCode": "agreement.template.all-two"
+      "label": "Alt krever to eiere"
     },
     {
       "id": "1h147n3qo0gx",
-      "label": "Én eier alene for alt",
-      "labelCode": "agreement.template.one-alone"
+      "label": "Én eier alene for alt"
     },
     {
       "id": "zvwnkzsnj4e7",
-      "label": "To av tre eiere for alt",
-      "labelCode": "agreement.template.two-of-three"
+      "label": "To av tre eiere for alt"
     }
   ],
   "anchor": "entity:ifi-informasjonssystemer",
@@ -47,15 +37,27 @@
     "roles": [
       {
         "id": "t6g1b8z5r2nd",
-        "label": "Student"
+        "label": "Student",
+        "labels": {
+          "en-US": "Student",
+          "nb-NO": "Student"
+        }
       },
       {
         "id": "y3w7e1u9i4of",
-        "label": "Forsker (researcher)"
+        "label": "Forsker",
+        "labels": {
+          "en-US": "Researcher",
+          "nb-NO": "Forsker"
+        }
       },
       {
         "id": "p2a6s9d4f8gh",
-        "label": "Veileder (supervisor)"
+        "label": "Veileder",
+        "labels": {
+          "en-US": "Supervisor",
+          "nb-NO": "Veileder"
+        }
       }
     ],
     "version": 0
@@ -64,7 +66,7 @@
   "hasProposals": false,
   "journal": [
     {
-      "what": "Tom statusliste ved opprettelsen",
+      "what": "Tom statusliste ved opprettelsen.",
       "whatCode": null,
       "when": "01.12 01:00"
     }
@@ -73,6 +75,8 @@
   "keyKind": "software-test",
   "keyNote": "Testnøkkel på staging: gruppenøkkelen ligger i programvare i hvelvet til KMS finnes.",
   "keyNoteCode": "key.note.software",
+  "labelGaps": [],
+  "locale": "nb-NO",
   "newRole": {
     "cohorts": [],
     "preview": "",
@@ -86,14 +90,14 @@
       },
       {
         "id": "y3w7e1u9i4of",
-        "label": "Forsker (researcher)"
+        "label": "Forsker"
       },
       {
         "id": "p2a6s9d4f8gh",
-        "label": "Veileder (supervisor)"
+        "label": "Veileder"
       }
     ],
-    "rule": "Regel «roller» krever én eier. Du godkjenner med passkey, og hvelvet signerer.",
+    "rule": "Gi eller trekke rolle: én eier er nok. Du godkjenner med passkey, og hvelvet signerer.",
     "ruleCode": "new-role.rule",
     "selectedCohort": null,
     "selectedRole": null,

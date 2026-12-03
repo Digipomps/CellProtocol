@@ -209,7 +209,7 @@ final class GroupRoleNodeTests: GroupEntityPureTestCase {
         let labelled = try GroupDefinition(validating: draft)
         var relabelledDraft = draft
         guard case .closed(let roles) = draft.initialRoles else { return XCTFail("closed catalogue expected") }
-        relabelledDraft.initialRoles = .closed(roles.map { GroupRole(id: $0.id, label: "Renamed " + $0.label) })
+        relabelledDraft.initialRoles = .closed(roles.map { GroupRole(id: $0.id, labels: $0.labels.mapValues { "Renamed " + $0 }) })
         let relabelled = try GroupDefinition(validating: relabelledDraft)
         XCTAssertNotEqual(labelled, relabelled)
         XCTAssertEqual(try labelled.definitionHash(), try relabelled.definitionHash())
@@ -217,7 +217,9 @@ final class GroupRoleNodeTests: GroupEntityPureTestCase {
         XCTAssertEqual(try labelled.initialPolicy().policyHash(), try relabelled.initialPolicy().policyHash())
         for role in roles {
             XCTAssertEqual(labelled.initialRoles.allows(role.id), relabelled.initialRoles.allows(role.id))
-            XCTAssertFalse(relabelled.initialRoles.allows(role.label), "a label is never an id")
+            for label in role.labels.values {
+                XCTAssertFalse(relabelled.initialRoles.allows(label), "a label is never an id")
+            }
         }
         // The condition a consumer writes carries the id only: the same
         // requirement under either label.
