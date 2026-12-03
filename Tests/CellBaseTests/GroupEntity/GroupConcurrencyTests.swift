@@ -144,7 +144,7 @@ final class GroupConcurrencyTests: GroupEntityCellTestCase {
         let stage = try await makeGroupStage(founderNames: ["kjetil", "sara"])
         let (group, kjetil, sara) = (stage.group, stage.founders[0], stage.founders[1])
         // Governance needs every owner.
-        let created = try await createProposal(amendRequest(templateID: "all-two"), in: group, as: kjetil)
+        let created = try await createProposal(amendRequest(templateID: OwnershipAgreement.allTwo.templateID), in: group, as: kjetil)
         let kjetilsApproval = try await prepared(created, .approve, by: kjetil, in: group)
         let sarasApproval = try await prepared(created, .approve, by: sara, in: group)
         let journal = try await journalCount(stage)
@@ -176,7 +176,7 @@ final class GroupConcurrencyTests: GroupEntityCellTestCase {
         let stage = try await makeGroupStage(founderNames: ["kjetil", "sara"])
         let (group, kjetil) = (stage.group, stage.founders[0])
         // Governance needs both owners, so one approval leaves it waiting.
-        let created = try await createProposal(amendRequest(templateID: "all-two"), in: group, as: kjetil)
+        let created = try await createProposal(amendRequest(templateID: OwnershipAgreement.allTwo.templateID), in: group, as: kjetil)
         let approval = try await prepared(created, .approve, by: kjetil, in: group)
         let rejection = try await prepared(created, .reject, by: kjetil, in: group)
         let journal = try await journalCount(stage)
@@ -211,7 +211,7 @@ final class GroupConcurrencyTests: GroupEntityCellTestCase {
     func testOneApprovalSentTwiceAtOnceIsCountedOnce() async throws {
         let stage = try await makeGroupStage(founderNames: ["kjetil", "sara"])
         let (group, kjetil) = (stage.group, stage.founders[0])
-        let created = try await createProposal(amendRequest(templateID: "all-two"), in: group, as: kjetil)
+        let created = try await createProposal(amendRequest(templateID: OwnershipAgreement.allTwo.templateID), in: group, as: kjetil)
         let approval = try await prepared(created, .approve, by: kjetil, in: group)
         try widenTheWindow(stage)
 

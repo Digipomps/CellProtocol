@@ -77,9 +77,12 @@ extension InteropFixturesV1Tests {
         return approval
     }
 
+    /// The decision every runtime takes: a `policy.amend` only under the
+    /// rule `amendmentRuleID` names, any other action under every rule
+    /// covering it (purpose quorum-per-access).
     static func bundleVerdict(_ policy: GovernancePolicy, _ bundle: ApprovalBundle) -> String {
         do {
-            let evaluation = try GovernancePolicyEvaluator.evaluate(policy: policy, bundle: bundle, now: verifyAt)
+            let evaluation = try GovernancePolicyEvaluator.decide(policy: policy, bundle: bundle, now: verifyAt)
             return "met:\(evaluation.ruleID):\(evaluation.clauseIndex)"
         } catch {
             return orgCode(error)
@@ -95,10 +98,20 @@ extension InteropFixturesV1Tests {
         let v2 = try orgPolicy([alice, bob], version: 2, previous: v1)
         let v3 = try orgPolicy([alice, bob, mallory], version: 3, previous: v2)
         let allTwo = try orgPolicy([alice, bob], agreement: .allTwo)
+        // purpose quorum-per-access: a second rule covers policy.amend and
+        // stands first. One owner meets it; the amendment rule wants both.
+        var twoAmendRules = try orgPolicy([alice, bob])
+        twoAmendRules.rules.insert(SigningRule(
+            ruleID: "k3v8x1q6z9wd",
+            anyOf: [ApprovalClause(requirements: [RoleCount(role: TestRole.owner, minimum: 1)])],
+            actionClasses: [OrganizationActionClass.policyAmend]), at: 0)
+        try twoAmendRules.validate()
         for (id, policy, text) in [
             ("org.policy.v1", v1, "Gruppa eies av Alice alene. Roller: én eier. Styring: alle eiere."),
             ("org.policy.v2", v2, "Bob er lagt til som eier. Peker på hashen til v1."),
             ("org.policy.all-two", allTwo, "Eierskapsavtalen all-two: to eiere for alt."),
+            ("org.policy.two-amend-rules", twoAmendRules,
+             "Alice og Bob. En ekstra regel, først i lista, dekker også policy.amend med én eier; amendmentRuleID peker på styringsregelen (alle eiere)."),
         ] {
             cases.append(try record(id, flow: flow, type: "GovernancePolicy", description: text,
                 value: policy, excluded: [], canonical: try policy.canonicalPayloadData(),
@@ -144,14 +157,21 @@ extension InteropFixturesV1Tests {
             ("role-id-word", GovernancePolicy(
                 policyID: orgAnchorID, version: 1,
                 members: [OrganizationMember(identity: alice.descriptor, roles: [wordRole], validFrom: orgValidFrom)],
-                rules: [SigningRule(ruleID: "signatur", anyOf: [ApprovalClause(requirements: [RoleCount(role: wordRole, minimum: 1)])],
+                rules: [SigningRule(ruleID: GovernancePolicy.soleProprietorshipRuleID, anyOf: [ApprovalClause(requirements: [RoleCount(role: wordRole, minimum: 1)])],
                                     actionClasses: ["*"])],
-                amendmentRuleID: "signatur", ownerRoleID: wordRole, validFrom: orgValidFrom),
+                amendmentRuleID: GovernancePolicy.soleProprietorshipRuleID, ownerRoleID: wordRole, validFrom: orgValidFrom),
              "Rolle-id-en er ordet owner, ikke en id uten mening: avvises."),
             ("role-id-non-ascii", moderatedVariant { $0.members[0].roles.append(OrganizationRole(rawValue: "q7f2k9m4x1t\u{00E5}")) },
              "En rolle-id med en bokstav utenfor ASCII: avvises."),
             ("role-id-padded", moderatedVariant { $0.memberRoleID = OrganizationRole(rawValue: " h4j9s2d7l3e") },
              "En rolle-id med mellomrom foran, riktig lengde: avvises; ingenting trimmes."),
+            // purpose quorum-per-access (I6-2): rule ids mean nothing and are unique.
+            ("rule-id-duplicate", moderatedVariant { $0.rules[2].ruleID = $0.rules[0].ruleID },
+             "To regler har samme regel-id: avvises; amendmentRuleID kunne ikke si hvilken."),
+            ("rule-id-word", moderatedVariant { $0.rules[0].ruleID = "roles" },
+             "Regel-id-en er ordet roles, ikke en id uten mening: avvises."),
+            ("rule-id-non-ascii", moderatedVariant { $0.rules[0].ruleID = "zjvs21ajbrx\u{00F8}" },
+             "En regel-id med en bokstav utenfor ASCII: avvises."),
         ]
         for (name, policy, text) in validations {
             cases.append(try record("org.policy-validate.\(name)", flow: flow, type: "GovernancePolicy", description: text,
@@ -259,7 +279,7 @@ extension InteropFixturesV1Tests {
         }
 
         cases.append(try bundleCase("org.bundle.role-issue.one-owner",
-            "Én eier holder for å gi en rolle under starten (roles-one-governance-all).", v1, "org.policy.v1",
+            "Én eier holder for å gi en rolle under startmalen (roller: én eier; styring: alle eiere).", v1, "org.policy.v1",
             ApprovalBundle(proposal: roleProposal, approvals: [aliceApproval])))
         cases.append(try bundleCase("org.bundle.role-issue.forged",
             "En forfalsket godkjenning avvises før regelen vurderes.", v1, "org.policy.v1",
@@ -295,6 +315,22 @@ extension InteropFixturesV1Tests {
         cases.append(try bundleCase("org.bundle.amend-v3.both",
             "Alice og Bob godkjenner begge; endringen holder.", v2, "org.policy.v2",
             ApprovalBundle(proposal: amendV3, approvals: [try orgApproval(amendV3, by: alice), try orgApproval(amendV3, by: bob)])))
+
+        // purpose quorum-per-access: an amendment is decided under the rule
+        // amendmentRuleID names, however many rules cover policy.amend.
+        let afterTwoRules = try orgPolicy([alice], version: 2, previous: twoAmendRules)
+        var amendTwoRules = try GovernancePolicyAmendment.proposal(replacing: twoAmendRules, with: afterTwoRules,
+            organizationAnchorID: orgAnchorID, proposer: alice.descriptor, createdAt: orgCreatedAt, expiresAt: orgExpiresAt,
+            nonce: bytes("org-nonce/amend-two-rules", count: 16))
+        amendTwoRules.proposalID = "prop-interop-amend-two-rules"
+        cases.append(try bundleCase("org.bundle.amend-two-rules.only-alice",
+            "To regler dekker policy.amend. Alice alene møter den første, men endringen avgjøres bare av amendment-regelen, som krever begge: avvises.",
+            twoAmendRules, "org.policy.two-amend-rules",
+            ApprovalBundle(proposal: amendTwoRules, approvals: [try orgApproval(amendTwoRules, by: alice)])))
+        cases.append(try bundleCase("org.bundle.amend-two-rules.both",
+            "To regler dekker policy.amend. Alice og Bob godkjenner; endringen godtas under amendment-regelen, ikke under den første regelen.",
+            twoAmendRules, "org.policy.two-amend-rules",
+            ApprovalBundle(proposal: amendTwoRules, approvals: [try orgApproval(amendTwoRules, by: alice), try orgApproval(amendTwoRules, by: bob)])))
 
         // Signed status lists.
         let issuerDID = try IdentityLinkProtocolService.did(for: custodian.descriptor)

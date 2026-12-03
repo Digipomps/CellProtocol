@@ -61,30 +61,35 @@ final class GroupMessageTableTests: XCTestCase {
         XCTAssertNil(GroupMessageCode.template("no-such-template"))
     }
 
-    func testARuleIsShownByItsNameNotItsID() throws {
-        XCTAssertEqual(OwnershipAgreement.rolesRuleID, "roles")
-        XCTAssertEqual(OwnershipAgreement.governanceRuleID, "governance")
-        XCTAssertEqual(OwnershipAgreement.membershipRuleID, "membership")
-        XCTAssertEqual(GroupMessageCode.rule(OwnershipAgreement.rolesRuleID), .ruleRoles)
-        XCTAssertEqual(GroupMessageCode.rule(OwnershipAgreement.governanceRuleID), .ruleGovernance)
-        XCTAssertEqual(GroupMessageCode.rule(OwnershipAgreement.membershipRuleID), .ruleMembership)
-        for oldID in ["roller", "styring", "medlemskap"] {
-            XCTAssertNil(GroupMessageCode.rule(oldID), oldID)
+    func testARuleIsNamedByItsActionClassNotItsID() throws {
+        // Rule ids mean nothing: none is a word, and none names a message.
+        for id in [OwnershipAgreement.rolesRuleID, OwnershipAgreement.governanceRuleID,
+                   OwnershipAgreement.membershipRuleID, GovernancePolicy.soleProprietorshipRuleID] {
+            XCTAssertTrue(GroupIdentifier.isValid(id), id)
+        }
+        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.roleIssue), .ruleRoles)
+        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.roleRevoke), .ruleRoles)
+        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.roleStatusPublish), .ruleRoles)
+        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.policyAmend), .ruleGovernance)
+        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.membershipAdmit), .ruleMembership)
+        XCTAssertEqual(GroupMessageCode.rule(forActionClass: OrganizationActionClass.membershipRevoke), .ruleMembership)
+        for notAClass in ["roles", "governance", "membership", "roller", "styring", "medlemskap",
+                          OwnershipAgreement.rolesRuleID, "contract.sign"] {
+            XCTAssertNil(GroupMessageCode.rule(forActionClass: notAClass), notAClass)
         }
 
         let neutral = GroupMessageTable.neutralEnglish
-        XCTAssertEqual(neutral.ruleName(OwnershipAgreement.rolesRuleID), "roles")
-        XCTAssertEqual(neutral.ruleName(OwnershipAgreement.governanceRuleID), "governance")
-        XCTAssertEqual(neutral.ruleName(OwnershipAgreement.membershipRuleID), "membership")
-        // A rule the agreement does not build is shown by its id.
-        XCTAssertEqual(neutral.ruleName("custom-rule"), "custom-rule")
+        XCTAssertEqual(neutral.ruleName(forActionClass: OrganizationActionClass.roleIssue), "roles")
+        XCTAssertEqual(neutral.ruleName(forActionClass: OrganizationActionClass.policyAmend), "governance")
+        XCTAssertEqual(neutral.ruleName(forActionClass: OrganizationActionClass.membershipAdmit), "membership")
+        // A class no template names is never shown by a rule id.
+        XCTAssertEqual(neutral.ruleName(forActionClass: "contract.sign"), "")
 
         let norwegian = try GroupMessageTable(validating: [
             "rule.roles": "roller", "rule.governance": "styring", "rule.membership": "medlemskap"])
-        XCTAssertEqual(norwegian.ruleName(OwnershipAgreement.rolesRuleID), "roller")
-        XCTAssertEqual(norwegian.ruleName(OwnershipAgreement.governanceRuleID), "styring")
-        XCTAssertEqual(norwegian.ruleName(OwnershipAgreement.membershipRuleID), "medlemskap")
-        XCTAssertEqual(norwegian.ruleName("custom-rule"), "custom-rule")
+        XCTAssertEqual(norwegian.ruleName(forActionClass: OrganizationActionClass.roleRevoke), "roller")
+        XCTAssertEqual(norwegian.ruleName(forActionClass: OrganizationActionClass.policyAmend), "styring")
+        XCTAssertEqual(norwegian.ruleName(forActionClass: OrganizationActionClass.membershipRevoke), "medlemskap")
     }
 
     func testAGroupWordsItsOwnSentences() throws {

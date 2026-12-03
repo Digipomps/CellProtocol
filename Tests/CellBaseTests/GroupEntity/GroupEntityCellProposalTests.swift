@@ -476,13 +476,13 @@ extension GroupEntityCellTests {
 
         // Other next policies the cell does not build.
         await assertGroupError(.refused("nothing_to_amend"), "an amendment that changes nothing") {
-            try await self.createProposal(self.amendRequest(templateID: "roles-one-governance-all"), in: group, as: founder)
+            try await self.createProposal(self.amendRequest(templateID: OwnershipAgreement.rolesOneGovernanceAll.templateID), in: group, as: founder)
         }
         await assertGroupError(.invalidPayload("templateID_unknown"), "a template that does not exist") {
             try await self.createProposal(self.amendRequest(templateID: "alle-bestemmer"), in: group, as: founder)
         }
         await assertGroupError(.refused("quorum_cannot_be_met"), "two owners required of one") {
-            try await self.createProposal(self.amendRequest(templateID: "all-two"), in: group, as: founder)
+            try await self.createProposal(self.amendRequest(templateID: OwnershipAgreement.allTwo.templateID), in: group, as: founder)
         }
         await assertGroupError(.refused("no_owners"), "removing the only owner") {
             try await self.createProposal(self.amendRequest(removeOwnerUUID: own.uuid), in: group, as: founder)
@@ -502,7 +502,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(next.version, 2)
         XCTAssertEqual(next.previousPolicyHash, try current.policyHash())
         XCTAssertEqual(next.owners, [own, try descriptor(other)])
-        XCTAssertEqual(GroupEntityCell.templateID(of: next), "roles-one-governance-all")
+        XCTAssertEqual(GroupEntityCell.templateID(of: next), OwnershipAgreement.rolesOneGovernanceAll.templateID)
         XCTAssertEqual(next.members.first?.validFrom, FixtureGroup.sealedAt, "the founder is an owner since genesis")
         XCTAssertEqual(next.members.last?.validFrom, "2026-12-02T12:00:00Z")
     }
@@ -778,7 +778,7 @@ extension GroupEntityCellTests {
         // The policy moves. A role proposed under v1 is over when v2 is in
         // force, whoever has or has not approved it.
         let underV1 = try await createProposal(try roleRequest(subject: ola, role: TestRole.researcher), in: group, as: founder)
-        let amendment = try await createProposal(amendRequest(templateID: "one-alone"), in: group, as: founder)
+        let amendment = try await createProposal(amendRequest(templateID: OwnershipAgreement.oneAlone.templateID), in: group, as: founder)
         let adopted = try await decide(amendment, in: group, as: founder)
         XCTAssertEqual(adopted[Proposal.status], .string("signed"))
         XCTAssertEqual(adopted[Proposal.resultRef], .string("2"))
@@ -790,7 +790,7 @@ extension GroupEntityCellTests {
             try await self.decide(underV1, in: group, as: founder)
         }
         state = try await groupState(group, as: founder)
-        XCTAssertEqual(state[GroupState.selectedTemplate], .string("one-alone"))
+        XCTAssertEqual(state[GroupState.selectedTemplate], .string(OwnershipAgreement.oneAlone.templateID))
         XCTAssertEqual(rows(state[GroupState.agreement]).map { $0["requires"] }, [
             .string("én eier"), .string("én eier"), .string("én eier"),
         ])

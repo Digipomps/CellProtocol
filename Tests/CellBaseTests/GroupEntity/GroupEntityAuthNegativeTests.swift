@@ -178,7 +178,7 @@ final class GroupEntityAuthNegativeTests: GroupEntityCellTestCase {
         let (kjetil, petter) = (stage.founders[0], stage.founders[1])
         let sara = await identity("founder:sara", displayName: "sara")
         let created = try await createProposal(amendRequest(addOwner: try descriptor(sara)), in: group, as: kjetil)
-        let other = try await createProposal(amendRequest(templateID: "all-two"), in: group, as: kjetil)
+        let other = try await createProposal(amendRequest(templateID: OwnershipAgreement.allTwo.templateID), in: group, as: kjetil)
 
         func refused(_ code: String, _ what: String, _ approval: Data, as requester: Identity, line: UInt = #line) async {
             await assertGroupError(.refused(code), what, line: line) {

@@ -84,7 +84,7 @@ final class GroupCellStackTests: GroupEntityCellTestCase {
         let revocation = try await createProposal(revokeRequest([issued[0]]), in: group, as: kjetil)
         let revoked = try await decide(revocation, in: group, as: kjetil)
         XCTAssertEqual(revoked[Proposal.status], .string("signed"))
-        let amendment = try await createProposal(amendRequest(templateID: "all-two"), in: group, as: kjetil)
+        let amendment = try await createProposal(amendRequest(templateID: OwnershipAgreement.allTwo.templateID), in: group, as: kjetil)
         try await decide(amendment, in: group, as: kjetil)
         let amended = try await decide(amendment, in: group, as: sara)
         XCTAssertEqual(amended[Proposal.status], .string("signed"))
@@ -101,7 +101,7 @@ final class GroupCellStackTests: GroupEntityCellTestCase {
         try await decide(catalogue, in: group, as: kjetil)
         let applied = try await decide(catalogue, in: group, as: sara)
         XCTAssertEqual(applied[Proposal.status], .string("signed"))
-        let refused = try await createProposal(amendRequest(templateID: "one-alone"), in: group, as: kjetil)
+        let refused = try await createProposal(amendRequest(templateID: OwnershipAgreement.oneAlone.templateID), in: group, as: kjetil)
         try await decide(refused, in: group, as: sara, .reject)
         let waiting = try await identity("student:waiting")
         for _ in 0..<8 {

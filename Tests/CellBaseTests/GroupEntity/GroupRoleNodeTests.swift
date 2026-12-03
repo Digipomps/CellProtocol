@@ -236,14 +236,14 @@ final class GroupRoleNodeTests: GroupEntityPureTestCase {
     func testRandomRoleIDsGiveTheSameVerdicts() async throws {
         let fixed = try await verdicts(roles: (TestRole.owner, TestRole.moderator, TestRole.member))
         XCTAssertEqual(fixed, [
-            "issue-by-owner:met:roles",
-            "issue-by-moderator:refused(CellBase.GovernanceEvaluationError.clauseNotSatisfied(ruleID: \"roles\"))",
-            "admit-by-moderator:met:membership:member-role",
-            "admit-by-owner:met:membership:member-role",
-            "amend-by-moderator:amendment(CellBase.GovernancePolicyChainError.approvalsRefused(CellBase.GovernanceEvaluationError.clauseNotSatisfied(ruleID: \"governance\")))",
+            "issue-by-owner:met:\(OwnershipAgreement.rolesRuleID)",
+            "issue-by-moderator:refused(CellBase.GovernanceEvaluationError.clauseNotSatisfied(ruleID: \"\(OwnershipAgreement.rolesRuleID)\"))",
+            "admit-by-moderator:met:\(OwnershipAgreement.membershipRuleID):member-role",
+            "admit-by-owner:met:\(OwnershipAgreement.membershipRuleID):member-role",
+            "amend-by-moderator:amendment(CellBase.GovernancePolicyChainError.approvalsRefused(CellBase.GovernanceEvaluationError.clauseNotSatisfied(ruleID: \"\(OwnershipAgreement.governanceRuleID)\")))",
             "admit-other-role:notAMembershipCredential",
             "issue-member-role:membershipNeedsMembershipAdmit",
-            "revoke-membership:met:membership",
+            "revoke-membership:met:\(OwnershipAgreement.membershipRuleID)",
             "revoke-role-as-membership:notAMembershipCredential",
         ])
         for _ in 0..<3 {
