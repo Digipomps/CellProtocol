@@ -1,8 +1,8 @@
 {
-  "canonicalBase64" : "eyJhcHByb3ZlZEF0IjoiMjAyNi0xMC0yN1QxMTo1OTozMFoiLCJhcHByb3ZlciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6ImFsaWNlIiwicHVibGljS2V5IjoiMUtxbnpEbGprTmhpalkwRVhoK0Y3eWVtM3lTOXNIM01NZm5vOUtEYjRRWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBBMTFDIn0sImRlY2lzaW9uIjoiYXBwcm92ZSIsInByb3Bvc2FsSGFzaCI6Iml1Wk85S0R3VkJSNzh2cCtWQnNKYmlvUkNTZ2htMHlzU29KajJqM1NjbHc9Iiwicm9sZSI6InE3ZjJrOW00eDF0YSIsInZlcnNpb24iOjF9",
-  "canonicalSHA256Hex" : "dcccd5ca0b8430673b606addbc17b384e29e86fe3756984a16145ed208b6ae8e",
+  "canonicalBase64" : "eyJhcHByb3ZlZEF0IjoiMjAyNi0xMC0yN1QxMTo1OTozMFoiLCJhcHByb3ZlciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6ImFsaWNlIiwicHVibGljS2V5IjoiMUtxbnpEbGprTmhpalkwRVhoK0Y3eWVtM3lTOXNIM01NZm5vOUtEYjRRWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBBMTFDIn0sImRlY2lzaW9uIjoiYXBwcm92ZSIsInByb3Bvc2FsSGFzaCI6Im95QlZFMUNMamVPRTZ3d2d0XC9yb0VuTHc0aEpMc21NREFOVDhQYlwvT096QT0iLCJyb2xlIjoicTdmMms5bTR4MXRhIiwidmVyc2lvbiI6MX0=",
+  "canonicalSHA256Hex" : "d65d91d5e5db40ff13e3582caf3f1341fb05c002918a48e7d90688d0105e2c40",
   "description" : "Alice godkjenner forslaget med sin egen nøkkel.",
-  "encodedBase64" : "eyJhcHByb3ZlZEF0IjoiMjAyNi0xMC0yN1QxMTo1OTozMFoiLCJhcHByb3ZlciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6ImFsaWNlIiwicHVibGljS2V5IjoiMUtxbnpEbGprTmhpalkwRVhoK0Y3eWVtM3lTOXNIM01NZm5vOUtEYjRRWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBBMTFDIn0sImRlY2lzaW9uIjoiYXBwcm92ZSIsInByb3Bvc2FsSGFzaCI6Iml1Wk85S0R3VkJSNzh2cCtWQnNKYmlvUkNTZ2htMHlzU29KajJqM1NjbHc9Iiwicm9sZSI6InE3ZjJrOW00eDF0YSIsInNpZ25hdHVyZSI6IkVuM2oxU1JtV20rZWF2dFNzOEJZZVJzT2I1NDdcL09MNjVHRnVJaCtodEh4Uk9OS2pXemFHbjdiYTV4Zm1za2hcL0NkVFwvUjVrc1hkQXlvMnZDM1VESkNnPT0iLCJ2ZXJzaW9uIjoxfQ==",
+  "encodedBase64" : "eyJhcHByb3ZlZEF0IjoiMjAyNi0xMC0yN1QxMTo1OTozMFoiLCJhcHByb3ZlciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6ImFsaWNlIiwicHVibGljS2V5IjoiMUtxbnpEbGprTmhpalkwRVhoK0Y3eWVtM3lTOXNIM01NZm5vOUtEYjRRWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBBMTFDIn0sImRlY2lzaW9uIjoiYXBwcm92ZSIsInByb3Bvc2FsSGFzaCI6Im95QlZFMUNMamVPRTZ3d2d0XC9yb0VuTHc0aEpMc21NREFOVDhQYlwvT096QT0iLCJyb2xlIjoicTdmMms5bTR4MXRhIiwic2lnbmF0dXJlIjoiY0dVbDVCY0k4Z3VOZkVkcnhTZzNjUFJmRFRVZzZGRzcyaGZcL0p0NzN1TVJNbTRHc3lKR01MMFpBenErYXhNWVdnZUJnNCtQNzFxUEx3cXdjcjcyT0JnPT0iLCJ2ZXJzaW9uIjoxfQ==",
   "excludedTopLevelKeys" : [
     "signature"
   ],
@@ -22,15 +22,15 @@
       "uuid" : "6F1C2B0A-0000-4000-8000-00000000A11C"
     },
     "decision" : "approve",
-    "proposalHash" : "iuZO9KDwVBR78vp+VBsJbioRCSghm0ysSoJj2j3Sclw=",
+    "proposalHash" : "oyBVE1CLjeOE6wwgt\/roEnLw4hJLsmMDANT8Pb\/OOzA=",
     "role" : "q7f2k9m4x1ta",
-    "signature" : "En3j1SRmWm+eavtSs8BYeRsOb547\/OL65GFuIh+htHxRONKjWzaGn7ba5xfmskh\/CdT\/R5ksXdAyo2vC3UDJCg==",
+    "signature" : "cGUl5BcI8guNfEdrxSg3cPRfDTUg6FG72hf\/Jt73uMRMm4GsyJGML0ZAzq+axMYWgeBg4+P71qPLwqwcr72OBg==",
     "version" : 1
   },
   "related" : {
     "proposal" : "org.proposal.role-issue"
   },
-  "signatureBase64" : "En3j1SRmWm+eavtSs8BYeRsOb547\/OL65GFuIh+htHxRONKjWzaGn7ba5xfmskh\/CdT\/R5ksXdAyo2vC3UDJCg==",
+  "signatureBase64" : "cGUl5BcI8guNfEdrxSg3cPRfDTUg6FG72hf\/Jt73uMRMm4GsyJGML0ZAzq+axMYWgeBg4+P71qPLwqwcr72OBg==",
   "signer" : {
     "algorithm" : "EdDSA",
     "curveType" : "Curve25519",

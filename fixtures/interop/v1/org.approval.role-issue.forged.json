@@ -1,8 +1,8 @@
 {
-  "canonicalBase64" : "eyJhcHByb3ZlZEF0IjoiMjAyNi0xMC0yN1QxMTo1OTozMFoiLCJhcHByb3ZlciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6ImFsaWNlIiwicHVibGljS2V5IjoiMUtxbnpEbGprTmhpalkwRVhoK0Y3eWVtM3lTOXNIM01NZm5vOUtEYjRRWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBBMTFDIn0sImRlY2lzaW9uIjoiYXBwcm92ZSIsInByb3Bvc2FsSGFzaCI6Iml1Wk85S0R3VkJSNzh2cCtWQnNKYmlvUkNTZ2htMHlzU29KajJqM1NjbHc9Iiwicm9sZSI6InE3ZjJrOW00eDF0YSIsInZlcnNpb24iOjF9",
-  "canonicalSHA256Hex" : "dcccd5ca0b8430673b606addbc17b384e29e86fe3756984a16145ed208b6ae8e",
+  "canonicalBase64" : "eyJhcHByb3ZlZEF0IjoiMjAyNi0xMC0yN1QxMTo1OTozMFoiLCJhcHByb3ZlciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6ImFsaWNlIiwicHVibGljS2V5IjoiMUtxbnpEbGprTmhpalkwRVhoK0Y3eWVtM3lTOXNIM01NZm5vOUtEYjRRWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBBMTFDIn0sImRlY2lzaW9uIjoiYXBwcm92ZSIsInByb3Bvc2FsSGFzaCI6Im95QlZFMUNMamVPRTZ3d2d0XC9yb0VuTHc0aEpMc21NREFOVDhQYlwvT096QT0iLCJyb2xlIjoicTdmMms5bTR4MXRhIiwidmVyc2lvbiI6MX0=",
+  "canonicalSHA256Hex" : "d65d91d5e5db40ff13e3582caf3f1341fb05c002918a48e7d90688d0105e2c40",
   "description" : "Godkjenningen sier Alice, men er signert av Mallory.",
-  "encodedBase64" : "eyJhcHByb3ZlZEF0IjoiMjAyNi0xMC0yN1QxMTo1OTozMFoiLCJhcHByb3ZlciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6ImFsaWNlIiwicHVibGljS2V5IjoiMUtxbnpEbGprTmhpalkwRVhoK0Y3eWVtM3lTOXNIM01NZm5vOUtEYjRRWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBBMTFDIn0sImRlY2lzaW9uIjoiYXBwcm92ZSIsInByb3Bvc2FsSGFzaCI6Iml1Wk85S0R3VkJSNzh2cCtWQnNKYmlvUkNTZ2htMHlzU29KajJqM1NjbHc9Iiwicm9sZSI6InE3ZjJrOW00eDF0YSIsInNpZ25hdHVyZSI6InF1eE1zdlZQd24xXC9IM3B4UG9oZEEzcW1SNFRJUzRYK1NpcUo4cU0yNFwvbHRGcjdacllEdFwvak9Wb0d4R25DQ1dTRTk1RFJDaDc4ZHhUNjQ2aVhvYkNRPT0iLCJ2ZXJzaW9uIjoxfQ==",
+  "encodedBase64" : "eyJhcHByb3ZlZEF0IjoiMjAyNi0xMC0yN1QxMTo1OTozMFoiLCJhcHByb3ZlciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6ImFsaWNlIiwicHVibGljS2V5IjoiMUtxbnpEbGprTmhpalkwRVhoK0Y3eWVtM3lTOXNIM01NZm5vOUtEYjRRWT0iLCJ1dWlkIjoiNkYxQzJCMEEtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBBMTFDIn0sImRlY2lzaW9uIjoiYXBwcm92ZSIsInByb3Bvc2FsSGFzaCI6Im95QlZFMUNMamVPRTZ3d2d0XC9yb0VuTHc0aEpMc21NREFOVDhQYlwvT096QT0iLCJyb2xlIjoicTdmMms5bTR4MXRhIiwic2lnbmF0dXJlIjoicnUwTjl2YmRrMkdFaTlHMjZJa3RmeVpZOTl3TWRMd1FVVVIwaEdsSjRtTmdabm1aOXZQQXRwaG55c3VOSHZ2cGE0czVXanJMS2g1a21DZDJCTGFGQnc9PSIsInZlcnNpb24iOjF9",
   "excludedTopLevelKeys" : [
     "signature"
   ],
@@ -22,15 +22,15 @@
       "uuid" : "6F1C2B0A-0000-4000-8000-00000000A11C"
     },
     "decision" : "approve",
-    "proposalHash" : "iuZO9KDwVBR78vp+VBsJbioRCSghm0ysSoJj2j3Sclw=",
+    "proposalHash" : "oyBVE1CLjeOE6wwgt\/roEnLw4hJLsmMDANT8Pb\/OOzA=",
     "role" : "q7f2k9m4x1ta",
-    "signature" : "quxMsvVPwn1\/H3pxPohdA3qmR4TIS4X+SiqJ8qM24\/ltFr7ZrYDt\/jOVoGxGnCCWSE95DRCh78dxT646iXobCQ==",
+    "signature" : "ru0N9vbdk2GEi9G26IktfyZY99wMdLwQUUR0hGlJ4mNgZnmZ9vPAtphnysuNHvvpa4s5WjrLKh5kmCd2BLaFBw==",
     "version" : 1
   },
   "related" : {
     "proposal" : "org.proposal.role-issue"
   },
-  "signatureBase64" : "quxMsvVPwn1\/H3pxPohdA3qmR4TIS4X+SiqJ8qM24\/ltFr7ZrYDt\/jOVoGxGnCCWSE95DRCh78dxT646iXobCQ==",
+  "signatureBase64" : "ru0N9vbdk2GEi9G26IktfyZY99wMdLwQUUR0hGlJ4mNgZnmZ9vPAtphnysuNHvvpa4s5WjrLKh5kmCd2BLaFBw==",
   "signer" : {
     "algorithm" : "EdDSA",
     "curveType" : "Curve25519",
