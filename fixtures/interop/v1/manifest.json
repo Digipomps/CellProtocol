@@ -296,6 +296,12 @@
       "type" : "GovernancePolicy"
     },
     {
+      "file" : "org.policy.two-amend-rules.json",
+      "flow" : "org",
+      "id" : "org.policy.two-amend-rules",
+      "type" : "GovernancePolicy"
+    },
+    {
       "file" : "org.policy-validate.sole-proprietorship.json",
       "flow" : "org",
       "id" : "org.policy-validate.sole-proprietorship",
@@ -365,6 +371,24 @@
       "file" : "org.policy-validate.role-id-padded.json",
       "flow" : "org",
       "id" : "org.policy-validate.role-id-padded",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.rule-id-duplicate.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.rule-id-duplicate",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.rule-id-word.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.rule-id-word",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.rule-id-non-ascii.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.rule-id-non-ascii",
       "type" : "GovernancePolicy"
     },
     {
@@ -461,6 +485,18 @@
       "file" : "org.bundle.amend-v3.both.json",
       "flow" : "org",
       "id" : "org.bundle.amend-v3.both",
+      "type" : "ApprovalBundle"
+    },
+    {
+      "file" : "org.bundle.amend-two-rules.only-alice.json",
+      "flow" : "org",
+      "id" : "org.bundle.amend-two-rules.only-alice",
+      "type" : "ApprovalBundle"
+    },
+    {
+      "file" : "org.bundle.amend-two-rules.both.json",
+      "flow" : "org",
+      "id" : "org.bundle.amend-two-rules.both",
       "type" : "ApprovalBundle"
     },
     {

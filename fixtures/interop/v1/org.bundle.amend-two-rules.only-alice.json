@@ -1,0 +1,58 @@
+{
+  "canonicalBase64" : "eyJhcHByb3ZhbHMiOlt7ImFwcHJvdmVkQXQiOiIyMDI2LTEwLTI3VDExOjU5OjMwWiIsImFwcHJvdmVyIjp7ImFsZ29yaXRobSI6IkVkRFNBIiwiY3VydmVUeXBlIjoiQ3VydmUyNTUxOSIsImRpc3BsYXlOYW1lIjoiYWxpY2UiLCJwdWJsaWNLZXkiOiIxS3FuekRsamtOaGlqWTBFWGgrRjd5ZW0zeVM5c0gzTU1mbm85S0RiNFFZPSIsInV1aWQiOiI2RjFDMkIwQS0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMEExMUMifSwiZGVjaXNpb24iOiJhcHByb3ZlIiwicHJvcG9zYWxIYXNoIjoibTlQSEMraFZ5M3F1bGZzRGkxN3FBb2tqQjhuN0dDMGRycUwxWDE2YmFEMD0iLCJyb2xlIjoicTdmMms5bTR4MXRhIiwic2lnbmF0dXJlIjoiZEYxMGRCTG81Vk5vVk80dDkweGQwc3RPdGc5RmZpeno4THZHR3dkTXduVXErYjF5NGhuc2JKMDM5M2pCalNkTkFQcWNYZG1LYTJ3WE5VTG03Znd5QWc9PSIsInZlcnNpb24iOjF9XSwicHJvcG9zYWwiOnsiYWN0aW9uQ2xhc3MiOiJwb2xpY3kuYW1lbmQiLCJhdWRpZW5jZSI6ImVudGl0eTppbnRlcm9wLWdydXBwZSIsImNyZWF0ZWRBdCI6IjIwMjYtMTAtMjdUMTE6NTk6MDBaIiwiZXhwaXJlc0F0IjoiMjAyNi0xMC0yN1QxMjowOTowMFoiLCJub25jZSI6IjV6Z21aOXFIRmdFMkVpR2MxN0Ztc2c9PSIsIm9yZ2FuaXphdGlvbkFuY2hvcklEIjoiZW50aXR5OmludGVyb3AtZ3J1cHBlIiwicGF5bG9hZEhhc2giOiIxRzNlRmVjQmtNT2gzUURTbGdXcWZtazg3RFRURmZGb3pQWTJnXC9BTzduOD0iLCJwYXlsb2FkU3VtbWFyeSI6IlBvbGljeSB2MSDihpIgdjIuIEZqZXJuZXQgZWllcjogYm9iLiIsInBvbGljeUhhc2giOiJJSnBJNnpwZWhJZ1dSVmFOWHBzTExnTTdGUHd4andya3U1Z3lWYkZZY3BrPSIsInByb3Bvc2FsSUQiOiJwcm9wLWludGVyb3AtYW1lbmQtdHdvLXJ1bGVzIiwicHJvcG9zZXIiOnsiYWxnb3JpdGhtIjoiRWREU0EiLCJjdXJ2ZVR5cGUiOiJDdXJ2ZTI1NTE5IiwiZGlzcGxheU5hbWUiOiJhbGljZSIsInB1YmxpY0tleSI6IjFLcW56RGxqa05oaWpZMEVYaCtGN3llbTN5UzlzSDNNTWZubzlLRGI0UVk9IiwidXVpZCI6IjZGMUMyQjBBLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQTExQyJ9LCJ2ZXJzaW9uIjoxfX0=",
+  "canonicalSHA256Hex" : "9dc2a773a087a333dc98e20e054c5c990180363d4284bbb87da60afb16fa38d2",
+  "description" : "To regler dekker policy.amend. Alice alene møter den første, men endringen avgjøres bare av amendment-regelen, som krever begge: avvises.",
+  "encodedBase64" : "eyJhcHByb3ZhbHMiOlt7ImFwcHJvdmVkQXQiOiIyMDI2LTEwLTI3VDExOjU5OjMwWiIsImFwcHJvdmVyIjp7ImFsZ29yaXRobSI6IkVkRFNBIiwiY3VydmVUeXBlIjoiQ3VydmUyNTUxOSIsImRpc3BsYXlOYW1lIjoiYWxpY2UiLCJwdWJsaWNLZXkiOiIxS3FuekRsamtOaGlqWTBFWGgrRjd5ZW0zeVM5c0gzTU1mbm85S0RiNFFZPSIsInV1aWQiOiI2RjFDMkIwQS0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMEExMUMifSwiZGVjaXNpb24iOiJhcHByb3ZlIiwicHJvcG9zYWxIYXNoIjoibTlQSEMraFZ5M3F1bGZzRGkxN3FBb2tqQjhuN0dDMGRycUwxWDE2YmFEMD0iLCJyb2xlIjoicTdmMms5bTR4MXRhIiwic2lnbmF0dXJlIjoiZEYxMGRCTG81Vk5vVk80dDkweGQwc3RPdGc5RmZpeno4THZHR3dkTXduVXErYjF5NGhuc2JKMDM5M2pCalNkTkFQcWNYZG1LYTJ3WE5VTG03Znd5QWc9PSIsInZlcnNpb24iOjF9XSwicHJvcG9zYWwiOnsiYWN0aW9uQ2xhc3MiOiJwb2xpY3kuYW1lbmQiLCJhdWRpZW5jZSI6ImVudGl0eTppbnRlcm9wLWdydXBwZSIsImNyZWF0ZWRBdCI6IjIwMjYtMTAtMjdUMTE6NTk6MDBaIiwiZXhwaXJlc0F0IjoiMjAyNi0xMC0yN1QxMjowOTowMFoiLCJub25jZSI6IjV6Z21aOXFIRmdFMkVpR2MxN0Ztc2c9PSIsIm9yZ2FuaXphdGlvbkFuY2hvcklEIjoiZW50aXR5OmludGVyb3AtZ3J1cHBlIiwicGF5bG9hZEhhc2giOiIxRzNlRmVjQmtNT2gzUURTbGdXcWZtazg3RFRURmZGb3pQWTJnXC9BTzduOD0iLCJwYXlsb2FkU3VtbWFyeSI6IlBvbGljeSB2MSDihpIgdjIuIEZqZXJuZXQgZWllcjogYm9iLiIsInBvbGljeUhhc2giOiJJSnBJNnpwZWhJZ1dSVmFOWHBzTExnTTdGUHd4andya3U1Z3lWYkZZY3BrPSIsInByb3Bvc2FsSUQiOiJwcm9wLWludGVyb3AtYW1lbmQtdHdvLXJ1bGVzIiwicHJvcG9zZXIiOnsiYWxnb3JpdGhtIjoiRWREU0EiLCJjdXJ2ZVR5cGUiOiJDdXJ2ZTI1NTE5IiwiZGlzcGxheU5hbWUiOiJhbGljZSIsInB1YmxpY0tleSI6IjFLcW56RGxqa05oaWpZMEVYaCtGN3llbTN5UzlzSDNNTWZubzlLRGI0UVk9IiwidXVpZCI6IjZGMUMyQjBBLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQTExQyJ9LCJ2ZXJzaW9uIjoxfX0=",
+  "excludedTopLevelKeys" : [
+
+  ],
+  "expect" : {
+    "signatureValid" : false,
+    "verdict" : "clauseNotSatisfied"
+  },
+  "flow" : "org",
+  "id" : "org.bundle.amend-two-rules.only-alice",
+  "object" : {
+    "approvals" : [
+      {
+        "approvedAt" : "2026-10-27T11:59:30Z",
+        "approver" : {
+          "algorithm" : "EdDSA",
+          "curveType" : "Curve25519",
+          "displayName" : "alice",
+          "publicKey" : "1KqnzDljkNhijY0EXh+F7yem3yS9sH3MMfno9KDb4QY=",
+          "uuid" : "6F1C2B0A-0000-4000-8000-00000000A11C"
+        },
+        "decision" : "approve",
+        "proposalHash" : "m9PHC+hVy3qulfsDi17qAokjB8n7GC0drqL1X16baD0=",
+        "role" : "q7f2k9m4x1ta",
+        "signature" : "dF10dBLo5VNoVO4t90xd0stOtg9Ffizz8LvGGwdMwnUq+b1y4hnsbJ0393jBjSdNAPqcXdmKa2wXNULm7fwyAg==",
+        "version" : 1
+      }
+    ],
+    "proposal" : {
+      "actionClass" : "policy.amend",
+      "audience" : "entity:interop-gruppe",
+      "createdAt" : "2026-10-27T11:59:00Z",
+      "expiresAt" : "2026-10-27T12:09:00Z",
+      "nonce" : "5zgmZ9qHFgE2EiGc17Fmsg==",
+      "organizationAnchorID" : "entity:interop-gruppe",
+      "payloadHash" : "1G3eFecBkMOh3QDSlgWqfmk87DTTFfFozPY2g\/AO7n8=",
+      "payloadSummary" : "Policy v1 → v2. Fjernet eier: bob.",
+      "policyHash" : "IJpI6zpehIgWRVaNXpsLLgM7FPwxjwrku5gyVbFYcpk=",
+      "proposalID" : "prop-interop-amend-two-rules",
+      "proposer" : {
+        "algorithm" : "EdDSA",
+        "curveType" : "Curve25519",
+        "displayName" : "alice",
+        "publicKey" : "1KqnzDljkNhijY0EXh+F7yem3yS9sH3MMfno9KDb4QY=",
+        "uuid" : "6F1C2B0A-0000-4000-8000-00000000A11C"
+      },
+      "version" : 1
+    }
+  },
+  "related" : {
+    "policy" : "org.policy.two-amend-rules"
+  },
+  "type" : "ApprovalBundle"
+}

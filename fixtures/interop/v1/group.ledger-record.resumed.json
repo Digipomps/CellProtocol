@@ -1,8 +1,8 @@
 {
-  "canonicalBase64" : "aGF2ZW4uZ3JvdXAubGVkZ2VyLXJlY29yZC52MQp7ImFjdG9yIjp7ImFsZ29yaXRobSI6IkVkRFNBIiwiY3VydmVUeXBlIjoiQ3VydmUyNTUxOSIsImRpc3BsYXlOYW1lIjoiZ3JvdXAtbm9kZS1vd25lciIsInB1YmxpY0tleSI6IkVneVF6TTJyTDArRUFCazVZSzVyWUk5eW9DZGpBNXF5WU5pYlZkK2tVcms9IiwidXVpZCI6IjBEOUEwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQTBERSJ9LCJhbmNob3IiOiJlbnRpdHk6aW50ZXJvcC1ncm91cCIsImNyZWF0ZWRBdCI6IjIwMjYtMTAtMDJUMDk6MDU6MDBaIiwia2luZCI6InJlc3VtZWQiLCJwcmV2aW91c1JlY29yZEhhc2giOiJXOWRoTmk0Z2JiaVFhakxUbVl6Z0pGUytqdlpIK2N0T2Noam52eFdGSkNFPSIsInNlcXVlbmNlIjo2fQ==",
-  "canonicalSHA256Hex" : "de7f531877fff4154407313a3dbbf5a652def016f07e6b03e93aa4efe5f6b4f7",
+  "canonicalBase64" : "aGF2ZW4uZ3JvdXAubGVkZ2VyLXJlY29yZC52MQp7ImFjdG9yIjp7ImFsZ29yaXRobSI6IkVkRFNBIiwiY3VydmVUeXBlIjoiQ3VydmUyNTUxOSIsImRpc3BsYXlOYW1lIjoiZ3JvdXAtbm9kZS1vd25lciIsInB1YmxpY0tleSI6IkVneVF6TTJyTDArRUFCazVZSzVyWUk5eW9DZGpBNXF5WU5pYlZkK2tVcms9IiwidXVpZCI6IjBEOUEwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQTBERSJ9LCJhbmNob3IiOiJlbnRpdHk6aW50ZXJvcC1ncm91cCIsImNyZWF0ZWRBdCI6IjIwMjYtMTAtMDJUMDk6MDU6MDBaIiwia2luZCI6InJlc3VtZWQiLCJwcmV2aW91c1JlY29yZEhhc2giOiJudTlQNTRnWnZTWHhwcWNqdlVFWHE3MFwvNmhPYnpnNTNTTFNXRGlZZGwyWT0iLCJzZXF1ZW5jZSI6Nn0=",
+  "canonicalSHA256Hex" : "edbf063adbcfbadcf6e768040ff83fbd62bbb3a83504ceeff7cf5832f043a66e",
   "description" : "A resume carries nothing but the anchor.",
-  "encodedBase64" : "eyJhY3RvciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6Imdyb3VwLW5vZGUtb3duZXIiLCJwdWJsaWNLZXkiOiJFZ3lRek0yckwwK0VBQms1WUs1cllJOXlvQ2RqQTVxeVlOaWJWZCtrVXJrPSIsInV1aWQiOiIwRDlBMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMEEwREUifSwiYW5jaG9yIjoiZW50aXR5OmludGVyb3AtZ3JvdXAiLCJjcmVhdGVkQXQiOiIyMDI2LTEwLTAyVDA5OjA1OjAwWiIsImtpbmQiOiJyZXN1bWVkIiwicHJldmlvdXNSZWNvcmRIYXNoIjoiVzlkaE5pNGdiYmlRYWpMVG1ZemdKRlMranZaSCtjdE9jaGpudnhXRkpDRT0iLCJzZXF1ZW5jZSI6Nn0=",
+  "encodedBase64" : "eyJhY3RvciI6eyJhbGdvcml0aG0iOiJFZERTQSIsImN1cnZlVHlwZSI6IkN1cnZlMjU1MTkiLCJkaXNwbGF5TmFtZSI6Imdyb3VwLW5vZGUtb3duZXIiLCJwdWJsaWNLZXkiOiJFZ3lRek0yckwwK0VBQms1WUs1cllJOXlvQ2RqQTVxeVlOaWJWZCtrVXJrPSIsInV1aWQiOiIwRDlBMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMEEwREUifSwiYW5jaG9yIjoiZW50aXR5OmludGVyb3AtZ3JvdXAiLCJjcmVhdGVkQXQiOiIyMDI2LTEwLTAyVDA5OjA1OjAwWiIsImtpbmQiOiJyZXN1bWVkIiwicHJldmlvdXNSZWNvcmRIYXNoIjoibnU5UDU0Z1p2U1h4cHFjanZVRVhxNzBcLzZoT2J6ZzUzU0xTV0RpWWRsMlk9Iiwic2VxdWVuY2UiOjZ9",
   "excludedTopLevelKeys" : [
 
   ],
@@ -23,11 +23,11 @@
     "anchor" : "entity:interop-group",
     "createdAt" : "2026-10-02T09:05:00Z",
     "kind" : "resumed",
-    "previousRecordHash" : "W9dhNi4gbbiQajLTmYzgJFS+jvZH+ctOchjnvxWFJCE=",
+    "previousRecordHash" : "nu9P54gZvSXxpqcjvUEXq70\/6hObzg53SLSWDiYdl2Y=",
     "sequence" : 6
   },
   "related" : {
-    "recordHashBase64" : "3n9TGHf\/9BVEBzE6Pbv1plLe8BbwfmsD6Tqk7+X2tPc=",
+    "recordHashBase64" : "7b8GOtvPutz252gED\/g\/vWK7s6g1BM7v989YMvBDpm4=",
     "sequence" : "6"
   },
   "type" : "GroupLedgerRecord"

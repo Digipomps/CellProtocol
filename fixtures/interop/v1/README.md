@@ -85,7 +85,7 @@ The `org.*` cases come from `Tests/CellBaseTests/InteropFixturesV1OrganizationCa
 | `OrganizationGenesisSeal` | `signatures` | `OrganizationGenesisSeal.verify(initialPolicy:)` against `related.policy`: `valid` or the error case name (`founderSignatureInvalid`, `unexpectedSigner`, ...) |
 | `OrganizationActionProposal` | nothing, unsigned | `valid`; `related.proposalHashBase64` is what approvals sign |
 | `OrganizationApproval` | `signature` | `valid` or `bad_signature` |
-| `ApprovalBundle` | nothing, unsigned | `GovernancePolicyEvaluator.evaluate` against `related.policy` at `verifyAt`: `met:<ruleID>:<clauseIndex>` or the `GovernanceEvaluationError` case name |
+| `ApprovalBundle` | nothing, unsigned | `GovernancePolicyEvaluator.decide` against `related.policy` at `verifyAt`: `met:<ruleID>:<clauseIndex>` or the `GovernanceEvaluationError` case name. A `policy.amend` proposal is evaluated under the rule `amendmentRuleID` names only; any other action class under every rule covering it |
 | `VCClaim` (role) | `proof` | `valid` or `invalid`. Signed by `custodian`; `related.payloadHashBase64` is the hash the owners approve |
 | `OrganizationRoleStatusList` | `signature` | `valid` or `bad_signature`, verified with the key inside `issuerDID` (did:key) |
 
@@ -95,19 +95,25 @@ The evaluator rules a port must copy exactly:
 - A person who approves twice counts once.
 - A clause's role counts are filled with distinct people, trying people in sorted uuid order.
 - When no candidate rule holds, the error is the first gate failure (exclusion, limit, fresh auth) if any rule had one, otherwise the first `clauseNotSatisfied`.
+- The candidate rules are the rules whose `actionClasses` hold the proposal's action class or `*`, in policy order; for `policy.amend` only the rule `amendmentRuleID` names (`noRuleCoversAction` when it does not cover `policy.amend`). `org.bundle.amend-two-rules.*` has a first rule that also covers `policy.amend` with one owner: one owner is refused, both are `met:<amendmentRuleID>:0`.
 
 A policy says itself which role owns the group (`ownerRoleID`) and which role a
 membership credential carries (`memberRoleID`); no code knows a role by a
 word. Genesis and every amendment refuse a policy, in this order, when: a role
 of a member or of a role count, `ownerRoleID` or `memberRoleID` is not a role
-id (`invalidRoleID`); no member holds `ownerRoleID` (`ownerRoleNotHeld`);
+id (`invalidRoleID`); a rule id is not an id of the same format
+(`invalidRuleID`) or is used by two rules (`duplicateRuleID`), checked in
+rule order; no member holds `ownerRoleID` (`ownerRoleNotHeld`);
 `amendmentRuleID` names no rule (`amendmentRuleMissing`); no role count of
 that rule requires `ownerRoleID` (`ownerRoleNotRequiredByAmendmentRule`); a
 rule names a `membership.*` action class and `memberRoleID` is absent
 (`memberRoleMissing`); `memberRoleID` equals `ownerRoleID`
 (`memberRoleIsOwnerRole`) or is required by any role count
 (`memberRoleApproves`). A wildcard rule (`*`) does not count as covering
-`membership.*`. A role id is 12 bytes of ASCII `a-z0-9-`, checked as written.
+`membership.*`. A role, rule or template id is 12 bytes of ASCII `a-z0-9-`,
+checked as written, and means nothing: the template ids and rule ids the
+ownership templates use are fixed constants (`OwnershipAgreement`), copied
+as they are.
 The vault signs a credential under `membership.admit` only when its role is
 the policy's `memberRoleID`, and under `role.issue` only when it is not; a
 credential carries `admittedVia` exactly when its role is `memberRoleID`.
