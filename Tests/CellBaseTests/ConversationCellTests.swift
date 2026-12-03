@@ -149,6 +149,54 @@ final class ConversationCellTests: XCTestCase {
         XCTAssertEqual(try snapshot(f.root).0.keys.filter { $0.hasPrefix("sent/") }.count, 1)
     }
 
+    /// HD-0529 feil 5a: the message completed by a retry after an index
+    /// failure is published once and pushed once, like any other message.
+    func testRetryAfterIndexFailurePublishesAndPushesOnce() async throws {
+        let index = FailingIndex()
+        let f = try await fixture(members: 2, index: index)
+        let pushes = PushRecorder()
+        await f.cell.setMessageStoredHook { message, recipients in pushes.add(message.seq, recipients) }
+        let events = Recorder()
+        let subscription = try await f.cell.flow(requester: f.people[1]).sink(receiveCompletion: { _ in }, receiveValue: events.add)
+        defer { subscription.cancel() }
+        await index.failNextRecord()
+        let clientID = UUID().uuidString
+        _ = try await send(f.cell, from: f.people[0], "indeks nede", clientID: clientID)
+        let retry = try await send(f.cell, from: f.people[0], "indeks nede", clientID: clientID)
+        XCTAssertEqual(retry.status, .sent)
+        try await waitFor { events.messages.count == 1 }
+        XCTAssertEqual(events.messages.map(\.seq), [1])
+        XCTAssertEqual(pushes.seqs, [1], "the completed message is pushed to the other member")
+        XCTAssertEqual(pushes.recipients, [[f.people[1].uuid]])
+    }
+
+    /// HD-0529 feil 5b: when the index fails for one message and the next send
+    /// finishes indexing it, that message is still published and pushed, and
+    /// before the next one, so the feed stays in seq order with no gap.
+    func testMessageIndexedByALaterSendIsStillPublishedInOrder() async throws {
+        let index = FailingIndex()
+        let f = try await fixture(members: 2, index: index)
+        let pushes = PushRecorder()
+        await f.cell.setMessageStoredHook { message, recipients in pushes.add(message.seq, recipients) }
+        let events = Recorder()
+        let subscription = try await f.cell.flow(requester: f.people[1]).sink(receiveCompletion: { _ in }, receiveValue: events.add)
+        defer { subscription.cancel() }
+        await index.failNextRecord()
+        let stuckID = UUID().uuidString
+        let stuck = try await send(f.cell, from: f.people[0], "første", clientID: stuckID)
+        XCTAssertEqual(stuck.code, "storage_failed")
+        let next = try await send(f.cell, from: f.people[0], "andre")
+        XCTAssertEqual(next.seq, 2)
+        try await waitFor { events.messages.count == 2 }
+        XCTAssertEqual(events.messages.map(\.seq), [1, 2], "seq 1 is published before seq 2")
+        XCTAssertEqual(pushes.seqs, [1, 2])
+        let retry = try await send(f.cell, from: f.people[0], "første", clientID: stuckID)
+        XCTAssertEqual(retry.seq, 1)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(events.messages.map(\.seq), [1, 2], "the retry publishes nothing twice")
+        XCTAssertEqual(pushes.seqs, [1, 2])
+    }
+
     // MARK: test.chat.auth-outsider
 
     func testOutsiderCannotReadSendOrSubscribeAndPendingInviteeSeesOnlyPreview() async throws {
@@ -541,6 +589,14 @@ private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
     func next() -> Int { lock.withLock { value += 1; return value } }
+}
+
+private final class PushRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values = [(Int, [String])]()
+    func add(_ seq: Int, _ recipients: [String]) { lock.withLock { values.append((seq, recipients)) } }
+    var seqs: [Int] { lock.withLock { values.map(\.0) } }
+    var recipients: [[String]] { lock.withLock { values.map(\.1) } }
 }
 
 private final class Recorder: @unchecked Sendable {
