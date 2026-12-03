@@ -1,0 +1,82 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.0-utkast",
+  "section": "Rammeverk",
+  "description": "Elementinnpakning, ukjente elementer og ukjente felt.",
+  "cases": [
+    {
+      "name": "ukjent-element-gir-unsupported",
+      "kind": "decode",
+      "skeleton": {
+        "SleepClock": {
+          "keypath": "sleep.start",
+          "label": "Leggetid"
+        }
+      },
+      "expect": {
+        "element": "Unsupported",
+        "elementType": "SleepClock"
+      }
+    },
+    {
+      "name": "ukjent-element-i-vstack-bevares-som-unsupported",
+      "kind": "decode",
+      "skeleton": {
+        "VStack": {
+          "elements": [
+            {
+              "Text": {
+                "text": "Søvn"
+              }
+            },
+            {
+              "SleepClock": {
+                "keypath": "sleep.start",
+                "label": "Leggetid"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "element": "VStack",
+        "children": [
+          "Text",
+          "Unsupported"
+        ]
+      }
+    },
+    {
+      "name": "kjent-element-med-ukjent-felt-ignorerer-feltet",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "kind": "wheel",
+          "futureField": {
+            "a": 1
+          }
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "keypath": "sleep.start"
+        }
+      }
+    },
+    {
+      "name": "kjent-element-uten-paakrevd-felt-gir-unsupported",
+      "kind": "decode",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato"
+        }
+      },
+      "expect": {
+        "element": "Unsupported",
+        "elementType": "DateInput"
+      }
+    }
+  ]
+}

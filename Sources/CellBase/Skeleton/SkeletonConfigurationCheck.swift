@@ -178,7 +178,7 @@ public enum SkeletonConfigurationCheck {
         "Tree", "ComponentSurface", "List", "Object", "Spacer", "Image", "Text",
         "AttachmentField", "FileUpload", "TextField", "TextArea", "HStack", "VStack",
         "Reference", "Button", "Divider", "ScrollView", "Section", "Tabs",
-        "NavigationBar", "ZStack", "Grid", "Toggle", "Picker", "Visualization",
+        "NavigationBar", "ZStack", "Grid", "Toggle", "Picker", "TimeInput", "DateInput", "Visualization",
         "Audio", "AudioQueue", "Unsupported",
     ]
 
