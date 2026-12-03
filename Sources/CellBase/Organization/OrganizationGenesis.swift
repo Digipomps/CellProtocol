@@ -267,17 +267,21 @@ public enum GovernancePolicyChain {
             throw GovernancePolicyChainError.invalidPolicy(error)
         }
         // Evaluated at the moment of the newest approval, so a chain stays
-        // verifiable after its proposals expire.
+        // verifiable after its proposals expire, and only under the rule
+        // `amendmentRuleID` names: another rule that also covers
+        // `policy.amend` neither adopts a version nor hides the one that does.
         let evaluation: GovernanceEvaluation
         do {
             evaluation = try GovernancePolicyEvaluator.evaluate(
                 policy: current,
                 bundle: amendment.bundle,
+                underRule: current.amendmentRuleID,
                 now: decisionTime(of: amendment.bundle)
             )
         } catch let error as GovernanceEvaluationError {
             throw GovernancePolicyChainError.approvalsRefused(error)
         }
+        // Holds by construction; kept so a change to the evaluator fails closed.
         guard evaluation.ruleID == current.amendmentRuleID else {
             throw GovernancePolicyChainError.amendmentRuleNotUsed(expected: current.amendmentRuleID, used: evaluation.ruleID)
         }

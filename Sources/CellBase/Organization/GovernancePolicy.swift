@@ -193,8 +193,17 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
         OrganizationHashing.sha256(try canonicalPayloadData())
     }
 
+    /// The rule with this id. Ids are unique in a valid policy.
     public func rule(id: String) -> SigningRule? {
         rules.first { $0.ruleID == id }
+    }
+
+    /// Every rule that covers `actionClass`, in policy order, by the filter
+    /// the evaluator uses: the class itself or the wildcard. A surface shows
+    /// all of them, since any one of them may bind the group.
+    /// purpose://candidate.informasjonssystemer-gruppeentitet.quorum-per-access
+    public func rules(covering actionClass: String) -> [SigningRule] {
+        rules.filter { GovernancePolicyEvaluator.covers($0, actionClass: actionClass) }
     }
 
     /// Owners in this policy version: the members holding `ownerRoleID`.
@@ -218,6 +227,7 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
     ///
     /// - every role id (members, role counts, `ownerRoleID`, `memberRoleID`)
     ///   is a `GroupIdentifier`;
+    /// - every rule id is a `GroupIdentifier` and used once;
     /// - `ownerRoleID` is held by at least one member and required by a
     ///   role count in the rule `amendmentRuleID` names;
     /// - `memberRoleID` is present when a rule covers `membership.*`; when
@@ -236,6 +246,15 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
         }
         guard GroupIdentifier.isValid(ownerRoleID.rawValue) else {
             throw GovernancePolicyValidationError.invalidRoleID(ownerRoleID.rawValue)
+        }
+        var ruleIDs = Set<String>()
+        for rule in rules {
+            guard GroupIdentifier.isValid(rule.ruleID) else {
+                throw GovernancePolicyValidationError.invalidRuleID(rule.ruleID)
+            }
+            guard ruleIDs.insert(rule.ruleID).inserted else {
+                throw GovernancePolicyValidationError.duplicateRuleID(rule.ruleID)
+            }
         }
         guard members.contains(where: { $0.roles.contains(ownerRoleID) }) else {
             throw GovernancePolicyValidationError.ownerRoleNotHeld
@@ -267,6 +286,10 @@ public enum GovernancePolicyValidationError: Error, Equatable, Sendable {
     case invalidRoleID(String)
     /// No member holds `ownerRoleID`.
     case ownerRoleNotHeld
+    /// A rule id that is not a `GroupIdentifier`.
+    case invalidRuleID(String)
+    /// Two rules with the same id: `amendmentRuleID` would not say which.
+    case duplicateRuleID(String)
     /// `amendmentRuleID` names no rule of the policy.
     case amendmentRuleMissing
     /// The amendment rule has no role count for `ownerRoleID`.
@@ -281,6 +304,8 @@ public enum GovernancePolicyValidationError: Error, Equatable, Sendable {
         switch self {
         case .invalidRoleID: return "invalid_role_id"
         case .ownerRoleNotHeld: return "owner_role_not_held"
+        case .invalidRuleID: return "invalid_rule_id"
+        case .duplicateRuleID: return "duplicate_rule_id"
         case .amendmentRuleMissing: return "amendment_rule_missing"
         case .ownerRoleNotRequiredByAmendmentRule: return "owner_role_not_required_by_amendment_rule"
         case .memberRoleMissing: return "member_role_missing"
@@ -291,6 +316,9 @@ public enum GovernancePolicyValidationError: Error, Equatable, Sendable {
 }
 
 public extension GovernancePolicy {
+    /// The one rule of `soleProprietorship`: an id that means nothing.
+    static let soleProprietorshipRuleID = "n4tdhqbhkxc3"
+
     /// Enkeltpersonforetak: the owner alone binds the organization. The
     /// owner role is the caller's id, from the definition or the catalogue.
     static func soleProprietorship(
@@ -305,12 +333,12 @@ public extension GovernancePolicy {
             members: [OrganizationMember(identity: owner, roles: [ownerRoleID], validFrom: validFrom)],
             rules: [
                 SigningRule(
-                    ruleID: "signatur",
+                    ruleID: soleProprietorshipRuleID,
                     anyOf: [ApprovalClause(requirements: [RoleCount(role: ownerRoleID, minimum: 1)])],
                     actionClasses: ["*"]
                 )
             ],
-            amendmentRuleID: "signatur",
+            amendmentRuleID: soleProprietorshipRuleID,
             ownerRoleID: ownerRoleID,
             validFrom: validFrom
         )
