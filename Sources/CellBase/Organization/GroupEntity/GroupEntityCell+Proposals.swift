@@ -83,7 +83,8 @@ extension GroupEntityCell {
             $0[ProposalField.proposalID] = ExploreContract.schema(type: "string")
             $0[ProposalField.proposalHash] = ExploreContract.schema(type: "string", description: "Base64. What the approval challenge is derived from.")
             $0[ProposalField.proposalJSON] = ExploreContract.schema(type: "data", description: "The proposal to approve, as JSON bytes.")
-            $0[ProposalField.summary] = ExploreContract.schema(type: "string", description: "The summary of what will be signed or applied.")
+            $0[ProposalField.summary] = ExploreContract.schema(type: "string", description: "What will be signed or applied, in the group's language, with the fingerprint of the signed summary. The signed summary itself is in proposalJSON.")
+            $0[ProposalField.summaryFingerprint] = ExploreContract.schema(type: "string", description: "The fingerprint of the signed, language-neutral summary.")
             $0[ProposalField.rule] = GroupEntitySchema.nullable("string", description: "The id of the rule of the policy in force that decides the action: the amendment rule for policy.amend, otherwise the first rule covering it. An id, never shown.")
             $0[ProposalField.expiresAt] = ExploreContract.schema(type: "string", description: "ISO 8601.")
         }, requiredKeys: [ProposalField.proposalID, ProposalField.proposalHash, ProposalField.proposalJSON, ProposalField.summary, ProposalField.expiresAt])
@@ -404,11 +405,14 @@ extension GroupEntityCell {
         let rule = proposal.actionClass == OrganizationActionClass.policyAmend
             ? ledger.policy.amendmentRuleID
             : Self.rules(for: proposal.actionClass, in: ledger.policy).first?.ruleID
+        let summary = summaryText(proposal.payloadSummary, payloadJSON: payloadJSON, proposal: proposal,
+                                  ledger: ledger, bound: bound)
         return .object(GroupEntitySchema.object {
             $0[ProposalField.proposalID] = .string(proposal.proposalID)
             $0[ProposalField.proposalHash] = .string(proposalHash.base64EncodedString())
             $0[ProposalField.proposalJSON] = .data(proposalJSON)
-            $0[ProposalField.summary] = .string(proposal.payloadSummary)
+            $0[ProposalField.summary] = .string(summary.display)
+            $0[ProposalField.summaryFingerprint] = .string(summary.fingerprint)
             $0[ProposalField.rule] = rule.map(ValueType.string) ?? .null
             $0[ProposalField.expiresAt] = .string(proposal.expiresAt)
         })
@@ -717,11 +721,19 @@ extension GroupEntityCell {
     /// picker offers and what the group would say with the draft as it is.
     func newRoleValue(_ draft: NewRoleDraft, ledger: Ledger, bound: Bound) -> ValueType {
         let messages = bound.messages
+        let labels = GroupLabels.shipped
+        let locale = bound.definition.displayLocale
+        let catalogue = currentCatalogue(bound)
+        // A role is shown by its label: from the catalogue, or a placeholder
+        // with a fingerprint of the id. Never by the id.
+        func label(_ roleID: String) -> String {
+            labels.roleName(roleID, catalogue: catalogue, policy: ledger.policy, locale: locale).text
+        }
         var roles = ValueTypeList()
-        switch currentCatalogue(bound) {
-        case .closed(let catalogue):
-            for role in catalogue {
-                roles.append(.object(["id": .string(role.id), "label": .string(role.label)]))
+        switch catalogue {
+        case .closed(let list):
+            for role in list {
+                roles.append(.object(["id": .string(role.id), "label": .string(label(role.id))]))
             }
         case .open:
             // Any role may be given. The picker offers the ones the group
@@ -736,7 +748,7 @@ extension GroupEntityCell {
                 known.insert(role)
             }
             for role in known.sorted() {
-                roles.append(.object(["id": .string(role), "label": .string(role)]))
+                roles.append(.object(["id": .string(role), "label": .string(label(role))]))
             }
         }
         // The cohorts the group has given roles in, and the one drafted.
@@ -761,7 +773,7 @@ extension GroupEntityCell {
             var values = [
                 "group": bound.definition.displayName,
                 "who": who,
-                "role": role,
+                "role": label(role),
                 "date": Self.formatted(until, .dateFormat, bound),
             ]
             if let cohort = draft.cohort {
@@ -777,7 +789,9 @@ extension GroupEntityCell {
         let roleIssue = OrganizationActionClass.roleIssue
         if Self.rules(for: roleIssue, in: ledger.policy).isEmpty == false {
             let requires = Self.requirementText(for: roleIssue, in: ledger.policy, messages)
-            rule = messages.sentence(.newRoleRule, ["rule": messages.ruleName(forActionClass: roleIssue), "requires": requires.text])
+            rule = messages.sentence(.newRoleRule, [
+                "rule": labels.actionName(roleIssue, locale: locale).text, "requires": requires.text,
+            ])
             ruleCode = .newRoleRule
         }
         return .object(GroupEntitySchema.object {

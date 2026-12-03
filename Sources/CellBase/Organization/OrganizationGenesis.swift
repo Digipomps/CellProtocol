@@ -200,21 +200,104 @@ public struct GovernancePolicyAmendment: Codable, Equatable, Sendable {
         )
     }
 
-    /// Plain Norwegian, built from the two policies only.
+    /// What the approvers sign over, built from the two policies only: a
+    /// language-neutral code (`OrganizationSummary.Code.policyAmend`) that
+    /// names every change, so a change no surface shows cannot be approved
+    /// unseen. Arguments, each present only when something changed (except
+    /// the versions):
+    ///
+    /// - `from`, `to`: the versions;
+    /// - `granted`, `withdrawn`: `"<roleID> <uuid>"` for each role a member
+    ///   gains or loses, owners and moderators included, sorted;
+    /// - `membersChanged`: uuids of members whose terms (validity, key
+    ///   description) change while their roles do not, sorted;
+    /// - `membershipRule`: `added`, `removed` or `changed`, for the rules
+    ///   that name a `membership.*` class;
+    /// - `actions`: every action class whose rules change, sorted;
+    /// - `amendmentRuleID`, `ownerRoleID`: the new id;
+    /// - `memberRoleID`: the new id, or "" when the policy no longer has one;
+    /// - `template`: the new template id;
+    /// - `rolesAdded`, `rolesRemoved`: role ids the policy starts or stops
+    ///   naming anywhere, sorted.
     public static func summary(replacing current: GovernancePolicy, with next: GovernancePolicy) -> String {
-        let before = Set(current.owners.map(\.uuid))
-        let after = Set(next.owners.map(\.uuid))
-        let added = next.owners.filter { before.contains($0.uuid) == false }.map { $0.displayName ?? $0.uuid }
-        let removed = current.owners.filter { after.contains($0.uuid) == false }.map { $0.displayName ?? $0.uuid }
-        var parts = ["Policy v\(current.version) → v\(next.version)."]
-        if added.isEmpty == false { parts.append("Ny eier: \(added.joined(separator: ", ")).") }
-        if removed.isEmpty == false { parts.append("Fjernet eier: \(removed.joined(separator: ", ")).") }
+        var args: [String: OrganizationSummary.Argument] = [
+            "from": .text(String(current.version)),
+            "to": .text(String(next.version)),
+        ]
+        func put(_ name: String, _ list: [String]) {
+            if list.isEmpty == false { args[name] = .list(list.sorted()) }
+        }
+        func grants(_ policy: GovernancePolicy) -> Set<String> {
+            Set(policy.members.flatMap { member in member.roles.map { "\($0.rawValue) \(member.identity.uuid)" } })
+        }
+        let before = grants(current)
+        let after = grants(next)
+        put("granted", Array(after.subtracting(before)))
+        put("withdrawn", Array(before.subtracting(after)))
+
+        let currentMembers = Dictionary(
+            current.members.map { ($0.identity.uuid, $0) }, uniquingKeysWith: { first, _ in first })
+        var changed: [String] = []
+        for member in next.members {
+            guard let old = currentMembers[member.identity.uuid], Set(old.roles) == Set(member.roles) else { continue }
+            if old != member { changed.append(member.identity.uuid) }
+        }
+        put("membersChanged", changed)
+
+        func membershipRules(_ policy: GovernancePolicy) -> [SigningRule] {
+            policy.rules.filter { rule in
+                rule.actionClasses.contains { $0.hasPrefix(GovernancePolicy.membershipActionPrefix) }
+            }
+        }
+        let membershipBefore = membershipRules(current)
+        let membershipAfter = membershipRules(next)
+        if membershipBefore.isEmpty, membershipAfter.isEmpty == false {
+            args["membershipRule"] = .text("added")
+        } else if membershipBefore.isEmpty == false, membershipAfter.isEmpty {
+            args["membershipRule"] = .text("removed")
+        } else if membershipBefore != membershipAfter {
+            args["membershipRule"] = .text("changed")
+        }
+
+        // A rule changes when it is added, removed or differs under its id.
+        var actions = Set<String>()
+        let rulesBefore = Dictionary(current.rules.map { ($0.ruleID, $0) }, uniquingKeysWith: { first, _ in first })
+        let rulesAfter = Dictionary(next.rules.map { ($0.ruleID, $0) }, uniquingKeysWith: { first, _ in first })
+        for id in Set(rulesBefore.keys).union(rulesAfter.keys) where rulesBefore[id] != rulesAfter[id] {
+            actions.formUnion(rulesBefore[id]?.actionClasses ?? [])
+            actions.formUnion(rulesAfter[id]?.actionClasses ?? [])
+        }
+        put("actions", Array(actions))
+
+        if next.amendmentRuleID != current.amendmentRuleID {
+            args["amendmentRuleID"] = .text(next.amendmentRuleID)
+        }
+        if next.ownerRoleID != current.ownerRoleID {
+            args["ownerRoleID"] = .text(next.ownerRoleID.rawValue)
+        }
+        if next.memberRoleID != current.memberRoleID {
+            args["memberRoleID"] = .text(next.memberRoleID?.rawValue ?? "")
+        }
         let agreementBefore = current.evidence.first { $0.kind == OwnershipAgreement.evidenceKind }?.reference
         let agreementAfter = next.evidence.first { $0.kind == OwnershipAgreement.evidenceKind }?.reference
         if agreementBefore != agreementAfter, let agreementAfter {
-            parts.append("Eierskapsavtale: \(agreementAfter).")
+            args["template"] = .text(agreementAfter)
         }
-        return parts.joined(separator: " ")
+        put("rolesAdded", Array(next.roleIDs.subtracting(current.roleIDs)))
+        put("rolesRemoved", Array(current.roleIDs.subtracting(next.roleIDs)))
+        return OrganizationSummary(code: .policyAmend, args: args).encoded()
+    }
+}
+
+extension GovernancePolicy {
+    /// Every role id the policy names: held by a member, counted by a rule,
+    /// or named as owner or member role.
+    var roleIDs: Set<String> {
+        var ids = Set(members.flatMap { $0.roles.map(\.rawValue) })
+        ids.formUnion(rules.flatMap { $0.anyOf.flatMap { $0.requirements.map(\.role.rawValue) } })
+        ids.insert(ownerRoleID.rawValue)
+        if let memberRoleID { ids.insert(memberRoleID.rawValue) }
+        return ids
     }
 }
 

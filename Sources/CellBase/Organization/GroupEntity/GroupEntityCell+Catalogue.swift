@@ -74,14 +74,26 @@ extension GroupEntityCell {
         return currentCatalogue(bound)
     }
 
+    /// The catalogue in force: each role with its labels per language and
+    /// the one shown in the group's language.
     func catalogueValue(_ bound: Bound) -> ValueType {
         let catalogue = currentCatalogue(bound)
+        let locale = bound.definition.displayLocale
         var roles = ValueTypeList()
         var mode = "open"
         if case .closed(let list) = catalogue {
             mode = "closed"
             for role in list {
-                roles.append(.object(["id": .string(role.id), "label": .string(role.label)]))
+                var labels = Object()
+                for (language, text) in role.labels {
+                    labels[language] = .string(text)
+                }
+                let shown = GroupLabels.shipped.roleName(role.id, catalogue: catalogue, locale: locale)
+                roles.append(.object([
+                    "id": .string(role.id),
+                    "label": .string(shown.text),
+                    "labels": .object(labels),
+                ]))
             }
         }
         return .object(GroupEntitySchema.object {
@@ -94,7 +106,7 @@ extension GroupEntityCell {
     static var catalogueInputSchema: ValueType {
         ExploreContract.objectSchema(properties: GroupEntitySchema.object {
             $0[ProposalField.mode] = ExploreContract.schema(type: "string", description: "closed (the default) or open.")
-            $0[ProposalField.roles] = ExploreContract.schema(type: "list", description: "closed: every role the group gives, each with id and label.")
+            $0[ProposalField.roles] = ExploreContract.schema(type: "list", description: "closed: every role the group gives, each with id and labels (language tag to label, unique per language).")
             $0[purposeField] = ExploreContract.schema(type: "string", description: "Optional. One of the group's purposes.")
         }, requiredKeys: [])
     }
@@ -124,10 +136,17 @@ extension GroupEntityCell {
             for value in values {
                 guard case .object(let row) = value,
                       case .string(let id)? = row["id"],
-                      case .string(let label)? = row["label"] else {
+                      case .object(let given)? = row["labels"] else {
                     throw GroupEntityCellError.invalidPayload("catalogue_invalid")
                 }
-                roles.append(GroupRole(id: id, label: label))
+                var labels: [String: String] = [:]
+                for (language, text) in given {
+                    guard case .string(let label) = text else {
+                        throw GroupEntityCellError.invalidPayload("catalogue_invalid")
+                    }
+                    labels[language] = label
+                }
+                roles.append(GroupRole(id: id, labels: labels))
             }
             catalogue = .closed(roles)
         default:
@@ -135,6 +154,8 @@ extension GroupEntityCell {
         }
         do {
             try catalogue.validate()
+        } catch GroupDefinitionError.duplicateRoleLabel {
+            throw GroupEntityCellError.invalidPayload("role_label_duplicate")
         } catch {
             throw GroupEntityCellError.invalidPayload("catalogue_invalid")
         }
@@ -155,15 +176,16 @@ extension GroupEntityCell {
         }
         let anchorID = bound.definition.anchor.id
         let version = read { $0.catalogue?.version ?? 0 } + 1
-        let messages = bound.messages
+        // Language neutral: the version and the role ids. The labels are
+        // in the payload, and are shown from it.
         let summary: String
         switch catalogue {
         case .open:
-            summary = messages.sentence(.catalogueSummaryOpen)
+            summary = OrganizationSummary(code: .catalogueOpen, args: ["version": .text(String(version))]).encoded()
         case .closed(let roles):
-            summary = messages.sentence(.catalogueSummary, [
-                "roles": roles.map(\.id).joined(separator: messages.sentence(.nameSeparator)),
-            ])
+            summary = OrganizationSummary(code: .catalogue, args: [
+                "version": .text(String(version)), "roles": .list(roles.map(\.id)),
+            ]).encoded()
         }
         let payloadJSON: Data
         do {

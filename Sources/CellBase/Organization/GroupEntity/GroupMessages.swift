@@ -9,6 +9,12 @@ import Foundation
 // One table per group holds both, so the words on a group's surface are the
 // words its definition declares. CellBase ships one neutral English table and
 // no other sentence.
+//
+// What an approver is shown about what is decided is not in this table: the
+// names of action classes and templates, role labels and the text of a signed
+// summary come from the group's role catalogue and from the labels CellBase
+// ships (`GroupLabels`), so the node operator, who writes this table, cannot
+// change them (iteration 6, localized-labels).
 
 /// The sentences a group cell can say. The raw value is the code a state
 /// carries next to the rendered sentence, and the key a definition file uses.
@@ -16,11 +22,6 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// Said whenever the group key is held in software. Never empty, and
     /// never shorter than `GroupMessageTable.minimumKeyNoteLetters` letters.
     case keyNoteSoftware = "key.note.software"
-
-    case templateRolesOneGovernanceAll = "agreement.template.roles-one-governance-all"
-    case templateAllTwo = "agreement.template.all-two"
-    case templateOneAlone = "agreement.template.one-alone"
-    case templateTwoOfThree = "agreement.template.two-of-three"
 
     case requiresOne = "requires.one"
     case requiresTwo = "requires.two"
@@ -39,11 +40,6 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
 
     case policyLabel = "policy.label"
     case ownerSince = "owner.since"
-    case actionRole = "action.role"
-    case actionOwner = "action.owner"
-    case actionAgreement = "action.agreement"
-    /// Shown only for a policy with a rule for `membership.*`.
-    case actionMembership = "action.membership"
 
     case roleValidUntil = "role.valid-until"
     case roleGivenBy = "role.given-by"
@@ -63,19 +59,9 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case proposalTitlePolicyAmendVersion = "proposal.title.policy-amend-version"
     case proposalTitleCatalogue = "proposal.title.role-catalogue"
     case proposalExpires = "proposal.expires"
+    /// `{rule}` is the name of the proposal's action class, from the labels
+    /// CellBase ships; a rule id is never shown.
     case proposalRule = "proposal.rule"
-    /// Not a sentence: the name a surface gives what decides `role.*`, said
-    /// as `{rule}`. Chosen by the action class; a rule id is never shown.
-    case ruleRoles = "rule.roles"
-    /// Not a sentence: the name a surface gives what decides `policy.amend`.
-    case ruleGovernance = "rule.governance"
-    /// Not a sentence: the name a surface gives what decides `membership.*`.
-    case ruleMembership = "rule.membership"
-
-    /// What a closed catalogue proposal says it applies: the role ids.
-    case catalogueSummary = "catalogue.summary"
-    /// What an open catalogue proposal says it applies.
-    case catalogueSummaryOpen = "catalogue.summary-open"
 
     case journalCreated = "journal.created"
     case journalApproved = "journal.approved"
@@ -172,7 +158,6 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .newRolePreviewCohort: return ["group", "who", "role", "cohort", "date"]
         case .ownerTitle, .newRoleTitle: return ["group"]
         case .newRoleRule: return ["rule", "requires"]
-        case .catalogueSummary: return ["roles"]
         case .rolesCountMany: return ["count"]
         case .rolesCountWithRevoked: return ["active", "count"]
         default: return []
@@ -200,37 +185,10 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// True for the codes whose text stands between two others.
     public var isSeparator: Bool { self == .detailSeparator || self == .nameSeparator }
 
-    /// The code that names what decides an action class. Read from the
-    /// action class, never from a rule id, so any rule covering the class
-    /// is named the same.
-    public static func rule(forActionClass actionClass: String) -> GroupMessageCode? {
-        if actionClass == OrganizationActionClass.policyAmend { return .ruleGovernance }
-        if OrganizationActionClass.roleActions.contains(actionClass) { return .ruleRoles }
-        if OrganizationActionClass.membershipActions.contains(actionClass) { return .ruleMembership }
-        return nil
-    }
-
-    /// The label code of an ownership agreement template, when it is one of
-    /// the templates CellBase ships. The template id means nothing; the
-    /// code is the protocol's readable key for its label.
-    public static func template(_ templateID: String) -> GroupMessageCode? {
-        switch templateID {
-        case OwnershipAgreement.rolesOneGovernanceAll.templateID: return .templateRolesOneGovernanceAll
-        case OwnershipAgreement.allTwo.templateID: return .templateAllTwo
-        case OwnershipAgreement.oneAlone.templateID: return .templateOneAlone
-        case OwnershipAgreement.twoOfThree.templateID: return .templateTwoOfThree
-        default: return nil
-        }
-    }
-
     /// The sentence CellBase ships.
     public var neutralEnglish: String {
         switch self {
         case .keyNoteSoftware: return "Test key: the group key is held in software on this node."
-        case .templateRolesOneGovernanceAll: return "Roles: one owner · Governance: all owners"
-        case .templateAllTwo: return "Everything needs two owners"
-        case .templateOneAlone: return "One owner alone for everything"
-        case .templateTwoOfThree: return "Two of three owners for everything"
         case .requiresOne: return "one owner"
         case .requiresTwo: return "two owners"
         case .requiresThree: return "three owners"
@@ -243,10 +201,6 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .requiresEither: return "{first}, or {second}"
         case .policyLabel: return "Policy v{version} · since {date}"
         case .ownerSince: return "owner since {date}"
-        case .actionRole: return "Give or revoke a role"
-        case .actionOwner: return "Add or remove an owner"
-        case .actionAgreement: return "Change the ownership agreement"
-        case .actionMembership: return "Admit or remove members"
         case .roleValidUntil: return "valid until {date}"
         case .roleGivenBy: return "given by {names}"
         case .identityShort: return "identity …{suffix}"
@@ -261,13 +215,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .proposalTitlePolicyAmend: return "Change policy"
         case .proposalTitlePolicyAmendVersion: return "Change policy (v{version})"
         case .proposalTitleCatalogue: return "Change role catalogue"
-        case .catalogueSummary: return "Role catalogue: {roles}"
-        case .catalogueSummaryOpen: return "Role catalogue: any role"
         case .proposalExpires: return "Expires {date}."
-        case .proposalRule: return "Rule \"{rule}\" needs {requires}. {approved} approved."
-        case .ruleRoles: return "roles"
-        case .ruleGovernance: return "governance"
-        case .ruleMembership: return "membership"
+        case .proposalRule: return "{rule}: needs {requires}. {approved} approved."
         case .journalCreated: return "Proposal: {summary}"
         case .journalApproved: return "Approved by {actor}: {summary}"
         case .journalRejected: return "Rejected by {actor}: {summary}"
@@ -280,7 +229,7 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .newRolePreviewCohort:
             return "{group} confirms that {who} is {role} in the cohort {cohort}, valid until {date}. The credential can be revoked."
         case .newRoleRule:
-            return "Rule \"{rule}\" needs {requires}. You approve with a passkey, and the vault signs."
+            return "{rule}: needs {requires}. You approve with a passkey, and the vault signs."
         case .dateFormat: return "yyyy-MM-dd"
         case .dayMonthFormat: return "MM-dd"
         case .dayMonthTimeFormat: return "MM-dd HH:mm"
@@ -391,13 +340,6 @@ public struct GroupMessageTable: Equatable, Sendable, Codable {
             return pattern(for: .dateFormat).lowercased()
         }
         return code.neutralEnglish
-    }
-
-    /// What a surface calls what decides `actionClass`: the group's word for
-    /// it, whichever rule covers the class. Empty for a class without one;
-    /// a rule id is never shown.
-    public func ruleName(forActionClass actionClass: String) -> String {
-        GroupMessageCode.rule(forActionClass: actionClass).map { sentence($0) } ?? ""
     }
 
     /// The sentence for `code`. Each `{name}` the code has is replaced by its
