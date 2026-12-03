@@ -61,7 +61,11 @@ final class GroupMembershipTests: XCTestCase {
         let (proposal, unsigned) = try await org.proposeMembership(
             subject: try d(student), admittedVia: .moderator, validUntil: "2027-06-30", proposer: try d(student), now: t0)
         XCTAssertEqual(proposal.actionClass, OrganizationActionClass.membershipAdmit)
-        XCTAssertTrue(proposal.payloadSummary.contains("godtatt av moderator"), proposal.payloadSummary)
+        // The summary says how the member was admitted, as a code; the
+        // words are put in when it is shown.
+        let summary = try XCTUnwrap(OrganizationSummary.decode(proposal.payloadSummary), proposal.payloadSummary)
+        XCTAssertEqual(summary.text("admittedVia"), OrganizationRoleCredential.AdmissionRoute.moderator.rawValue)
+        XCTAssertEqual(summary.text("role"), TestRole.member.rawValue)
         let signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, TestRole.moderator)]), now: t0)
         let verified = try await signed.verify()
         XCTAssertTrue(verified)

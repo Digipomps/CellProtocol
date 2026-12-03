@@ -213,7 +213,7 @@ final class GroupEntityCellTests: GroupEntityCellTestCase {
         XCTAssertEqual(after[GroupState.policyLabel], .string("Policy v1 · siden 01.12.2026"))
         XCTAssertEqual(after[GroupState.selectedTemplate], .string(OwnershipAgreement.rolesOneGovernanceAll.templateID))
         XCTAssertEqual(rows(after[GroupState.agreement]).map { $0["requires"] }, [
-            .string("én eier"), .string("alle eiere"), .string("alle eiere"),
+            .string("én eier"), .string("alle eiere"),
         ])
         XCTAssertEqual(rows(after[GroupState.agreementTemplates]).count, OwnershipAgreement.templates.count)
         XCTAssertEqual(after[GroupState.rolesCount], .string("0 aktive"))

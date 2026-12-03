@@ -49,9 +49,11 @@ final class GroupQuorumPerAccessTests: GroupEntityPureTestCase {
         }
         XCTAssertEqual(Set(ruleIDs + templateIDs).count, ruleIDs.count + templateIDs.count)
         // A template's label is found by its id, and the old words find nothing.
-        XCTAssertEqual(Set(templateIDs.compactMap(GroupMessageCode.template)).count, templateIDs.count)
+        let names = templateIDs.map { GroupLabels.shipped.templateName($0, locale: "en-US") }
+        XCTAssertTrue(names.allSatisfy { $0.gap == nil })
+        XCTAssertEqual(Set(names.map(\.text)).count, templateIDs.count)
         for word in ["roles-one-governance-all", "all-two", "one-alone", "two-of-three"] {
-            XCTAssertNil(GroupMessageCode.template(word), word)
+            XCTAssertNotNil(GroupLabels.shipped.templateName(word, locale: "en-US").gap, word)
             XCTAssertFalse(OwnershipAgreement.templates.contains { $0.templateID == word }, word)
         }
         // Every rule a template builds, and the sole proprietorship rule, is valid.
@@ -333,7 +335,7 @@ final class GroupQuorumPerAccessTests: GroupEntityPureTestCase {
             }
             for table in messages {
                 let said = GroupEntityCell.requirementText(for: actionClass, in: policy, table, templates: templates)
-                out.append("\(actionClass):\(said.code.rawValue):\(said.text):\(table.ruleName(forActionClass: actionClass))")
+                out.append("\(actionClass):\(said.code.rawValue):\(said.text):\(GroupLabels.shipped.actionName(actionClass, locale: "en-US").text)")
             }
         }
         return out

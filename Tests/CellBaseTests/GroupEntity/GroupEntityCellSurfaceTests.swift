@@ -232,11 +232,11 @@ extension GroupEntityCellTests {
         XCTAssertEqual(rows(draft[DraftField.cohorts]).map { $0["id"] }, [.string("MasterHAVEN26")])
         XCTAssertEqual(draft[DraftField.validUntil], .string("30.06.2027"))
         XCTAssertEqual(draft[DraftField.preview], .string(
-            "Informasjonssystemer (Ifi, UiO) bekrefter at \(olaShown) er \(TestRole.student) i kullet MasterHAVEN26, "
+            "Informasjonssystemer (Ifi, UiO) bekrefter at \(olaShown) er Student i kullet MasterHAVEN26, "
                 + "gyldig til 30.06.2027. Beviset kan trekkes tilbake."
         ))
         XCTAssertEqual(draft[DraftField.rule], .string(
-            "Regel «roller» krever én eier. Du godkjenner med passkey, og hvelvet signerer."
+            "Gi eller trekke rolle: én eier er nok. Du godkjenner med passkey, og hvelvet signerer."
         ))
         let kjetilSees = try await newRole(group, as: kjetil)
         XCTAssertEqual(kjetilSees, draft, "state shows the requester the draft the setters answered")
@@ -339,7 +339,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(journal, .integer(2))
         let state = try await groupState(group, as: petter)
         let role = try XCTUnwrap(rows(state[GroupState.roles]).first)
-        XCTAssertEqual(role["detail"], .string("\(TestRole.student) · MasterHAVEN26 · gyldig til 30.06.2027 · gitt av kjetil"))
+        XCTAssertEqual(role["detail"], .string("Student · MasterHAVEN26 · gyldig til 30.06.2027 · gitt av kjetil"))
         // The cohort the group has now given a role in is offered to all.
         let offered = try await newRole(group, as: petter)
         XCTAssertEqual(rows(offered[DraftField.cohorts]).map { $0["id"] }, [.string("MasterHAVEN26")])
@@ -501,7 +501,7 @@ extension GroupEntityCellTests {
         state = try await groupState(group, as: kjetil)
         XCTAssertEqual(state[GroupState.selectedTemplate], .string(OwnershipAgreement.allTwo.templateID))
         XCTAssertEqual(rows(state[GroupState.agreement]).map { $0["requires"] }, [
-            .string("én eier"), .string("alle eiere"), .string("alle eiere"),
+            .string("én eier"), .string("alle eiere"),
         ], "choosing changes nothing in force")
         state = try await groupState(group, as: petter)
         XCTAssertEqual(state[GroupState.selectedTemplate], .string(OwnershipAgreement.rolesOneGovernanceAll.templateID))
@@ -550,7 +550,7 @@ extension GroupEntityCellTests {
         state = try await groupState(group, as: petter)
         XCTAssertEqual(state[GroupState.selectedTemplate], .string(OwnershipAgreement.allTwo.templateID))
         XCTAssertEqual(rows(state[GroupState.agreement]).map { $0["requires"] }, [
-            .string("to eiere"), .string("to eiere"), .string("to eiere"),
+            .string("to eiere"), .string("to eiere"),
         ])
         XCTAssertTrue(group.currentLog.isIntact())
         let awaited1 = try await storedLog(of: group)

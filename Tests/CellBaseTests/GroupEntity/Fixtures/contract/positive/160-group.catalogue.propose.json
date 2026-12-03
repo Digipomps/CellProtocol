@@ -8,19 +8,31 @@
     "roles": [
       {
         "id": "t6g1b8z5r2nd",
-        "label": "Student"
+        "labels": {
+          "nb-NO": "Student",
+          "en-US": "Student"
+        }
       },
       {
         "id": "y3w7e1u9i4of",
-        "label": "Forsker (researcher)"
+        "labels": {
+          "nb-NO": "Forsker",
+          "en-US": "Researcher"
+        }
       },
       {
         "id": "p2a6s9d4f8gh",
-        "label": "Veileder (supervisor)"
+        "labels": {
+          "nb-NO": "Veileder",
+          "en-US": "Supervisor"
+        }
       },
       {
         "id": "c5x8r1t4y7ui",
-        "label": "Alumnus"
+        "labels": {
+          "nb-NO": "Alumnus",
+          "en-US": "Alumnus"
+        }
       }
     ],
     "purposeRef": "purpose://candidate.informasjonssystemer-gruppeentitet.roles"

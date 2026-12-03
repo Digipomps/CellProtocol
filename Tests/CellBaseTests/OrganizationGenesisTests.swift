@@ -173,7 +173,8 @@ final class OrganizationGenesisTests: XCTestCase {
         let current = try GovernancePolicyChain.verify(seal: seal, initialPolicy: v1, amendments: [step])
         XCTAssertEqual(current, v2)
         XCTAssertEqual(Set(current.owners.map(\.uuid)), [kjetil.uuid, petter.uuid])
-        XCTAssertEqual(step.bundle.proposal.payloadSummary.contains("Ny eier"), true)
+        let added = try XCTUnwrap(OrganizationSummary.decode(step.bundle.proposal.payloadSummary))
+        XCTAssertEqual(added.list("granted"), ["\(TestRole.owner.rawValue) \(petter.uuid)"])
 
         // Under v2, adding a third owner needs both.
         let v3 = try ownerPolicy([kjetil, petter, third], .rolesOneGovernanceAll, version: 3, previous: try v2.policyHash())
@@ -194,7 +195,8 @@ final class OrganizationGenesisTests: XCTestCase {
         let step3 = try await amendment(from: v2, to: v3, approvers: [kjetil, petter])
         let current = try GovernancePolicyChain.verify(seal: seal, initialPolicy: v1, amendments: [step2, step3])
         XCTAssertEqual(current.evidence.first { $0.kind == OwnershipAgreement.evidenceKind }?.reference, OwnershipAgreement.allTwo.templateID)
-        XCTAssertTrue(step3.bundle.proposal.payloadSummary.contains(OwnershipAgreement.allTwo.templateID))
+        XCTAssertEqual(OrganizationSummary.decode(step3.bundle.proposal.payloadSummary)?.text("template"),
+                       OwnershipAgreement.allTwo.templateID)
         // Under all-two, one owner can no longer give a role.
         let issue = try await bundle(current, OrganizationActionClass.roleIssue, [kjetil])
         XCTAssertThrowsError(try GovernancePolicyEvaluator.evaluate(policy: current, bundle: issue, now: t0))

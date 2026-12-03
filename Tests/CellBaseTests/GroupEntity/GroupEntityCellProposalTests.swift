@@ -58,8 +58,14 @@ extension GroupEntityCellTests {
         XCTAssertEqual(created.proposal.proposer, try descriptor(founder))
         XCTAssertEqual(created.proposal.actionClass, OrganizationActionClass.roleIssue)
         XCTAssertEqual(created.proposal.organizationAnchorID, stage.definition.anchor.id)
-        XCTAssertEqual(created.summary, created.proposal.payloadSummary)
-        XCTAssertTrue(created.summary.contains(TestRole.student))
+        // Signed: a code with the ids. Shown: the group's language, the
+        // role's label and the fingerprint of what is signed.
+        let signed = try XCTUnwrap(OrganizationSummary.decode(created.proposal.payloadSummary))
+        XCTAssertEqual(signed.code, OrganizationSummary.Code.roleIssue.rawValue)
+        XCTAssertEqual(signed.text("role"), TestRole.student)
+        XCTAssertTrue(created.summary.contains("gir rollen «Student»"), created.summary)
+        XCTAssertFalse(created.summary.contains(TestRole.student), created.summary)
+        XCTAssertTrue(created.summary.hasSuffix(" Ref. \(GroupLabels.fingerprint(created.proposal.payloadSummary))."))
         XCTAssertEqual(created.rule, .string(OwnershipAgreement.rolesRuleID))
         XCTAssertEqual(created.expiresAt, "2026-12-09T12:00:00Z")
         var journal = try await vaultJournalCount(stage)
@@ -76,7 +82,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(waiting.first?[Proposal.proposalHash], .string(created.proposalHash.base64EncodedString()))
         XCTAssertEqual(
             waiting.first?["rule"],
-            .string("Regel «roller» krever én eier. 0 har godkjent. Utløper 09.12.2026.")
+            .string("Gi eller trekke rolle: krever én eier. 0 har godkjent. Utløper 09.12.2026.")
         )
         XCTAssertEqual(waiting.first?["decidedByRequester"], .bool(false))
 
@@ -166,14 +172,16 @@ extension GroupEntityCellTests {
         XCTAssertEqual(role["id"], .string(credentialID))
         XCTAssertEqual(role["status"], .string("aktiv"))
         XCTAssertEqual(role["revocable"], .bool(true))
-        XCTAssertEqual(role["detail"], .string("\(TestRole.student) · 2026 · gyldig til 30.06.2027 · gitt av kjetil"))
+        XCTAssertEqual(role["detail"], .string("Student · 2026 · gyldig til 30.06.2027 · gitt av kjetil"))
         let told = rows(state[GroupState.journal]).compactMap { row -> String? in
             if case .string(let what)? = row["what"] { return what }
             return nil
         }
         XCTAssertEqual(told.count, 4, "two signatures from the vault's journal, a proposal and an approval from the log")
-        XCTAssertTrue(told.contains("Forslag: \(created.summary)"))
-        XCTAssertTrue(told.contains("Godkjent av kjetil: \(created.summary)"))
+        // The journal says the summary without its reference.
+        let said = Self.withoutReference(created.summary)
+        XCTAssertTrue(told.contains("Forslag: \(said)"), "\(told)")
+        XCTAssertTrue(told.contains("Godkjent av kjetil: \(said)"), "\(told)")
 
         // The feed carried one event per transition, with the id and nothing
         // else.
@@ -322,7 +330,7 @@ extension GroupEntityCellTests {
         var state = try await groupState(group, as: petter)
         let row = try XCTUnwrap(rows(state[GroupState.proposals]).first)
         XCTAssertEqual(row["title"], .string("Endre policy (v2)"))
-        XCTAssertEqual(row["rule"], .string("Regel «styring» krever alle eiere. 1 har godkjent. Utløper 09.12.2026."))
+        XCTAssertEqual(row["rule"], .string("Endre policy eller eiere: krever alle eiere. 1 har godkjent. Utløper 09.12.2026."))
         XCTAssertEqual(row["decidedByRequester"], .bool(false))
 
         // The other owner rejects. That is final, and nothing reached the
@@ -359,8 +367,8 @@ extension GroupEntityCellTests {
         state = try await groupState(group, as: kjetil)
         XCTAssertEqual(state[GroupState.hasProposals], .bool(false))
         let told = rows(state[GroupState.journal]).map { $0["what"] }
-        XCTAssertTrue(told.contains(.string("Avvist av petter: \(first.summary)")))
-        XCTAssertTrue(told.contains(.string("Godkjent av kjetil: \(first.summary)")))
+        XCTAssertTrue(told.contains(.string("Avvist av petter: \(Self.withoutReference(first.summary))")))
+        XCTAssertTrue(told.contains(.string("Godkjent av kjetil: \(Self.withoutReference(first.summary))")))
 
         // Proposed again and approved by both, the vault adopts policy v2,
         // and the journal gets its one entry for it.
@@ -792,7 +800,7 @@ extension GroupEntityCellTests {
         state = try await groupState(group, as: founder)
         XCTAssertEqual(state[GroupState.selectedTemplate], .string(OwnershipAgreement.oneAlone.templateID))
         XCTAssertEqual(rows(state[GroupState.agreement]).map { $0["requires"] }, [
-            .string("én eier"), .string("én eier"), .string("én eier"),
+            .string("én eier"), .string("én eier"),
         ])
 
         // Time runs out. A proposal lives seven days.

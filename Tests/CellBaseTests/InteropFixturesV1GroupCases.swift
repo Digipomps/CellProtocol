@@ -57,8 +57,8 @@ extension InteropFixturesV1Tests {
             sealedAt: groupSealedAt,
             timeZoneID: "Europe/Oslo",
             initialRoles: .closed([
-                GroupRole(id: TestRole.student, label: "Student"),
-                GroupRole(id: TestRole.researcher, label: "Forsker (researcher)"),
+                GroupRole(id: TestRole.student, labels: ["nb-NO": "Student", "en-US": "Student"]),
+                GroupRole(id: TestRole.researcher, labels: ["nb-NO": "Forsker", "en-US": "Researcher"]),
             ]),
             purposePrefix: "purpose://test.interop-group.",
             founders: [alice.descriptor, bob.descriptor],
@@ -67,8 +67,9 @@ extension InteropFixturesV1Tests {
             keyCustody: .softwareTestKeyAllowed,
             messages: try GroupMessageTable(validating: [
                 "requires.all": "alle eiere",
-                "proposal.rule": "Regel «{rule}» krever {requires}. {approved} har godkjent.",
+                "proposal.rule": "«{rule}» krever {requires}. {approved} har godkjent.",
             ]),
+            locale: "nb-NO",
             trust: .pinned(genesisOpenUntil: "2026-10-08T00:00:00Z")
         )
     }
@@ -348,7 +349,7 @@ extension InteropFixturesV1Tests {
             ("unknown-placeholder", "A sentence that uses a placeholder its code does not have.",
              { $0["messages"] = ["owner.since": "since {when}"] }),
             ("catalogue-duplicate-role", "One role id twice in a closed catalogue.",
-             { $0["initialRoles"] = ["mode": "closed", "roles": [["id": "a", "label": "A"], ["id": "a", "label": "B"]]] as [String: Any] }),
+             { $0["initialRoles"] = ["mode": "closed", "roles": [["id": "a", "labels": ["en": "A"]], ["id": "a", "labels": ["en": "B"]]]] as [String: Any] }),
             ("display-name-too-long", "One letter with 120 combining marks: one character to a reader, 121 code points. Lengths are counted in code points.",
              { $0["displayName"] = "x" + String(repeating: "\u{0301}", count: 120) }),
             ("display-name-invisible", "A Hangul filler (U+3164) after the name: it shows nothing, and is neither white space nor a format character.",
@@ -358,7 +359,20 @@ extension InteropFixturesV1Tests {
             ("display-name-joiner-first", "A zero width joiner that joins nothing.",
              { $0["displayName"] = "\u{200D}Interop Group" }),
             ("role-id-joiner", "A role id is an identifier: no joiner in it.",
-             { $0["initialRoles"] = ["mode": "closed", "roles": [["id": "stu\u{200C}dent", "label": "Student"]]] as [String: Any] }),
+             { $0["initialRoles"] = ["mode": "closed", "roles": [["id": "stu\u{200C}dent", "labels": ["en": "Student"]]]] as [String: Any] }),
+            ("catalogue-single-label", "One label for a whole role: the format before iteration 6. A role has labels per language.",
+             { $0["initialRoles"] = ["mode": "closed", "roles": [["id": TestRole.student, "label": "Student"]]] as [String: Any] }),
+            ("catalogue-duplicate-label", "Two roles with the same label in one language, compared as display names are (case folded).",
+             { $0["initialRoles"] = ["mode": "closed", "roles": [
+                 ["id": TestRole.student, "labels": ["nb-NO": "Student", "en-US": "Student"]],
+                 ["id": TestRole.researcher, "labels": ["nb-NO": "STUDENT", "en-US": "Researcher"]],
+             ]] as [String: Any] }),
+            ("catalogue-label-locale", "A label under a key that is not a language tag.",
+             { $0["initialRoles"] = ["mode": "closed", "roles": [["id": TestRole.student, "labels": ["nb_NO": "Student"]]]] as [String: Any] }),
+            ("catalogue-no-labels", "A role with no label at all.",
+             { $0["initialRoles"] = ["mode": "closed", "roles": [["id": TestRole.student, "labels": [String: String]()]]] as [String: Any] }),
+            ("locale-invalid", "The group's language is a language tag: two or three ASCII letters, then subtags.",
+             { $0["locale"] = "norsk" }),
             ("null-genesis-window", "JSON null is not read as a key left out.",
              { $0["genesisOpenUntil"] = NSNull() }),
             ("null-roles", "An open catalogue with roles set to null.",
@@ -583,7 +597,127 @@ extension InteropFixturesV1Tests {
             description: "Keys, grants, refusal codes, sentence codes and their placeholders for the group cell and the vault cell, and the node directory's keys, who may call each and its Agreement template under each creation policy. A group's cell names are not part of it: they come from each group's definition. The directory's name is fixed.",
             encoded: contract, canonical: contract, verdict: "valid"))
 
+        cases.append(contentsOf: try groupLabelCases(definition: definition))
         return cases
+    }
+
+    // MARK: Labels (iteration 6, localized-labels)
+
+    /// A signed summary shown in a language: the input a runtime is given,
+    /// and the text, fingerprint and gaps it must show. Python and Go read
+    /// `group-labels.v1.json` and give the same bytes.
+    static func groupLabelCases(definition: GroupDefinition) throws -> [Case] {
+        var cases: [Case] = []
+        let policy = try GovernancePolicy.ownerGroup(
+            policyID: definition.anchor.id, owners: [alice.descriptor], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
+            validFrom: definition.sealedAt, admitsMembers: true)
+        let next = try GovernancePolicy.ownerGroup(
+            policyID: definition.anchor.id, version: 2, previousPolicyHash: try policy.policyHash(),
+            owners: [alice.descriptor, bob.descriptor], agreement: .allTwo,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
+            evidence: [PolicyEvidenceReference(kind: OwnershipAgreement.evidenceKind, reference: OwnershipAgreement.allTwo.templateID)],
+            validFrom: "2026-10-02T00:00:00Z", moderators: [mallory.descriptor], admitsMembers: true)
+        let aliceDID = try IdentityLinkProtocolService.identity(from: alice.descriptor).did()
+        let names = [alice.uuid: "Alice", bob.uuid: "Bob", aliceDID: "Alice"]
+        func credential(role: String, cohort: String?, via: OrganizationRoleCredential.AdmissionRoute?) throws -> VCClaim {
+            try OrganizationRoleCredential.unsigned(
+                organizationAnchorID: definition.anchor.id, credentialType: definition.credentialType,
+                custodian: definition.custodianKey, subject: alice.descriptor, role: role, cohort: cohort,
+                validUntil: "2027-06-30T21:59:59Z", policyHash: try policy.policyHash(),
+                issuedAt: Date(timeIntervalSince1970: 1_790_000_000), memberRoleID: TestRole.member.rawValue,
+                admittedVia: via)
+        }
+        let display = definition.displayName
+        let roleIssue = OrganizationRoleCredential.summary(
+            of: try credential(role: TestRole.researcher, cohort: "H2026", via: nil), displayName: display)
+        let unknownRole = OrganizationRoleCredential.summary(
+            of: try credential(role: TestRole.alumnus, cohort: nil, via: nil), displayName: display)
+        let memberAdmit = OrganizationRoleCredential.summary(
+            of: try credential(role: TestRole.member.rawValue, cohort: nil, via: .moderator), displayName: display)
+        let list = OrganizationRoleStatusList(
+            organizationAnchorID: definition.anchor.id, issuerDID: "did:key:interop", sequence: 3,
+            issuedAt: definition.sealedAt, revokedCredentialIDs: ["urn:uuid:0000-a1", "urn:uuid:0000-b2"])
+        let revoke = list.summary(displayName: display, newlyRevoked: ["urn:uuid:0000-b2", "urn:uuid:0000-a1"])
+        let credentials = ["urn:uuid:0000-a1": GroupSummaryCredential(roleID: TestRole.student, holder: aliceDID)]
+        let amend = GovernancePolicyAmendment.summary(replacing: policy, with: next)
+        let catalogue = OrganizationSummary(code: .catalogue, args: [
+            "version": .text("2"), "roles": .list([TestRole.student, TestRole.researcher, TestRole.alumnus]),
+        ]).encoded()
+        let open = OrganizationSummary(code: .catalogueOpen, args: ["version": .text("3")]).encoded()
+        let genesis = OrganizationSummary(code: .statusListGenesis).encoded()
+
+        let items: [(String, String, String, String, GovernancePolicy?, GovernancePolicy?)] = [
+            ("role-issue.nb", "A role with a cohort, in the group's language.", roleIssue, "nb-NO", policy, nil),
+            ("role-issue.en", "The same summary in English: the same fingerprint.", roleIssue, "en-US", policy, nil),
+            ("role-issue.fallback", "A language no label has: the fallback order, and every label reported as a gap.", roleIssue, "de-DE", policy, nil),
+            ("role-unknown", "A role no label names: a placeholder with a fingerprint of the id, and a gap.", unknownRole, "nb-NO", policy, nil),
+            ("member-admit", "A membership: the member role named by its place in the policy, and how the member was admitted.", memberAdmit, "nb-NO", policy, nil),
+            ("role-revoke", "A revocation: one credential the reader knows, one it does not.", revoke, "en-US", policy, nil),
+            ("status-list-genesis", "The empty status list at genesis.", genesis, "nb-NO", nil, nil),
+            ("policy-amend", "An amendment that adds an owner and a moderator and switches template: every change is said.", amend, "nb-NO", policy, next),
+            ("catalogue", "A catalogue proposal, named from the proposed catalogue; a role it does not label gets a placeholder.", catalogue, "nb-NO", nil, nil),
+            ("catalogue-open", "An open catalogue proposal.", open, "en-US", nil, nil),
+            ("unknown", "A summary that is a sentence, not a code: never shown as given.", "Gruppa gir rollen «student» til Alice.", "nb-NO", nil, nil),
+        ]
+        for (name, text, summary, locale, current, proposed) in items {
+            var input: [String: Any] = [
+                "payloadSummary": summary,
+                "locale": locale,
+                "catalogue": try JSONSerialization.jsonObject(with: try CanonicalPayloadEncoder.data(for: definition.initialRoles)),
+                "names": names,
+                "credentials": credentials.mapValues { ["roleID": $0.roleID, "holder": $0.holder] },
+                "timeZoneID": definition.timeZoneID,
+            ]
+            if let current { input["policy"] = try JSONSerialization.jsonObject(with: try current.canonicalPayloadData()) }
+            if let proposed { input["nextPolicy"] = try JSONSerialization.jsonObject(with: try proposed.canonicalPayloadData()) }
+            let data = try groupJSON(input)
+            cases.append(groupCase("group.summary-text.\(name)", type: "GroupSummaryText", description: text,
+                encoded: data, canonical: try groupSummaryTextCanonical(data), verdict: "valid",
+                related: ["fingerprint": GroupLabels.fingerprint(summary)]))
+        }
+        return cases
+    }
+
+    /// The shown text of a `GroupSummaryText` case, as canonical JSON:
+    /// code (null when unreadable), text, display, fingerprint, and gaps
+    /// (kind, id, locale, shownLocale or null), in the order found.
+    static func groupSummaryTextCanonical(_ encoded: Data) throws -> Data {
+        guard let input = try JSONSerialization.jsonObject(with: encoded) as? [String: Any],
+              let summary = input["payloadSummary"] as? String,
+              let locale = input["locale"] as? String,
+              let catalogueObject = input["catalogue"],
+              let timeZoneID = input["timeZoneID"] as? String else {
+            throw NSError(domain: "InteropFixturesV1", code: 4, userInfo: [NSLocalizedDescriptionKey: "bad summary text input"])
+        }
+        func decoded<T: Decodable>(_ type: T.Type, _ object: Any?) throws -> T? {
+            guard let object else { return nil }
+            return try JSONDecoder().decode(type, from: try JSONSerialization.data(withJSONObject: object))
+        }
+        var credentials: [String: GroupSummaryCredential] = [:]
+        for (id, value) in input["credentials"] as? [String: [String: String]] ?? [:] {
+            credentials[id] = GroupSummaryCredential(roleID: value["roleID"] ?? "", holder: value["holder"] ?? "")
+        }
+        let context = GroupSummaryContext(
+            locale: locale,
+            catalogue: try XCTUnwrap(try decoded(GroupRoleCatalogue.self, catalogueObject)),
+            policy: try decoded(GovernancePolicy.self, input["policy"]),
+            nextPolicy: try decoded(GovernancePolicy.self, input["nextPolicy"]),
+            names: input["names"] as? [String: String] ?? [:],
+            credentials: credentials,
+            timeZoneID: timeZoneID)
+        let shown = GroupLabels.shipped.render(summary, context: context)
+        let output: [String: Any] = [
+            "code": shown.code.map { $0 as Any } ?? NSNull(),
+            "text": shown.text,
+            "display": shown.display,
+            "fingerprint": shown.fingerprint,
+            "gaps": shown.gaps.map { gap -> [String: Any] in
+                ["kind": gap.kind.rawValue, "id": gap.id, "locale": gap.locale,
+                 "shownLocale": gap.shownLocale.map { $0 as Any } ?? NSNull()]
+            },
+        ]
+        return try groupJSON(output)
     }
 
     private static func groupObject(_ data: Data) throws -> [String: Any] {
@@ -619,6 +753,8 @@ extension InteropFixturesV1Tests {
                 throw NSError(domain: "InteropFixturesV1", code: 3, userInfo: [NSLocalizedDescriptionKey: "refused names decode"])
             }
             return encoded
+        case "GroupSummaryText":
+            return try groupSummaryTextCanonical(encoded)
         case "GroupRoleCatalogue":
             return try CanonicalPayloadEncoder.data(for: try JSONDecoder().decode(GroupRoleCatalogue.self, from: encoded))
         case "GroupApprovalChallengeInput":
