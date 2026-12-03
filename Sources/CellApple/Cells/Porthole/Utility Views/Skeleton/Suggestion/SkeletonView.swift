@@ -1047,6 +1047,16 @@ public struct SkeletonView: View {
                 SkeletonNativeToggle(toggle: tog, data: dataContext)
                     .applySkeletonModifiers(tog.modifiers, userInfoValue: userInfoValue)
             )
+        case .TimeInput(let input):
+            return AnyView(
+                SkeletonNativeTemporalInput(element: .time(input), data: dataContext)
+                    .applySkeletonModifiers(input.modifiers, userInfoValue: userInfoValue)
+            )
+        case .DateInput(let input):
+            return AnyView(
+                SkeletonNativeTemporalInput(element: .date(input), data: dataContext)
+                    .applySkeletonModifiers(input.modifiers, userInfoValue: userInfoValue)
+            )
         case .Picker(let picker):
             return AnyView(
                 CellPickerView(skeletonPicker: picker, userInfoValue: userInfoValue)
@@ -2665,6 +2675,10 @@ private struct CellVisualizationView: View {
                         visualizationKind: normalizedKind,
                         style: visualizationChartStyle(from: currentSpec),
                         points: points,
+                        axis: SkeletonChartAxis.resolve(
+                            spec: currentSpec,
+                            values: points.filter { !$0.suppressed }.map(\.value)
+                        ),
                         selection: selectionState,
                         activatePoint: actionHandler(for: "point")
                     )
@@ -2896,15 +2910,29 @@ private struct VisualizationChartView: View {
     let visualizationKind: String
     let style: String
     let points: [VisualizationChartPoint]
+    /// Resolved from spec.yMin / spec.yMax in CellBase. `.automatic` keeps the
+    /// pre-existing scaling below unchanged.
+    var axis: SkeletonChartAxis = SkeletonChartAxis.resolve(spec: nil, values: [])
     let selection: VisualizationSelectionState
     let activatePoint: ((ValueType, Int, String?, String?) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if style == "line" && points.count > 1 {
+            if axis.isFixed {
+                if style == "line" && points.count > 1 {
+                    VisualizationFixedAxisLineChart(axis: axis, points: points, selection: selection, activatePoint: activatePoint)
+                } else {
+                    VisualizationFixedAxisBarChart(axis: axis, points: points, selection: selection, activatePoint: activatePoint)
+                }
+            } else if style == "line" && points.count > 1 {
                 lineChart
             } else {
                 barChart
+            }
+            ForEach(Array(axis.diagnostics.enumerated()), id: \.offset) { _, diagnostic in
+                Text(diagnostic.message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }

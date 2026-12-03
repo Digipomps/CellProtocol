@@ -1,0 +1,646 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.0-utkast",
+  "section": "Visualization chart: fast verdiakse",
+  "description": "spec.yMin / spec.yMax: oppløsning, normalisering, klipping, grunnlinje og akseverdier.",
+  "cases": [
+    {
+      "name": "uten-grenser-er-automatisk-uendret",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar"
+      },
+      "values": [
+        1,
+        2,
+        3
+      ],
+      "expect": {
+        "mode": "automatic",
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "begge-grenser-eksakt-ingen-avrunding",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 0,
+        "yMax": 10
+      },
+      "values": [
+        2,
+        12,
+        -1
+      ],
+      "probe": [
+        2,
+        12,
+        -1,
+        10,
+        0
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 0,
+        "yMax": 10,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          0,
+          10
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": 2,
+            "position": 0.2,
+            "clip": "none"
+          },
+          {
+            "value": 12,
+            "position": 1,
+            "clip": "above"
+          },
+          {
+            "value": -1,
+            "position": 0,
+            "clip": "below"
+          },
+          {
+            "value": 10,
+            "position": 1.0,
+            "clip": "none"
+          },
+          {
+            "value": 0,
+            "position": 0.0,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "desimalgrenser-brukes-eksakt",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "line",
+        "yMin": 0.5,
+        "yMax": 7.25
+      },
+      "values": [
+        1,
+        2
+      ],
+      "probe": [
+        0.5,
+        7.25,
+        3
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 0.5,
+        "yMax": 7.25,
+        "baseline": 0.5,
+        "truncated": true,
+        "ticks": [
+          0.5,
+          7.25
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": 0.5,
+            "position": 0.0,
+            "clip": "none"
+          },
+          {
+            "value": 7.25,
+            "position": 1.0,
+            "clip": "none"
+          },
+          {
+            "value": 3,
+            "position": 0.37037037037037035,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "lik-min-og-max-ignorerer-begge",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 10,
+        "yMax": 10
+      },
+      "values": [
+        1,
+        2
+      ],
+      "expect": {
+        "mode": "automatic",
+        "diagnostics": [
+          "invalidRange"
+        ]
+      }
+    },
+    {
+      "name": "max-under-min-ignorerer-begge",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 10,
+        "yMax": 0
+      },
+      "values": [
+        1,
+        2
+      ],
+      "expect": {
+        "mode": "automatic",
+        "diagnostics": [
+          "invalidRange"
+        ]
+      }
+    },
+    {
+      "name": "bare-yMin-max-fra-data",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 5
+      },
+      "values": [
+        3,
+        8
+      ],
+      "probe": [
+        3,
+        8,
+        6
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 5,
+        "yMax": 8,
+        "baseline": 5,
+        "truncated": true,
+        "ticks": [
+          5,
+          8
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": 3,
+            "position": 0,
+            "clip": "below"
+          },
+          {
+            "value": 8,
+            "position": 1.0,
+            "clip": "none"
+          },
+          {
+            "value": 6,
+            "position": 0.3333333333333333,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare-yMin-over-data-utvides-med-1",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 10
+      },
+      "values": [
+        3,
+        8
+      ],
+      "probe": [
+        3
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 10,
+        "yMax": 11,
+        "baseline": 10,
+        "truncated": true,
+        "ticks": [
+          10,
+          11
+        ],
+        "diagnostics": [
+          "degenerateSpanAdjusted"
+        ],
+        "placements": [
+          {
+            "value": 3,
+            "position": 0,
+            "clip": "below"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare-yMax-min-er-min-av-0-og-data",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMax": 100
+      },
+      "values": [
+        20,
+        -30
+      ],
+      "probe": [
+        0,
+        20,
+        -30,
+        150
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": -30,
+        "yMax": 100,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          -30,
+          0,
+          100
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": 0,
+            "position": 0.23076923076923078,
+            "clip": "none"
+          },
+          {
+            "value": 20,
+            "position": 0.38461538461538464,
+            "clip": "none"
+          },
+          {
+            "value": -30,
+            "position": 0.0,
+            "clip": "none"
+          },
+          {
+            "value": 150,
+            "position": 1,
+            "clip": "above"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare-yMax-under-data-flytter-beregnet-side",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMax": -5
+      },
+      "values": [
+        -3,
+        -1
+      ],
+      "probe": [
+        -3,
+        -5.5
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": -6,
+        "yMax": -5,
+        "baseline": -5,
+        "truncated": true,
+        "ticks": [
+          -6,
+          -5
+        ],
+        "diagnostics": [
+          "degenerateSpanAdjusted"
+        ],
+        "placements": [
+          {
+            "value": -3,
+            "position": 1,
+            "clip": "above"
+          },
+          {
+            "value": -5.5,
+            "position": 0.5,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare-yMin-uten-data",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 0
+      },
+      "values": [],
+      "probe": [],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 0,
+        "yMax": 1,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          0,
+          1
+        ],
+        "diagnostics": [
+          "degenerateSpanAdjusted"
+        ],
+        "placements": []
+      }
+    },
+    {
+      "name": "streng-grense-er-ugyldig-og-ignoreres",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": "0",
+        "yMax": 10
+      },
+      "values": [
+        4
+      ],
+      "probe": [
+        4
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 0,
+        "yMax": 10,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          0,
+          10
+        ],
+        "diagnostics": [
+          "invalidBound"
+        ],
+        "placements": [
+          {
+            "value": 4,
+            "position": 0.4,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "null-grense-er-fravaer",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": null,
+        "yMax": 10
+      },
+      "values": [
+        4
+      ],
+      "probe": [
+        4
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 0,
+        "yMax": 10,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          0,
+          10
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": 4,
+            "position": 0.4,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "negativt-spenn-avkortet-akse",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": -10,
+        "yMax": -2
+      },
+      "values": [
+        -5,
+        -1
+      ],
+      "probe": [
+        -5,
+        -1,
+        -12
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": -10,
+        "yMax": -2,
+        "baseline": -2,
+        "truncated": true,
+        "ticks": [
+          -10,
+          -2
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": -5,
+            "position": 0.625,
+            "clip": "none"
+          },
+          {
+            "value": -1,
+            "position": 1,
+            "clip": "above"
+          },
+          {
+            "value": -12,
+            "position": 0,
+            "clip": "below"
+          }
+        ]
+      }
+    },
+    {
+      "name": "null-midt-i-aksen-gir-null-tick",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "line",
+        "yMin": -10,
+        "yMax": 10
+      },
+      "values": [
+        -5,
+        5
+      ],
+      "probe": [
+        0,
+        -5,
+        5
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": -10,
+        "yMax": 10,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          -10,
+          0,
+          10
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": 0,
+            "position": 0.5,
+            "clip": "none"
+          },
+          {
+            "value": -5,
+            "position": 0.25,
+            "clip": "none"
+          },
+          {
+            "value": 5,
+            "position": 0.75,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "konstante-data-med-fast-akse",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 0,
+        "yMax": 10
+      },
+      "values": [
+        5,
+        5,
+        5
+      ],
+      "probe": [
+        5
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 0,
+        "yMax": 10,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          0,
+          10
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": 5,
+            "position": 0.5,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ett-datapunkt",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "line",
+        "yMin": 0,
+        "yMax": 4
+      },
+      "values": [
+        2
+      ],
+      "probe": [
+        2
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": 0,
+        "yMax": 4,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          0,
+          4
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": 2,
+            "position": 0.5,
+            "clip": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "yMax-alene-null-data-negativt",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMax": 0
+      },
+      "values": [
+        -4,
+        -2
+      ],
+      "probe": [
+        -4,
+        -2
+      ],
+      "expect": {
+        "mode": "fixed",
+        "yMin": -4,
+        "yMax": 0,
+        "baseline": 0,
+        "truncated": false,
+        "ticks": [
+          -4,
+          0
+        ],
+        "diagnostics": [],
+        "placements": [
+          {
+            "value": -4,
+            "position": 0.0,
+            "clip": "none"
+          },
+          {
+            "value": -2,
+            "position": 0.5,
+            "clip": "none"
+          }
+        ]
+      }
+    }
+  ]
+}

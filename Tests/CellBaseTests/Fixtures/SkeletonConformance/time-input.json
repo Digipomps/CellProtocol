@@ -1,0 +1,600 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.0-utkast",
+  "section": "TimeInput",
+  "description": "Lokalt klokkeslett HH:mm med eksplisitt bekreftelse.",
+  "cases": [
+    {
+      "name": "minimal-standardverdier",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start"
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "label": null,
+          "keypath": "sleep.start",
+          "actionKeypath": null,
+          "confirmTarget": "sleep.start",
+          "min": null,
+          "max": null,
+          "allowsEmpty": false,
+          "minuteStep": 1
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "alle-felt",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "confirmTarget": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "ugyldig-min-format",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "6:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidMin"
+        ]
+      }
+    },
+    {
+      "name": "ugyldig-max-verdi",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "24:00",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidMax"
+        ]
+      }
+    },
+    {
+      "name": "min-etter-max-er-konfigurasjonsfeil-ikke-over-midnatt",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "22:00",
+          "max": "06:00",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "minGreaterThanMax"
+        ]
+      }
+    },
+    {
+      "name": "minuteStep-7-gaar-ikke-opp-i-60",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 7
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidMinuteStep"
+        ]
+      }
+    },
+    {
+      "name": "minuteStep-0",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 0
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidMinuteStep"
+        ]
+      }
+    },
+    {
+      "name": "minuteStep-60-er-gyldig",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": false,
+          "minuteStep": 60
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "bekreft-gyldig-sender-til-actionKeypath",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "07:30"
+      }
+    },
+    {
+      "name": "bekreft-min-er-inklusiv",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "06:00",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "06:00"
+      }
+    },
+    {
+      "name": "bekreft-max-er-inklusiv",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "23:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "23:30"
+      }
+    },
+    {
+      "name": "uten-actionKeypath-sendes-til-keypath",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.start",
+        "payload": "07:30"
+      }
+    },
+    {
+      "name": "utenfor-steg-avvises-ikke-avrundes",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:31",
+      "expect": {
+        "accepted": false,
+        "error": "offStep"
+      }
+    },
+    {
+      "name": "steg-forankret-paa-hel-time",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": false,
+          "minuteStep": 20
+        }
+      },
+      "candidate": "07:40",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "07:40"
+      }
+    },
+    {
+      "name": "under-min",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "05:45",
+      "expect": {
+        "accepted": false,
+        "error": "belowMin"
+      }
+    },
+    {
+      "name": "over-max",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "23:45",
+      "expect": {
+        "accepted": false,
+        "error": "aboveMax"
+      }
+    },
+    {
+      "name": "en-siffer-time-er-ugyldig-format",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "7:30",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "24-00-er-ugyldig",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "24:00",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "sekunder-er-ugyldig",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:30:00",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "tom-streng-er-ugyldig-ikke-null",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": true,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "toemming-avvises-uten-allowsEmpty",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": null,
+      "expect": {
+        "accepted": false,
+        "error": "emptyNotAllowed"
+      }
+    },
+    {
+      "name": "toemming-sender-json-null",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": true,
+          "minuteStep": 15
+        }
+      },
+      "candidate": null,
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": null
+      }
+    },
+    {
+      "name": "konfigurasjonsfeil-sperrer-bekreftelse",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "22:00",
+          "max": "06:00",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:30",
+      "expect": {
+        "accepted": false,
+        "error": "configuration"
+      }
+    },
+    {
+      "name": "kilde-mangler-er-ikke-lastet",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "state": "notLoaded"
+      }
+    },
+    {
+      "name": "kilde-null-er-tom",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": null,
+      "expect": {
+        "state": "empty"
+      }
+    },
+    {
+      "name": "kilde-gyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": "07:30",
+      "expect": {
+        "state": "valid",
+        "value": "07:30"
+      }
+    },
+    {
+      "name": "kilde-utenfor-steg-vises-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": "07:31",
+      "expect": {
+        "state": "invalid",
+        "reason": "offStep"
+      }
+    },
+    {
+      "name": "kilde-feil-format",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": "25:00",
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      }
+    },
+    {
+      "name": "kilde-tall-er-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": 730,
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      }
+    }
+  ]
+}

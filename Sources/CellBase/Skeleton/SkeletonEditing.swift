@@ -168,6 +168,8 @@ public enum SkeletonEditing {
         case .Grid: return "grid"
         case .Toggle: return "toggle"
         case .Picker: return "picker"
+        case .TimeInput: return "timeinput"
+        case .DateInput: return "dateinput"
         case .Visualization: return "visualization"
         case .Audio: return "audio"
         case .AudioQueue: return "audioqueue"

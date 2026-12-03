@@ -4322,6 +4322,8 @@ public indirect enum SkeletonElement : Codable, Identifiable {
     case Grid(SkeletonGrid)
     case Toggle(SkeletonToggle)
     case Picker(SkeletonPicker)
+    case TimeInput(SkeletonTimeInput)
+    case DateInput(SkeletonDateInput)
     case Visualization(SkeletonVisualization)
     case Audio(SkeletonAudio)
     case AudioQueue(SkeletonAudioQueue)
@@ -4395,6 +4397,10 @@ public indirect enum SkeletonElement : Codable, Identifiable {
             return value.id
 
         case .Picker(let value):
+            return value.id
+        case .TimeInput(let value):
+            return value.id
+        case .DateInput(let value):
             return value.id
         case .Visualization(let value):
             return value.id
@@ -4497,6 +4503,10 @@ public indirect enum SkeletonElement : Codable, Identifiable {
             return decode(SkeletonToggle.self, wrap: SkeletonElement.Toggle)
         case "Picker":
             return decode(SkeletonPicker.self, wrap: SkeletonElement.Picker)
+        case "TimeInput":
+            return decode(SkeletonTimeInput.self, wrap: SkeletonElement.TimeInput)
+        case "DateInput":
+            return decode(SkeletonDateInput.self, wrap: SkeletonElement.DateInput)
         case "Visualization":
             return decode(SkeletonVisualization.self, wrap: SkeletonElement.Visualization)
         case "Audio":
@@ -4639,6 +4649,10 @@ public indirect enum SkeletonElement : Codable, Identifiable {
         case let .Toggle(value):
             try container.encode(value)
         case let .Picker(value):
+            try container.encode(value)
+        case let .TimeInput(value):
+            try container.encode(value)
+        case let .DateInput(value):
             try container.encode(value)
         case let .Visualization(value):
             try container.encode(value)
