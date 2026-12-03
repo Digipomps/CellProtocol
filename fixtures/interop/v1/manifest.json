@@ -296,6 +296,78 @@
       "type" : "GovernancePolicy"
     },
     {
+      "file" : "org.policy-validate.sole-proprietorship.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.sole-proprietorship",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.owners-without-members.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.owners-without-members",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.moderated.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.moderated",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.member-is-owner.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.member-is-owner",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.member-approves.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.member-approves",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.owner-not-held.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.owner-not-held",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.owner-not-required.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.owner-not-required",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.membership-without-member-role.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.membership-without-member-role",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.amendment-rule-missing.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.amendment-rule-missing",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.role-id-word.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.role-id-word",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.role-id-non-ascii.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.role-id-non-ascii",
+      "type" : "GovernancePolicy"
+    },
+    {
+      "file" : "org.policy-validate.role-id-padded.json",
+      "flow" : "org",
+      "id" : "org.policy-validate.role-id-padded",
+      "type" : "GovernancePolicy"
+    },
+    {
       "file" : "org.genesis.valid.json",
       "flow" : "org",
       "id" : "org.genesis.valid",
@@ -953,6 +1025,24 @@
       "file" : "group.role-condition.role-blank.json",
       "flow" : "group",
       "id" : "group.role-condition.role-blank",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.role-word.json",
+      "flow" : "group",
+      "id" : "group.role-condition.role-word",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.role-padded.json",
+      "flow" : "group",
+      "id" : "group.role-condition.role-padded",
+      "type" : "GroupRoleAgreementTemplateRefused"
+    },
+    {
+      "file" : "group.role-condition.role-non-ascii.json",
+      "flow" : "group",
+      "id" : "group.role-condition.role-non-ascii",
       "type" : "GroupRoleAgreementTemplateRefused"
     },
     {

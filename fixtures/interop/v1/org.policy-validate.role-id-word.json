@@ -1,0 +1,67 @@
+{
+  "canonicalBase64" : "eyJhbWVuZG1lbnRSdWxlSUQiOiJzaWduYXR1ciIsImV2aWRlbmNlIjpbXSwibWVtYmVycyI6W3siaWRlbnRpdHkiOnsiYWxnb3JpdGhtIjoiRWREU0EiLCJjdXJ2ZVR5cGUiOiJDdXJ2ZTI1NTE5IiwiZGlzcGxheU5hbWUiOiJhbGljZSIsInB1YmxpY0tleSI6IjFLcW56RGxqa05oaWpZMEVYaCtGN3llbTN5UzlzSDNNTWZubzlLRGI0UVk9IiwidXVpZCI6IjZGMUMyQjBBLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQTExQyJ9LCJyb2xlcyI6WyJvd25lciJdLCJ2YWxpZEZyb20iOiIyMDI2LTEwLTAxVDAwOjAwOjAwWiJ9XSwib3duZXJSb2xlSUQiOiJvd25lciIsInBvbGljeUlEIjoiZW50aXR5OmludGVyb3AtZ3J1cHBlIiwicnVsZXMiOlt7ImFjdGlvbkNsYXNzZXMiOlsiKiJdLCJhbnlPZiI6W3siZGlzdGluY3RQZXJzb25zIjp0cnVlLCJyZXF1aXJlbWVudHMiOlt7Im1pbmltdW0iOjEsInJvbGUiOiJvd25lciJ9XX1dLCJleGNsdWRlZEFjdGlvbnMiOltdLCJyZXF1aXJlc0ZyZXNoQXV0aCI6ZmFsc2UsInJ1bGVJRCI6InNpZ25hdHVyIn1dLCJ2YWxpZEZyb20iOiIyMDI2LTEwLTAxVDAwOjAwOjAwWiIsInZlcnNpb24iOjF9",
+  "canonicalSHA256Hex" : "bd8d234ee75b8514186154d32f31b9b7663419f479381a548a7c65489d8832f4",
+  "description" : "Rolle-id-en er ordet owner, ikke en id uten mening: avvises.",
+  "encodedBase64" : "eyJhbWVuZG1lbnRSdWxlSUQiOiJzaWduYXR1ciIsImV2aWRlbmNlIjpbXSwibWVtYmVycyI6W3siaWRlbnRpdHkiOnsiYWxnb3JpdGhtIjoiRWREU0EiLCJjdXJ2ZVR5cGUiOiJDdXJ2ZTI1NTE5IiwiZGlzcGxheU5hbWUiOiJhbGljZSIsInB1YmxpY0tleSI6IjFLcW56RGxqa05oaWpZMEVYaCtGN3llbTN5UzlzSDNNTWZubzlLRGI0UVk9IiwidXVpZCI6IjZGMUMyQjBBLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwQTExQyJ9LCJyb2xlcyI6WyJvd25lciJdLCJ2YWxpZEZyb20iOiIyMDI2LTEwLTAxVDAwOjAwOjAwWiJ9XSwib3duZXJSb2xlSUQiOiJvd25lciIsInBvbGljeUlEIjoiZW50aXR5OmludGVyb3AtZ3J1cHBlIiwicnVsZXMiOlt7ImFjdGlvbkNsYXNzZXMiOlsiKiJdLCJhbnlPZiI6W3siZGlzdGluY3RQZXJzb25zIjp0cnVlLCJyZXF1aXJlbWVudHMiOlt7Im1pbmltdW0iOjEsInJvbGUiOiJvd25lciJ9XX1dLCJleGNsdWRlZEFjdGlvbnMiOltdLCJyZXF1aXJlc0ZyZXNoQXV0aCI6ZmFsc2UsInJ1bGVJRCI6InNpZ25hdHVyIn1dLCJ2YWxpZEZyb20iOiIyMDI2LTEwLTAxVDAwOjAwOjAwWiIsInZlcnNpb24iOjF9",
+  "excludedTopLevelKeys" : [
+
+  ],
+  "expect" : {
+    "signatureValid" : false,
+    "verdict" : "invalidRoleID"
+  },
+  "flow" : "org",
+  "id" : "org.policy-validate.role-id-word",
+  "object" : {
+    "amendmentRuleID" : "signatur",
+    "evidence" : [
+
+    ],
+    "members" : [
+      {
+        "identity" : {
+          "algorithm" : "EdDSA",
+          "curveType" : "Curve25519",
+          "displayName" : "alice",
+          "publicKey" : "1KqnzDljkNhijY0EXh+F7yem3yS9sH3MMfno9KDb4QY=",
+          "uuid" : "6F1C2B0A-0000-4000-8000-00000000A11C"
+        },
+        "roles" : [
+          "owner"
+        ],
+        "validFrom" : "2026-10-01T00:00:00Z"
+      }
+    ],
+    "ownerRoleID" : "owner",
+    "policyID" : "entity:interop-gruppe",
+    "rules" : [
+      {
+        "actionClasses" : [
+          "*"
+        ],
+        "anyOf" : [
+          {
+            "distinctPersons" : true,
+            "requirements" : [
+              {
+                "minimum" : 1,
+                "role" : "owner"
+              }
+            ]
+          }
+        ],
+        "excludedActions" : [
+
+        ],
+        "requiresFreshAuth" : false,
+        "ruleID" : "signatur"
+      }
+    ],
+    "validFrom" : "2026-10-01T00:00:00Z",
+    "version" : 1
+  },
+  "related" : {
+    "policyHashBase64" : "vY0jTudbhRQYYVTTLzG5t2Y0GfR5OBpUinxlSJ2IMvQ="
+  },
+  "type" : "GovernancePolicy"
+}
