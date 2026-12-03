@@ -34,6 +34,16 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
     private let factory: ServerFactory?
     private let recheckPolicy: @Sendable (Auth.PublicIdentity) async throws -> Void
     private var operation: BridgeChannelClientOperation?
+    // HD-0352 in-band renewal (client side): at most one at a time.
+    private var scheduledRenewal: Task<Void, Never>?
+    typealias RenewalWait = @Sendable (TimeInterval) async throws -> Void
+    private var renewalWait: RenewalWait?
+    private var localRenewalIdentity: Identity?
+    var advertisesInPlaceRenewal: Bool { isServer && session.endpoint != nil && session.state == .authenticated }
+    var hasScheduledRenewal: Bool { lock.withLock { scheduledRenewal != nil } }
+    private var renewalOperation: BridgeChannelClientOperation?
+    private var renewalWaiter: CheckedContinuation<Void, Error>?
+    private var renewalClosing: (BridgeChannelClientOperation?, CheckedContinuation<Void, Error>?) = (nil, nil)
     private var peerOperation: BridgePeerChannelAuthentication.Operation?
     private var peerReady = false
     private var peerRecords: BridgePeerRecordLayer?
@@ -63,6 +73,7 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
     private var peerLastAuthBytes = 0
     private var remotePeerGeneration: String?
     private var timer: Task<Void, Never>?
+    private var expiryTimerID: UUID?
     private var stopped = false
     private var started = false
     private var pendingSends = 0
@@ -87,6 +98,14 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
         self.underlying = underlying; self.newPhysicalTransport = { [transportType = type(of: underlying)] in transportType.new() }; self.session = try BridgeChannelSession(endpoint: endpoint)
         self.factory = nil; self.recheckPolicy = { _ in }; isServer = false
         install()
+    }
+
+    convenience init(underlying: BridgeTransportProtocol, endpoint: Auth.Endpoint, renewsLocalLease: Bool,
+                     wait: @escaping RenewalWait = { delay in
+                         try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                     }) throws {
+        try self.init(underlying: underlying, endpoint: endpoint)
+        if renewsLocalLease { self.renewalWait = wait }
     }
     public init(underlying: BridgeTransportProtocol, peerEndpoint: BridgePeerChannelAuthentication.Endpoint,
                 role: BridgePeerChannelAuthentication.Role, owner: Identity, limits: BridgeChannelLimits,
@@ -159,7 +178,7 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
                 if let bridge = result as? BridgeBase { try bridge.activateAuthenticatedChannel() }
                 if peer { peerReady = true }
             }
-            scheduleExpiry(seconds: session.expiresAt?.timeIntervalSinceNow ?? 0)
+            scheduleLeaseExpiry()
         } catch {
             let ownsCleanup = lock.withLock { () -> Bool in
                 if !adopted { return true }
@@ -232,7 +251,7 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
         underlying?.setDelegate(self)
         scheduleExpiry(seconds: 10)
     }
-    deinit { flowTimer?.cancel(); timer?.cancel(); session.close(); session.releaseTransport() }
+    deinit { scheduledRenewal?.cancel(); flowTimer?.cancel(); timer?.cancel(); session.close(); session.releaseTransport() }
 
     public static func new() -> BridgeTransportProtocol {
         // A configured origin and physical transport are mandatory.
@@ -250,7 +269,10 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
         guard !isServer, let endpoint = session.endpoint, endpointURL.absoluteString == endpoint.audience,
               lock.withLock({ if started || stopped { return false }; started = true; return true }) else { throw Auth.Failure.unexpectedMessage }
         let operation = try BridgeChannelClientOperation(owner: identity, endpoint: endpoint)
-        lock.withLock { self.operation = operation }
+        lock.withLock {
+            self.operation = operation
+            if renewalWait != nil { localRenewalIdentity = identity }
+        }
         do {
             try await physicalTransport().setup(endpointURL, identity: identity.publicIdentitySnapshot())
             try await sendAuth("channelAuthHello", operation.hello)
@@ -264,6 +286,27 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
         } catch { await close(); throw error }
     }
 
+    // Exactly one task per configured physical client. A failed proof or a
+    // lost connection is terminal for this task; it never opens another wire.
+    func peerAdvertisedInPlaceRenewal(on confirmedSession: BridgeChannelSession) {
+        guard confirmedSession === session, let renewalWait else { return }
+        lock.withLock {
+            guard !stopped, scheduledRenewal == nil, let identity = localRenewalIdentity else { return }
+            scheduledRenewal = Task { [weak self] in
+                while !Task.isCancelled, let expiry = self?.session.expiresAt {
+                    do {
+                        try await renewalWait(max(1, expiry.timeIntervalSinceNow - Auth.renewalLeadTime))
+                        try Task.checkCancellation()
+                        guard let self else { return }
+                        try await self.renewInPlace(identity: identity)
+                    } catch {
+                        return
+                    }
+                }
+            }
+        }
+    }
+
     private func physicalTransport() throws -> BridgeTransportProtocol {
         try lock.withLock {
             guard !stopped, let underlying else { throw Auth.Failure.closed }
@@ -271,15 +314,22 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
         }
     }
 
-    private func scheduleExpiry(seconds: TimeInterval) {
-        let task = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000)) }
-            catch { return }
-            await self?.close()
-        }
+    private func scheduleLeaseExpiry() {
+        let expiry = session.expiresAt
+        scheduleExpiry(seconds: expiry?.timeIntervalSinceNow ?? 0, leaseExpiry: expiry)
+    }
+
+    private func scheduleExpiry(seconds: TimeInterval, leaseExpiry: Date? = nil) {
+        let id = UUID()
         lock.withLock {
-            guard !stopped else { task.cancel(); return }
-            timer?.cancel(); timer = task
+            guard !stopped else { return }
+            expiryTimerID = id
+            timer?.cancel()
+            timer = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000)) }
+                catch { return }
+                await self?.close(ifCurrentTimer: id, leaseExpiry: leaseExpiry)
+            }
         }
     }
     private func sendAuth<T: Encodable>(_ name: String, _ value: T) async throws {
@@ -545,7 +595,7 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
     }
 
     private func consumeAuthentication(_ command: BridgeCommand) async throws {
-        guard command.identity == nil, command.cid == 0, command.protocolVersion == nil,
+        guard command.identity == nil, command.cid == 0, command.protocolVersion == nil, command.supportsInPlaceRenewal == nil,
               command.channelID == nil, command.targetEndpoint == nil,
               command.streamID == nil, command.sequence == nil, command.resumeFromSequence == nil, command.peerGeneration == nil,
               case let .string(payload) = command.payload else { throw Auth.Failure.malformed }
@@ -567,6 +617,33 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
             let result = try await factory(self, session)
             try await adoptFactoryResult(result, peer: false)
             try await sendAuth("channelAuthAccepted", acknowledgement)
+        case (true, "channelAuthRenewHello"):
+            let challenge = try session.issueRenewalChallenge(Auth.decode(Auth.Hello.self, from: bytes))
+            try await sendAuth("channelAuthRenewChallenge", challenge)
+        case (true, "channelAuthRenewProof"):
+            try session.reserveRenewal(Auth.decode(Auth.Proof.self, from: bytes))
+            guard let identity = session.publicIdentity else { throw Auth.Failure.unavailable }
+            // The key may have been revoked since the connection opened.
+            try await recheckPolicy(identity)
+            let acknowledgement = try session.commitRenewal()
+            scheduleLeaseExpiry()
+            try await sendAuth("channelAuthRenewed", acknowledgement)
+        case (false, "channelAuthRenewChallenge"):
+            guard let operation = lock.withLock({ renewalOperation }) else { throw Auth.Failure.unexpectedMessage }
+            let proof = try await operation.sign(Auth.decode(Auth.Challenge.self, from: bytes))
+            guard !lock.withLock({ stopped }) else { throw Auth.Failure.closed }
+            try await sendAuth("channelAuthRenewProof", proof)
+        case (false, "channelAuthRenewed"):
+            guard let operation = lock.withLock({ renewalOperation }) else { throw Auth.Failure.unexpectedMessage }
+            try await operation.finish(Auth.decode(Auth.Authenticated.self, from: bytes), session: session)
+            scheduleLeaseExpiry()
+            let waiter = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                guard renewalOperation === operation else { return nil }
+                renewalOperation = nil
+                let waiter = renewalWaiter; renewalWaiter = nil
+                return waiter
+            }
+            waiter?.resume()
         case (false, "channelAuthChallenge"):
             guard let operation = lock.withLock({ self.operation }) else { throw Auth.Failure.unexpectedMessage }
             let proof = try await operation.sign(Auth.decode(Auth.Challenge.self, from: bytes))
@@ -577,7 +654,7 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
             try await operation.finish(Auth.decode(Auth.Authenticated.self, from: bytes), session: session)
             lock.withLock { self.operation = nil }
             if let bridge = lock.withLock({ delegate }) as? BridgeBase { try bridge.activateAuthenticatedChannel() }
-            scheduleExpiry(seconds: session.expiresAt?.timeIntervalSinceNow ?? 0)
+            scheduleLeaseExpiry()
         default: throw Auth.Failure.unexpectedMessage
         }
     }
@@ -609,25 +686,99 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
             try session.check()
         } catch { await close(); throw error }
     }
+    /// HD-0352: prove the same identity again on this physical connection and
+    /// move the lease's expiry, without closing anything. Logical channels,
+    /// feeds and pending operations are untouched. On failure the old lease
+    /// keeps running to its own expiry; a protocol error closes the connection
+    /// exactly as before (a server without renewal treats the hello as an
+    /// unexpected message), and the owner reconnects on next use.
+    public func renewInPlace(identity: Identity, timeout: TimeInterval = 15) async throws {
+        guard !isServer, lock.withLock({ peerOperation == nil && operation == nil }),
+              let endpoint = session.endpoint, let generation = session.acceptedGeneration else {
+            throw Auth.Failure.unavailable
+        }
+        try session.check(identity: identity, requiresIdentity: true)
+        let renewal = try BridgeChannelClientOperation(owner: identity, endpoint: endpoint, renewingGeneration: generation)
+        try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                // Codex 26.11: en avbrytelse før registreringen når ikke onCancel
+                // (den fant ingen fornyelse), så den sjekkes under samme lås.
+                let cancelled = Task.isCancelled
+                let started = lock.withLock { () -> Bool in
+                    guard !cancelled, !stopped, renewalOperation == nil, renewalWaiter == nil else { return false }
+                    renewalOperation = renewal; renewalWaiter = continuation
+                    return true
+                }
+                guard started else {
+                    continuation.resume(throwing: cancelled ? CancellationError() : Auth.Failure.unexpectedMessage); return
+                }
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(max(1, timeout) * 1_000_000_000))
+                    await self?.failRenewal(renewal, Auth.Failure.expired)
+                }
+                Task { [weak self] in
+                    do { try await self?.sendAuth("channelAuthRenewHello", renewal.hello) }
+                    catch { await self?.failRenewal(renewal, error) }
+                }
+            }
+        }, onCancel: { [weak self] in
+            Task { await self?.failRenewal(renewal, CancellationError()) }
+        })
+    }
+    private func failRenewal(_ renewal: BridgeChannelClientOperation, _ error: Error) async {
+        let waiter = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+            guard renewalOperation === renewal else { return nil }
+            renewalOperation = nil
+            let waiter = renewalWaiter; renewalWaiter = nil
+            return waiter
+        }
+        guard let waiter else { return }
+        await renewal.cancel()
+        waiter.resume(throwing: error)
+    }
+
     func replacementForRenewal(using physical: BridgeTransportProtocol? = nil) async throws -> BridgeChannelTransport {
         guard !isServer else { throw Auth.Failure.unexpectedMessage }
         await close()
         guard let endpoint = session.endpoint else { throw Auth.Failure.unavailable }
-        return try BridgeChannelTransport(underlying: physical ?? newPhysicalTransport(), endpoint: endpoint)
+        let replacement = try BridgeChannelTransport(underlying: physical ?? newPhysicalTransport(), endpoint: endpoint)
+        replacement.renewalWait = renewalWait
+        return replacement
     }
 
     public func close() async {
+        await close(ifCurrentTimer: nil, leaseExpiry: nil)
+    }
+
+    private func close(ifCurrentTimer id: UUID?, leaseExpiry: Date?) async {
         let cleanup = lock.withLock { () -> (BridgeDelegateProtocol?, BridgeChannelClientOperation?, BridgeTransportProtocol?, [Task<Void, Error>])? in
-            guard !stopped else { return nil }
+            guard !stopped, id == nil || id == expiryTimerID else { return nil }
+            // A signed renewal can commit just before its timer is installed.
+            // The original handshake deadline has no leaseExpiry and remains
+            // effective while a policy check or server factory is suspended.
+            if let leaseExpiry, let current = session.expiresAt, current > leaseExpiry { return nil }
+            expiryTimerID = nil
+            localRenewalIdentity = nil
             stopped = true; timer?.cancel(); timer = nil; flowTimer?.cancel(); flowTimer = nil
             peerRecords?.close(); peerRecords = nil; peerReady = false; peerAuthSend = nil
             let work = Array(inFlight.values)
             let waiters = peerCapacityWaiters.values; peerCapacityWaiters.removeAll()
             for waiter in waiters { waiter.resume(throwing: Auth.Failure.closed) }
             let result = (delegate, operation, underlying, work); delegate = nil; operation = nil; underlying = nil
+            renewalClosing = (renewalOperation, renewalWaiter); renewalOperation = nil; renewalWaiter = nil
             return result
         }
         guard let cleanup else { return }
+        let scheduler = lock.withLock { () -> Task<Void, Never>? in
+            defer { scheduledRenewal = nil }
+            return scheduledRenewal
+        }
+        scheduler?.cancel()
+        let renewal = lock.withLock { () -> (BridgeChannelClientOperation?, CheckedContinuation<Void, Error>?) in
+            let taken = renewalClosing; renewalClosing = (nil, nil); return taken
+        }
+        await renewal.0?.cancel()
+        renewal.1?.resume(throwing: Auth.Failure.closed)
         // Task cancellation may synchronously invoke a window waiter's handler;
         // do not call it while holding the gate lock.
         cleanup.3.forEach { $0.cancel() }

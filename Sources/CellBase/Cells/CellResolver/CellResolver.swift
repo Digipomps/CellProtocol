@@ -152,6 +152,7 @@ public class CellResolver: CellResolverProtocol {
     var resolverEmitter: FlowElementPusherCell? = nil
     private var resolverEmittersByIdentityUUID = [String: FlowElementPusherCell]()
     var transports = [String : BridgeTransportProtocol.Type]() // TODO: move this to auditor?
+    private var localBridgeRenewalPolicy: (@Sendable (URL) -> Bool)?
     private var remoteCellHostRoutes = [String : RemoteCellHostRoute]()
     private var remoteCellHostRouteGenerations = [String : UInt64]()
     private var remoteCellBridgeCache = [String : RemoteCellBridgeCacheEntry]()
@@ -2354,6 +2355,21 @@ public class CellResolver: CellResolverProtocol {
     
     
     
+    /// Qualifies an exact dedicated local route. The live server must also
+    /// advertise renewal in its reply to a description request on this channel.
+    public func setLocalBridgeRenewalPolicy(_ permits: @escaping @Sendable (URL) -> Bool) {
+        withStateLock { localBridgeRenewalPolicy = permits }
+    }
+
+    func permitsLocalBridgeRenewal(_ endpoint: URL) -> Bool {
+        guard let components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(), ["ws", "wss"].contains(scheme),
+              CellBase.isLoopbackHost(components.host), components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil else { return false }
+        let policy = withStateLock { localBridgeRenewalPolicy }
+        return policy?(endpoint) == true
+    }
+
     func transportForScheme(_ scheme: String) throws -> BridgeTransportProtocol {
         guard let transportType = withStateLock({ self.transports[scheme] }) else {
             throw TransportError.TransportNotFound
@@ -2443,11 +2459,12 @@ public class CellResolver: CellResolverProtocol {
         
         
         let physicalTransport = try transportForScheme(transportScheme)
+        let renewsLocalLease = permitsLocalBridgeRenewal(endpointUrl)
         let bridgeID = UUID().uuidString
         endpointUrl.appendPathComponent(bridgeID)
         let transport = try BridgeChannelTransport(underlying: physicalTransport,
             endpoint: .init(url: endpointUrl, domain: "bridge",
-                allowInsecureLoopback: CellBase.allowsInsecureChannelLoopback))
+                allowInsecureLoopback: CellBase.allowsInsecureChannelLoopback), renewsLocalLease: renewsLocalLease)
         // TODO: Consider refactoring 
         let bridgeConfig = BridgeBase.Config(owner: identity, contractTemplate: await Agreement(), uuid: bridgeID, transport: transport, connection: .outbound, identityProofScopes: identityProofScopes)
         let cellBridge = try await BridgeBase(bridgeConfig)
@@ -2781,6 +2798,7 @@ public class CellResolver: CellResolverProtocol {
             loadCellFacilitators.removeAll(keepingCapacity: false)
             resolverEmitter = nil
             resolverEmittersByIdentityUUID.removeAll(keepingCapacity: false)
+            localBridgeRenewalPolicy = nil
             remoteCellHostRoutes.removeAll(keepingCapacity: false)
             remoteCellHostRouteGenerations.removeAll(keepingCapacity: false)
             remoteCellBridgeCache.removeAll(keepingCapacity: false)

@@ -1984,7 +1984,10 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         do {
             let advertisedPublisher = try await publisher.advertise(for: identity)
             let payload = ValueType.description(advertisedPublisher)
-            let response = BridgeCommand(cmd: "response", payload: payload, cid: command.cid)
+            var response = BridgeCommand(cmd: "response", payload: payload, cid: command.cid)
+            if let gate = transport as? BridgeChannelTransport, gate.advertisesInPlaceRenewal {
+                response.supportsInPlaceRenewal = true
+            }
             
             if let responseJSONData = try? JSONEncoder().encode(response),
                let transport = transport {
@@ -2259,6 +2262,10 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
                 guard reply == nil || reply?.session === channelSession else { return }
                 if case let .description(value) = command.payload {
                     self.configure(from: value)
+                    if let reply, command.supportsInPlaceRenewal == true,
+                       let gate = transportValue as? BridgeChannelTransport {
+                        gate.peerAdvertisedInPlaceRenewal(on: reply.session)
+                    }
                     reply?.promise(.success(true))
                 } else {
                     bridgeLog("Bridge payload rejected code=expected_description \(command.diagnosticMetadata)")
