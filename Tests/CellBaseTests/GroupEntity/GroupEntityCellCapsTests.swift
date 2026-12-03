@@ -43,7 +43,7 @@ final class GroupEntityCellCapsTests: GroupEntityCellTestCase {
                 keypath: GroupEntityContract.cataloguePropose,
                 value: .object([
                     Proposal.mode: .string("closed"),
-                    Proposal.roles: .list([.object(["id": .string("alumnus"), "label": .string("Alumnus")])]),
+                    Proposal.roles: .list([.object(["id": .string(TestRole.alumnus), "label": .string("Alumnus")])]),
                 ]),
                 requester: founder)
         }
@@ -95,8 +95,8 @@ final class GroupEntityCellCapsTests: GroupEntityCellTestCase {
         // A requester who holds a draft still changes it, and clearing one
         // makes room for the requester who was refused.
         let first = try XCTUnwrap(holders.first)
-        try group.updateDraft(of: first) { $0.newRole.role = "student" }
-        XCTAssertEqual(group.draft(of: first).newRole.role, "student")
+        try group.updateDraft(of: first) { $0.newRole.role = TestRole.student }
+        XCTAssertEqual(group.draft(of: first).newRole.role, TestRole.student)
         try group.updateDraft(of: first) { $0 = GroupEntityCell.Draft() }
         XCTAssertEqual(group.draftCount, maximumDrafts - 1)
         try group.updateDraft(of: late) { $0.newRole.recipient = "R-late" }
@@ -119,9 +119,9 @@ final class GroupEntityCellCapsTests: GroupEntityCellTestCase {
         let admitted = await admit(founder, to: group)
         XCTAssertEqual(admitted, .signed)
         _ = try await group.set(
-            keypath: GroupEntityContract.newRoleRoleSet, value: .string("student"), requester: founder)
+            keypath: GroupEntityContract.newRoleRoleSet, value: .string(TestRole.student), requester: founder)
         XCTAssertEqual(group.draftCount, 1)
-        XCTAssertEqual(group.draft(of: founder).newRole.role, "student")
+        XCTAssertEqual(group.draft(of: founder).newRole.role, TestRole.student)
     }
 
     func testAnAmendmentPastTheOwnerCapIsRefusedSoEveryOwnerHasADraftPlace() async throws {
@@ -143,7 +143,7 @@ final class GroupEntityCellCapsTests: GroupEntityCellTestCase {
             let admitted = await admit(owner, to: group)
             XCTAssertEqual(admitted, .signed)
             _ = try await group.set(
-                keypath: GroupEntityContract.newRoleRoleSet, value: .string("student"), requester: owner)
+                keypath: GroupEntityContract.newRoleRoleSet, value: .string(TestRole.student), requester: owner)
         }
         XCTAssertEqual(group.draftCount, GroupEntityCell.maximumOwners)
     }

@@ -51,7 +51,7 @@ final class GroupMembershipTests: XCTestCase {
         // An owner who is also moderator is one member with both roles.
         let both = try policy(moderators: [kjetil])
         XCTAssertEqual(both.members.count, 1)
-        XCTAssertEqual(Set(both.members[0].roles), [.owner, .moderator])
+        XCTAssertEqual(Set(both.members[0].roles), [TestRole.owner, TestRole.moderator])
     }
 
     // MARK: test.mod.admit, test.cred.roundtrip
@@ -62,10 +62,10 @@ final class GroupMembershipTests: XCTestCase {
             subject: try d(student), admittedVia: .moderator, validUntil: "2027-06-30", proposer: try d(student), now: t0)
         XCTAssertEqual(proposal.actionClass, OrganizationActionClass.membershipAdmit)
         XCTAssertTrue(proposal.payloadSummary.contains("godtatt av moderator"), proposal.payloadSummary)
-        let signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, .moderator)]), now: t0)
+        let signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, TestRole.moderator)]), now: t0)
         let verified = try await signed.verify()
         XCTAssertTrue(verified)
-        XCTAssertEqual(signed.credentialSubject[OrganizationRoleCredential.Field.role], .string("member"))
+        XCTAssertEqual(signed.credentialSubject[OrganizationRoleCredential.Field.role], .string(TestRole.member.rawValue))
         XCTAssertEqual(signed.credentialSubject[OrganizationRoleCredential.Field.admittedVia], .string("moderator"))
         XCTAssertEqual(signed.credentialSubject["id"], .string(try student.did()))
         let entries = await org.journal
@@ -75,7 +75,7 @@ final class GroupMembershipTests: XCTestCase {
         // An owner may admit too, by the roles quorum.
         let (p2, u2) = try await org.proposeMembership(
             subject: try d(outsider), admittedVia: .nationalIDNorway, validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
-        let s2 = try await org.admitMember(credential: u2, bundle: try await approve(p2, by: [(kjetil, .owner)]), now: t0)
+        let s2 = try await org.admitMember(credential: u2, bundle: try await approve(p2, by: [(kjetil, TestRole.owner)]), now: t0)
         XCTAssertEqual(s2.credentialSubject[OrganizationRoleCredential.Field.admittedVia], .string("national-id:NO"))
     }
 
@@ -84,32 +84,32 @@ final class GroupMembershipTests: XCTestCase {
     func testModeratorCannotGiveAnyOtherRole() async throws {
         let org = try await makeVault()
         let (proposal, credential) = try await org.proposeRole(
-            subject: try d(student), role: "researcher", cohort: "MasterHAVEN26", validUntil: "2027-06-30",
+            subject: try d(student), role: TestRole.researcher, cohort: "MasterHAVEN26", validUntil: "2027-06-30",
             proposer: try d(moderator), now: t0)
         await assertVault(.refused(.clauseNotSatisfied(ruleID: OwnershipAgreement.rolesRuleID))) {
-            try await org.issueRole(credential: credential, bundle: try await self.approve(proposal, by: [(self.moderator, .moderator)]), now: self.t0)
+            try await org.issueRole(credential: credential, bundle: try await self.approve(proposal, by: [(self.moderator, TestRole.moderator)]), now: self.t0)
         }
         // Nor change the policy.
         let next = try policy(moderators: [moderator, outsider], version: 2, previous: try await org.policy.policyHash())
         let amendment = try await org.proposeAmendment(next: next, proposer: try d(moderator), now: t0)
         await assertVault(.amendment(.approvalsRefused(.clauseNotSatisfied(ruleID: OwnershipAgreement.governanceRuleID)))) {
-            try await org.amend(to: next, bundle: try await self.approve(amendment, by: [(self.moderator, .moderator)]), now: self.t0)
+            try await org.amend(to: next, bundle: try await self.approve(amendment, by: [(self.moderator, TestRole.moderator)]), now: self.t0)
         }
         // A membership credential cannot be slipped through role.issue,
         // and role.issue cannot carry admittedVia.
         XCTAssertThrowsError(try OrganizationRoleCredential.unsigned(
             organizationAnchorID: anchorID, credentialType: credentialType, custodian: try d(custodianIdentity),
-            subject: try d(student), role: "researcher", cohort: nil, validUntil: "2027-06-30",
-            policyHash: Data(), issuedAt: t0, admittedVia: .moderator))
+            subject: try d(student), role: TestRole.researcher, cohort: nil, validUntil: "2027-06-30",
+            policyHash: Data(), issuedAt: t0, memberRoleID: TestRole.member.rawValue, admittedVia: .moderator))
         let (mp, mc) = try await org.proposeMembership(subject: try d(student), admittedVia: .moderator,
             validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
         await assertVault(.membershipNeedsMembershipAdmit) {
-            try await org.issueRole(credential: mc, bundle: try await self.approve(mp, by: [(self.kjetil, .owner)]), now: self.t0)
+            try await org.issueRole(credential: mc, bundle: try await self.approve(mp, by: [(self.kjetil, TestRole.owner)]), now: self.t0)
         }
         // A moderator cannot revoke a role that is not a membership.
-        let (rp, rc) = try await org.proposeRole(subject: try d(student), role: "researcher", cohort: nil,
+        let (rp, rc) = try await org.proposeRole(subject: try d(student), role: TestRole.researcher, cohort: nil,
             validUntil: "2027-06-30", proposer: try d(kjetil), now: t0)
-        let researcher = try await org.issueRole(credential: rc, bundle: try await approve(rp, by: [(kjetil, .owner)]), now: t0)
+        let researcher = try await org.issueRole(credential: rc, bundle: try await approve(rp, by: [(kjetil, TestRole.owner)]), now: t0)
         do {
             _ = try await org.proposeMembershipRevocation(credentialIDs: [researcher.id], proposer: try d(moderator), now: t0)
             XCTFail("membership revocation accepted a researcher credential")
@@ -118,7 +118,7 @@ final class GroupMembershipTests: XCTestCase {
         }
         let (revP, list) = try await org.proposeRevocation(credentialIDs: [researcher.id], proposer: try d(moderator), now: t0)
         await assertVault(.refused(.clauseNotSatisfied(ruleID: OwnershipAgreement.rolesRuleID))) {
-            try await org.revoke(list: list, bundle: try await self.approve(revP, by: [(self.moderator, .moderator)]), now: self.t0)
+            try await org.revoke(list: list, bundle: try await self.approve(revP, by: [(self.moderator, TestRole.moderator)]), now: self.t0)
         }
     }
 
@@ -129,10 +129,10 @@ final class GroupMembershipTests: XCTestCase {
         let (proposal, credential) = try await org.proposeMembership(
             subject: try d(moderator), admittedVia: .moderator, validUntil: "2027-06-30", proposer: try d(moderator), now: t0)
         await assertVault(.approverIsSubject) {
-            try await org.admitMember(credential: credential, bundle: try await self.approve(proposal, by: [(self.moderator, .moderator)]), now: self.t0)
+            try await org.admitMember(credential: credential, bundle: try await self.approve(proposal, by: [(self.moderator, TestRole.moderator)]), now: self.t0)
         }
         // Another moderator (here the owner) may.
-        let signed = try await org.admitMember(credential: credential, bundle: try await approve(proposal, by: [(kjetil, .owner)]), now: t0)
+        let signed = try await org.admitMember(credential: credential, bundle: try await approve(proposal, by: [(kjetil, TestRole.owner)]), now: t0)
         let verified = try await signed.verify()
         XCTAssertTrue(verified)
     }
@@ -143,7 +143,7 @@ final class GroupMembershipTests: XCTestCase {
         let org = try await makeVault()
         let (proposal, unsigned) = try await org.proposeMembership(
             subject: try d(student), admittedVia: .moderator, validUntil: "2027-06-30", proposer: try d(student), now: t0)
-        var signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, .moderator)]), now: t0)
+        var signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, TestRole.moderator)]), now: t0)
         signed.credentialSubject[OrganizationRoleCredential.Field.admittedVia] = .string("national-id:NO")
         let verified = try await signed.verify()
         XCTAssertFalse(verified)
@@ -159,10 +159,10 @@ final class GroupMembershipTests: XCTestCase {
             store: { stored.value = $0 })
         let (proposal, unsigned) = try await org.proposeMembership(
             subject: try d(student), admittedVia: .nationalIDNorway, validUntil: "2027-06-30", proposer: try d(student), now: t0)
-        let signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, .moderator)]), now: t0)
+        let signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, TestRole.moderator)]), now: t0)
         let (rp, list) = try await org.proposeMembershipRevocation(credentialIDs: [signed.id], proposer: try d(moderator), now: t0)
         XCTAssertEqual(rp.actionClass, OrganizationActionClass.membershipRevoke)
-        let published = try await org.revokeMembership(list: list, bundle: try await approve(rp, by: [(moderator, .moderator)]), now: t0)
+        let published = try await org.revokeMembership(list: list, bundle: try await approve(rp, by: [(moderator, TestRole.moderator)]), now: t0)
         try await CredentialStatusRegistry.shared.accept(published, now: t0)
         let status = await CredentialStatusRegistry.shared.status(issuerDID: try await org.issuerDID(), credentialID: signed.id, now: t0)
         XCTAssertEqual(status, .revoked)
@@ -177,7 +177,7 @@ final class GroupMembershipTests: XCTestCase {
         // A snapshot whose admission approval was swapped does not restore.
         var forged = snapshot
         let selfProposal = forged.bundles[0].proposal
-        forged.bundles[0] = try await approve(selfProposal, by: [(student, .moderator)])
+        forged.bundles[0] = try await approve(selfProposal, by: [(student, TestRole.moderator)])
         do {
             _ = try await OrganizationVault(restoring: forged, expectedSealHash: try seal.sealHash(),
                 credentialType: credentialType, custodian: SoftwareOrganizationKeyCustodian(identity: custodianIdentity))
@@ -196,7 +196,7 @@ final class GroupMembershipTests: XCTestCase {
         let pseudonym = try GroupNationalIDPseudonym.derive(key: key, groupAnchorID: anchorID, number: number)
         let (proposal, unsigned) = try await org.proposeMembership(
             subject: try d(student), admittedVia: .nationalIDNorway, validUntil: "2027-06-30", proposer: try d(student), now: t0)
-        let signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, .moderator)]), now: t0)
+        let signed = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, TestRole.moderator)]), now: t0)
         let text = String(decoding: try JSONEncoder().encode(signed), as: UTF8.self)
         XCTAssertFalse(text.contains(pseudonym))
         XCTAssertFalse(text.contains(number))
@@ -313,7 +313,7 @@ final class GroupMembershipTests: XCTestCase {
             let via = try XCTUnwrap(OrganizationRoleCredential.AdmissionRoute(rawValue: scenario.admittedVia))
             let (proposal, unsigned) = try await org.proposeMembership(subject: try d(student), admittedVia: via,
                 validUntil: "2099-06-30", proposer: try d(student), now: Date())
-            var credential = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, .moderator)]), now: Date())
+            var credential = try await org.admitMember(credential: unsigned, bundle: try await approve(proposal, by: [(moderator, TestRole.moderator)]), now: Date())
             if scenario.tamper {
                 credential.credentialSubject[OrganizationRoleCredential.Field.admittedVia] = .string("national-id:NO")
             }
@@ -326,13 +326,13 @@ final class GroupMembershipTests: XCTestCase {
                 try await CredentialStatusRegistry.shared.accept(firstList, now: Date().addingTimeInterval(-601))
             case "revoked":
                 let (rp, list) = try await org.proposeMembershipRevocation(credentialIDs: [credential.id], proposer: try d(moderator), now: Date())
-                try await CredentialStatusRegistry.shared.accept(try await org.revokeMembership(list: list, bundle: try await approve(rp, by: [(moderator, .moderator)]), now: Date()))
+                try await CredentialStatusRegistry.shared.accept(try await org.revokeMembership(list: list, bundle: try await approve(rp, by: [(moderator, TestRole.moderator)]), now: Date()))
             default:
                 XCTFail("\(scenario.id): unknown status \(scenario.status)")
             }
             let (path, expected) = scenario.requirement == "national-id"
                 ? (OrganizationRoleCredential.Field.admittedVia, "national-id:NO")
-                : (OrganizationRoleCredential.Field.role, OrganizationRoleCredential.memberRole)
+                : (OrganizationRoleCredential.Field.role, TestRole.member.rawValue)
             let rig = try await conditionRig(issuerDID: issuerDID, credential: credential, registerIssuer: scenario.issuerTrusted,
                                              subjectPath: path, expectedValue: expected)
             let state = await rig.condition.isMet(context: ConnectContext(source: nil, target: rig.target, identity: student))
@@ -430,6 +430,7 @@ final class GroupMembershipTests: XCTestCase {
     private func policy(moderators: [Identity], admitsMembers: Bool = true, version: Int = 1, previous: Data? = nil) throws -> GovernancePolicy {
         try GovernancePolicy.ownerGroup(policyID: anchorID, version: version, previousPolicyHash: previous,
             owners: [try d(kjetil)], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
             validFrom: iso(Date(timeIntervalSince1970: 1_700_000_000)),
             moderators: try moderators.map(d), admitsMembers: admitsMembers)
     }

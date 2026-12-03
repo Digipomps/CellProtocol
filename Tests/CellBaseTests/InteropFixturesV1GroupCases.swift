@@ -53,11 +53,12 @@ extension InteropFixturesV1Tests {
             displayName: "Interop Group (test)",
             credentialType: "InteropRoleCredential",
             ownershipTemplateID: OwnershipAgreement.rolesOneGovernanceAll.templateID,
+            ownerRoleID: TestRole.owner.rawValue,
             sealedAt: groupSealedAt,
             timeZoneID: "Europe/Oslo",
             initialRoles: .closed([
-                GroupRole(id: "student", label: "Student"),
-                GroupRole(id: "researcher", label: "Forsker (researcher)"),
+                GroupRole(id: TestRole.student, label: "Student"),
+                GroupRole(id: TestRole.researcher, label: "Forsker (researcher)"),
             ]),
             purposePrefix: "purpose://test.interop-group.",
             founders: [alice.descriptor, bob.descriptor],
@@ -178,7 +179,7 @@ extension InteropFixturesV1Tests {
         grant.permission.uuid = "0D9A0000-0000-4000-8000-0000000C0A54"
         var condition = GroupRoleCondition(
             name: "house.staff", anchor: definition.anchor, issuerDID: try definition.issuerDID(),
-            role: "staff", credentialType: definition.credentialType,
+            role: "w5e8r2t6y0ua", credentialType: definition.credentialType,
             credentialKeypath: "identity.claims.house_staff", trustContextID: "house.staff")
         condition.uuid = "0D9A0000-0000-4000-8000-0000000C0A55"
         template.conditions = [condition]
@@ -440,7 +441,7 @@ extension InteropFixturesV1Tests {
             let data = try CanonicalPayloadEncoder.data(for: catalogue)
             cases.append(groupCase("group.catalogue-wire.\(name)", type: "GroupRoleCatalogue", description: text,
                 encoded: data, canonical: data, verdict: "valid",
-                related: ["allowsStudent": String(catalogue.allows("student")), "allowsModerator": String(catalogue.allows("moderator"))]))
+                related: ["allowsStudent": String(catalogue.allows(TestRole.student)), "allowsModerator": String(catalogue.allows(TestRole.moderator.rawValue))]))
         }
 
         // The approval challenge.
@@ -536,8 +537,14 @@ extension InteropFixturesV1Tests {
              { $0["issuerDID"] = "did:key:" }),
             ("role-missing", "An empty role.",
              { $0["role"] = "" }),
-            ("role-blank", "A role of white space only: empty after trimming.",
+            ("role-blank", "A role of white space only: not a role id. Nothing is trimmed.",
              { $0["role"] = " \t " }),
+            ("role-word", "A role given as a word, not as an id that means nothing.",
+             { $0["role"] = "staff" }),
+            ("role-padded", "A role id with white space at its end: compared as written, so refused.",
+             { $0["role"] = "w5e8r2t6y0ua " }),
+            ("role-non-ascii", "A role id of the right length with a letter outside ASCII.",
+             { $0["role"] = "w5e8r2t6y0u\u{00E5}" }),
             ("keypath-not-requesters", "A credential read from the target, not from the requester's own identity.",
              { $0["credentialKeypath"] = "target.claims.house_staff" }),
             ("keypath-bare-identity", "The identity. prefix and nothing after it, once trimmed.",

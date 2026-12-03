@@ -24,8 +24,8 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
 
     private var widened: [(String, String)] {
         [
-            ("student", "Student"), ("researcher", "Forsker (researcher)"),
-            ("supervisor", "Veileder (supervisor)"), ("alumnus", "Alumnus"),
+            (TestRole.student, "Student"), (TestRole.researcher, "Forsker (researcher)"),
+            (TestRole.supervisor, "Veileder (supervisor)"), (TestRole.alumnus, "Alumnus"),
         ]
     }
 
@@ -54,7 +54,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
 
         // A role the catalogue does not give is refused.
         await assertGroupError(.invalidPayload("role_unknown"), "a role outside the catalogue") {
-            try await self.createProposal(try self.roleRequest(subject: ada, role: "alumnus"), in: stage.group, as: founder)
+            try await self.createProposal(try self.roleRequest(subject: ada, role: TestRole.alumnus), in: stage.group, as: founder)
         }
         await assertGroupError(.refused("nothing_to_amend"), "the catalogue in force") {
             try await self.proposeCatalogue(
@@ -65,11 +65,11 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         let proposed = try await proposeCatalogue(catalogueRequest(widened), in: stage.group, as: founder)
         XCTAssertEqual(proposed.proposal.actionClass, OrganizationActionClass.policyAmend)
         XCTAssertEqual(proposed.proposal.organizationAnchorID, stage.definition.anchor.id + "#role-catalogue")
-        XCTAssertEqual(proposed.summary, "Rollekatalog: student, researcher, supervisor, alumnus")
+        XCTAssertEqual(proposed.summary, "Rollekatalog: \(TestRole.student), \(TestRole.researcher), \(TestRole.supervisor), \(TestRole.alumnus)")
         current = try await catalogue(stage.group, as: founder)
         XCTAssertEqual(current["version"], .integer(0))
         await assertGroupError(.invalidPayload("role_unknown"), "a role still outside the catalogue") {
-            try await self.createProposal(try self.roleRequest(subject: ada, role: "alumnus"), in: stage.group, as: founder)
+            try await self.createProposal(try self.roleRequest(subject: ada, role: TestRole.alumnus), in: stage.group, as: founder)
         }
         let journal = try await vaultJournalCount(stage)
 
@@ -81,11 +81,11 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         XCTAssertEqual(rows(current[Proposal.roles]).compactMap { row -> String? in
             if case .string(let id)? = row["id"] { return id }
             return nil
-        }, ["student", "researcher", "supervisor", "alumnus"])
+        }, [TestRole.student, TestRole.researcher, TestRole.supervisor, TestRole.alumnus])
         // The vault signed nothing for it.
         let after = try await vaultJournalCount(stage)
         XCTAssertEqual(after, journal)
-        _ = try await createProposal(try roleRequest(subject: ada, role: "alumnus"), in: stage.group, as: founder)
+        _ = try await createProposal(try roleRequest(subject: ada, role: TestRole.alumnus), in: stage.group, as: founder)
 
         // A new process verifies the decision again and keeps it.
         stage = try await restartGroup(stage)
@@ -103,7 +103,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         current = try await catalogue(stage.group, as: founder)
         XCTAssertEqual(current[Proposal.mode], .string("open"))
         XCTAssertEqual(current["version"], .integer(2))
-        _ = try await createProposal(try roleRequest(subject: ada, role: "anything"), in: stage.group, as: founder)
+        _ = try await createProposal(try roleRequest(subject: ada, role: "zz9y8x7w6v5u"), in: stage.group, as: founder)
     }
 
     func testOfTwoCatalogueProposalsForOneVersionOnlyTheFirstDecidedApplies() async throws {
@@ -111,7 +111,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         let founder = stage.founder
         let wider = try await proposeCatalogue(catalogueRequest(widened), in: stage.group, as: founder)
         let narrower = try await proposeCatalogue(
-            catalogueRequest([("student", "Student")]), in: stage.group, as: founder)
+            catalogueRequest([(TestRole.student, "Student")]), in: stage.group, as: founder)
 
         let first = try await decide(narrower, in: stage.group, as: founder)
         XCTAssertEqual(first[Proposal.status], .string("signed"))
@@ -129,10 +129,10 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         XCTAssertEqual(record[Proposal.statusReason], .string("catalogue_changed"))
         let current = try await catalogue(stage.group, as: founder)
         XCTAssertEqual(current["version"], .integer(1))
-        XCTAssertEqual(rows(current[Proposal.roles]).map { $0["id"] }, [.string("student")])
+        XCTAssertEqual(rows(current[Proposal.roles]).map { $0["id"] }, [.string(TestRole.student)])
         let ada = try await identity("student:ada")
         await assertGroupError(.invalidPayload("role_unknown"), "a role the first decision took out") {
-            try await self.createProposal(try self.roleRequest(subject: ada, role: "researcher"), in: stage.group, as: founder)
+            try await self.createProposal(try self.roleRequest(subject: ada, role: TestRole.researcher), in: stage.group, as: founder)
         }
     }
 
@@ -143,9 +143,9 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
             ([Proposal.mode: .string("half-open")], "mode_invalid"),
             ([Proposal.mode: .integer(1)], "mode_invalid"),
             ([Proposal.mode: .string("closed")], "roles_missing"),
-            ([Proposal.roles: .list([.string("student")])], "catalogue_invalid"),
+            ([Proposal.roles: .list([.string(TestRole.student)])], "catalogue_invalid"),
             ([Proposal.mode: .string("open"), Proposal.roles: .list([])], "catalogue_invalid"),
-            (catalogueRequest([("student", "Student"), ("student", "Student igjen")]), "catalogue_invalid"),
+            (catalogueRequest([(TestRole.student, "Student"), (TestRole.student, "Student igjen")]), "catalogue_invalid"),
             (catalogueRequest([(" student", "Student")]), "catalogue_invalid"),
         ]
         for (payload, code) in cases {
@@ -181,7 +181,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         var tampered = held
         tampered.payloadJSON = try CanonicalPayloadEncoder.data(for: GroupCataloguePayload(
             anchorID: stage.definition.anchor.id, version: 1,
-            catalogue: .closed([GroupRole(id: "admin", label: "Admin")])))
+            catalogue: .closed([GroupRole(id: "k1d4w7q0z3xe", label: "Admin")])))
         try await rewriteStoredGroupField(
             of: stage.group, "catalogueData", to: try JSONEncoder().encode(tampered).base64EncodedString())
         var restarted = try await restartGroup(stage)
@@ -231,7 +231,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         anchorID: String
     ) async throws -> GroupCatalogueState {
         let payloadJSON = try CanonicalPayloadEncoder.data(for: GroupCataloguePayload(
-            anchorID: anchorID, version: 1, catalogue: .closed([GroupRole(id: "admin", label: "Admin")])))
+            anchorID: anchorID, version: 1, catalogue: .closed([GroupRole(id: "k1d4w7q0z3xe", label: "Admin")])))
         let audience = anchorID + GroupEntityCell.catalogueAudienceSuffix
         let now = clock.now
         let proposal = OrganizationActionProposal(
@@ -249,7 +249,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         let approval = try await OrganizationApproval.signed(
             proposal: proposal,
             approver: approver,
-            role: .owner,
+            role: TestRole.owner,
             decision: .approve,
             freshAuthEvidence: evidence(challenge: Data(repeating: 1, count: 32), approver: approver),
             now: now
@@ -308,7 +308,7 @@ final class GroupEntityCellCatalogueTests: GroupEntityCellTestCase {
         }
 
         // Someone with the disk removes the catalogue. The definition's
-        // catalogue, which gives "supervisor" again, is not taken in its place.
+        // catalogue, which gives TestRole.supervisor again, is not taken in its place.
         try await rewriteStoredGroupField(of: stage.group, "catalogueData", to: nil)
         var state = try await restartedState()
         assertGroupRefused(state, .catalogueInvalid)

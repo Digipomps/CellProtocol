@@ -18,6 +18,8 @@ import CellBaseTestSupport
 //   a stored policy kept only when equal        testAStoredPolicyIsKeptOnlyWhenEveryFieldAgrees
 //   a suspended issuer is not listed            testASuspendedIssuerIsRefused
 //   G17 through ProvedClaimCondition            testAProvedClaimConditionAdmitsOnlyRolesOfTheGroupListedForItsContext
+//   a role is listed by catalogue id, not label testAListingNamesTheRoleByItsCatalogueIDNeverByItsLabel
+//     (PDD iterasjon 6, I6-1 punkt 7: test.ge.ids-before-genesis)
 final class GroupTrustListingTests: GroupDirectoryTestCase {
 
     /// Long enough that the tests hold whenever they run: the evaluation
@@ -26,7 +28,7 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
     private static let longAge: Double = 100 * 366 * 24 * 60 * 60
 
     private func listPayload(
-        _ anchor: GroupAnchor, context: String, expected: String = "student"
+        _ anchor: GroupAnchor, context: String, expected: String = TestRole.student
     ) -> Object {
         [
             DirectoryField.anchorID: .string(anchor.id),
@@ -103,11 +105,55 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
 
         // Listed for students, a supervisor's role does not count there.
         let teacher = try await identity("supervisor:bo")
-        let teacherID = try await issueRoleThroughTheGroup(stage, to: teacher, role: "supervisor", validUntil: Self.validUntil)
+        let teacherID = try await issueRoleThroughTheGroup(stage, to: teacher, role: TestRole.supervisor, validUntil: Self.validUntil)
         let teachers = try await self.credential(teacherID, of: stage, heldBy: teacher)
         let refused = try await decision(on: teachers, issuer: issuer, context: "membership", holder: teacher)
         XCTAssertEqual(refused.decision, "untrusted")
         XCTAssertTrue(refused.reasons.contains(.string("claim_predicate_not_met")), "\(refused.reasons)")
+    }
+
+    /// The node owner never types the role: a listing for the role claim
+    /// names an id the group's catalogue holds. A label, the word the label
+    /// came from, or an id the catalogue does not give is refused, and
+    /// nothing is written.
+    func testAListingNamesTheRoleByItsCatalogueIDNeverByItsLabel() async throws {
+        let stage = try await startStage()
+        try await registerTrustedIssuers()
+        let anchor = stage.definition.anchor
+        let reading = TrustedIssuerReading(resolver: resolver, owner: nodeOwner)
+        guard case .closed(let roles) = stage.definition.initialRoles,
+              let student = roles.first(where: { $0.id == TestRole.student }) else {
+            return XCTFail("the fixture group has a closed catalogue with the student role")
+        }
+        for refused in [student.label, "student", " " + student.id, student.id.uppercased(), TestRole.alumnus] {
+            let refusal = await directoryRefusal {
+                try await self.directorySet(
+                    GroupDirectoryContract.trustList, self.listPayload(anchor, context: "membership", expected: refused),
+                    as: self.nodeOwner)
+            }
+            XCTAssertEqual(refusal, "trust_role_unknown", refused.debugDescription)
+        }
+        let nothingWritten = try await reading.policies()
+        XCTAssertEqual(nothingWritten, [], "a refused listing wrote a policy")
+        let noIssuer = try await reading.issuers()
+        XCTAssertEqual(noIssuer, [])
+
+        let listed = try await directorySet(
+            GroupDirectoryContract.trustList, listPayload(anchor, context: "membership", expected: student.id),
+            as: nodeOwner)
+        XCTAssertEqual(listed[DirectoryField.policyWritten], .bool(true))
+        let policy = try await reading.policies().first { $0["contextId"] == .string("membership") }
+        guard case .object(let claim)? = policy?["claimSchema"] else {
+            return XCTFail("the context holds no claim")
+        }
+        XCTAssertEqual(claim["expectedValue"], .string(student.id))
+
+        // A claim the group's role credential does not carry is not a role:
+        // it is listed as given.
+        var admitted = listPayload(anchor, context: "eid-members", expected: "national-id:NO")
+        admitted[DirectoryField.claimPath] = .string("credentialSubject.admittedVia")
+        let other = try await directorySet(GroupDirectoryContract.trustList, admitted, as: nodeOwner)
+        XCTAssertEqual(other[DirectoryField.contextID], .string("eid-members"))
     }
 
     func testTwoConsumerContextsDoNotOverwriteEachOther() async throws {
@@ -180,7 +226,7 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
         let conflict = await directoryRefusal {
             try await self.directorySet(
                 GroupDirectoryContract.trustList,
-                self.listPayload(anchor, context: "membership", expected: "teacher"), as: self.nodeOwner)
+                self.listPayload(anchor, context: "membership", expected: TestRole.supervisor), as: self.nodeOwner)
         }
         XCTAssertEqual(conflict, "trust_context_conflict")
         let awaited7 = try await reading.policies()
@@ -270,12 +316,13 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
         let held = try await self.contexts(of: issuer)
         XCTAssertEqual(held, contexts.sorted().map(ValueType.string), "a listing that answered success lost its context")
 
-        // One new context, four claims at once: one is written, the others
-        // refused, and the stored claim is the one that went through.
-        let values = ["student", "teacher", "guest", "staff"]
+        // One new context, a claim for each role of the catalogue at once:
+        // one is written, the others refused, and the stored claim is the
+        // one that went through. A listing names roles by catalogue id only.
+        let values = [TestRole.student, TestRole.researcher, TestRole.supervisor]
         let claimed = await listAtOnce(values.map { listPayload(anchor, context: "shared", expected: $0) })
         XCTAssertEqual(claimed.filter { $0 == nil }.count, 1, "\(claimed)")
-        XCTAssertEqual(claimed.filter { $0 == "trust_context_conflict" }.count, 3, "\(claimed)")
+        XCTAssertEqual(claimed.filter { $0 == "trust_context_conflict" }.count, values.count - 1, "\(claimed)")
         let winner = try XCTUnwrap(claimed.firstIndex(where: { $0 == nil }))
         let policy = try await TrustedIssuerReading(resolver: resolver, owner: nodeOwner).policies()
             .first { $0["contextId"] == .string("shared") }
@@ -322,7 +369,7 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
         let issuer = try await issuerDID(of: stage)
         let reading = TrustedIssuerReading(resolver: resolver, owner: nodeOwner)
         let asked = GroupTrustContext(
-            contextID: "membership", claimPath: "credentialSubject.role", expectedValue: "student",
+            contextID: "membership", claimPath: "credentialSubject.role", expectedValue: TestRole.student,
             maximumCredentialAgeSeconds: Self.longAge)
         let stated = GroupEntityHost.trustPolicy(asked, credentialType: stage.definition.credentialType)
 
@@ -442,7 +489,7 @@ final class GroupTrustListingTests: GroupDirectoryTestCase {
 
         let condition = ProvedClaimCondition(
             name: "membership",
-            statement: "identity.claims.membership_role = \"student\"",
+            statement: "identity.claims.membership_role = \"\(TestRole.student)\"",
             requiredCredentialType: chess.definition.credentialType,
             subjectClaimPath: "credentialSubject.role")
         let consumerOwner = try await identity("consumer:house")

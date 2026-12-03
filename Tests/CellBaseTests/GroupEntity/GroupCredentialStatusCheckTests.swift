@@ -138,8 +138,8 @@ final class GroupCredentialStatusCheckTests: GroupHostStartTestCase {
 
         // The subject's role changed after signing: the signature fails.
         var promoted = issued.credential
-        XCTAssertNotEqual(promoted.credentialSubject[OrganizationRoleCredential.Field.role], .string("supervisor"))
-        promoted.credentialSubject[OrganizationRoleCredential.Field.role] = .string("supervisor")
+        XCTAssertNotEqual(promoted.credentialSubject[OrganizationRoleCredential.Field.role], .string(TestRole.supervisor))
+        promoted.credentialSubject[OrganizationRoleCredential.Field.role] = .string(TestRole.supervisor)
         let changed = await check(promoted, issued)
         XCTAssertEqual(changed.decision, .issuerMismatch)
         // The unaltered credential is still valid.

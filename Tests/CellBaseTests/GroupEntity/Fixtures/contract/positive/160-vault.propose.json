@@ -7,7 +7,7 @@
     "kind": "role.issue",
     "proposer": "$descriptorData:founder",
     "subject": "$descriptorData:supervisor",
-    "role": "supervisor",
+    "role": "p2a6s9d4f8gh",
     "validUntil": "2027-06-30T00:00:00Z"
   },
   "expect": "accepted",

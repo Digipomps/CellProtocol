@@ -38,7 +38,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         let requirement = GroupRoleRequirement(
             anchor: stage.definition.anchor,
             issuerDID: try await issuerDID(of: stage),
-            role: "student",
+            role: TestRole.student,
             credentialType: stage.definition.credentialType)
         return Issued(
             stage: stage, holder: ada, credentialID: credentialID,
@@ -88,7 +88,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
             DirectoryField.anchorID: .string(issued.requirement.anchor.id),
             DirectoryField.contextID: .string(context),
             DirectoryField.claimPath: .string("credentialSubject.role"),
-            DirectoryField.expectedValue: .string("student"),
+            DirectoryField.expectedValue: .string(TestRole.student),
         ], as: nodeOwner)
         XCTAssertEqual(listed[DirectoryField.issuerDID], .string(issued.requirement.issuerDID))
     }
@@ -120,7 +120,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
 
         // The credential type is optional; the role is not.
         let anyType = GroupRoleRequirement(
-            anchor: issued.requirement.anchor, issuerDID: issued.requirement.issuerDID, role: "student")
+            anchor: issued.requirement.anchor, issuerDID: issued.requirement.issuerDID, role: TestRole.student)
         let withoutType = await GroupCredentialStatusCheck.check(
             issued.credential, presentedBy: issued.holder, requirement: anyType)
         XCTAssertEqual(withoutType.decision, .valid)
@@ -161,21 +161,21 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         let other = try await secondGroup()
         let otherDID = try IdentityLinkProtocolService.did(for: other.definition.custodianKey)
         let underOtherIssuer = await check(requiring: GroupRoleRequirement(
-            anchor: requirement.anchor, issuerDID: otherDID, role: "student",
+            anchor: requirement.anchor, issuerDID: otherDID, role: TestRole.student,
             credentialType: requirement.credentialType))
         XCTAssertEqual(underOtherIssuer, .issuerMismatch)
         let underOtherAnchor = await check(requiring: GroupRoleRequirement(
-            anchor: other.definition.anchor, issuerDID: requirement.issuerDID, role: "student",
+            anchor: other.definition.anchor, issuerDID: requirement.issuerDID, role: TestRole.student,
             credentialType: requirement.credentialType))
         XCTAssertEqual(underOtherAnchor, .anchorMismatch)
 
         // Another role, another credential type, not a role credential.
         let otherRole = await check(requiring: GroupRoleRequirement(
-            anchor: requirement.anchor, issuerDID: requirement.issuerDID, role: "supervisor",
+            anchor: requirement.anchor, issuerDID: requirement.issuerDID, role: TestRole.supervisor,
             credentialType: requirement.credentialType))
         XCTAssertEqual(otherRole, .roleMismatch)
         let otherType = await check(requiring: GroupRoleRequirement(
-            anchor: requirement.anchor, issuerDID: requirement.issuerDID, role: "student",
+            anchor: requirement.anchor, issuerDID: requirement.issuerDID, role: TestRole.student,
             credentialType: other.definition.credentialType))
         XCTAssertEqual(otherType, .credentialTypeMismatch)
         var notARole = issued.credential
@@ -184,9 +184,9 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         XCTAssertEqual(notARoleDecision, .notARoleCredential)
         // A role the holder changed after signing.
         var promoted = issued.credential
-        promoted.credentialSubject[OrganizationRoleCredential.Field.role] = .string("supervisor")
+        promoted.credentialSubject[OrganizationRoleCredential.Field.role] = .string(TestRole.supervisor)
         let promotedDecision = await check(promoted, requiring: GroupRoleRequirement(
-            anchor: requirement.anchor, issuerDID: requirement.issuerDID, role: "supervisor"))
+            anchor: requirement.anchor, issuerDID: requirement.issuerDID, role: TestRole.supervisor))
         XCTAssertEqual(promotedDecision, .issuerMismatch)
 
         // Expired: never revoked, the mirror fresh, and past validUntil.
@@ -346,7 +346,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         let keypath = "identity.claims.group_student"
         let condition = GroupRoleCondition(
             name: "consumer.student", anchor: requirement.anchor, issuerDID: requirement.issuerDID,
-            role: "student", credentialType: requirement.credentialType, credentialKeypath: keypath,
+            role: TestRole.student, credentialType: requirement.credentialType, credentialKeypath: keypath,
             trustContextID: "consumer.student")
         XCTAssertEqual(condition.requirement, requirement)
         XCTAssertNil(condition.fault)
@@ -400,7 +400,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         // Another role, an anchor that is no anchor, a keypath that is not
         // the requester's own, no trust context.
         var supervisor = condition
-        supervisor.role = "supervisor"
+        supervisor.role = TestRole.supervisor
         let asSupervisor = await state(supervisor, for: issued.holder)
         XCTAssertEqual(asSupervisor, .unresolved)
         for (what, faulty) in [("no anchor", noAnchor), ("not the requester's", notTheRequesters), ("no context", noContext)] {
@@ -437,7 +437,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         let requirement = issued.requirement
         let condition = GroupRoleCondition(
             name: "house.students", anchor: requirement.anchor, issuerDID: requirement.issuerDID,
-            role: "student", credentialType: requirement.credentialType,
+            role: TestRole.student, credentialType: requirement.credentialType,
             credentialKeypath: "identity.claims.house_student", trustContextID: "house.students")
         let consumer = try await hostedConsumer()
         try await presentAt("house_student", [(issued.holder, issued.credential)])
@@ -504,7 +504,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         let context = "house.students"
         let condition = GroupRoleCondition(
             name: "house.students", anchor: requirement.anchor, issuerDID: requirement.issuerDID,
-            role: "student", credentialType: requirement.credentialType,
+            role: TestRole.student, credentialType: requirement.credentialType,
             credentialKeypath: "identity.claims.house_student", trustContextID: context)
         let consumer = try await hostedConsumer()
         try await presentAt("house_student", [(issued.holder, issued.credential)])
@@ -512,7 +512,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         let other = try await identity("consumer:owner")
         let foreign = try await registerTrustedIssuers(owner: other)
         let policy = GroupEntityHost.trustPolicy(
-            GroupTrustContext(contextID: context, claimPath: "credentialSubject.role", expectedValue: "student"),
+            GroupTrustContext(contextID: context, claimPath: "credentialSubject.role", expectedValue: TestRole.student),
             credentialType: issued.stage.definition.credentialType)
         _ = try await foreign.set(keypath: "trustedIssuers.policy.upsert", value: .object(policy), requester: other)
         _ = try await foreign.set(keypath: "trustedIssuers.issuer.upsert", value: .object([
@@ -536,7 +536,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
                 DirectoryField.anchorID: .string(requirement.anchor.id),
                 DirectoryField.contextID: .string(context),
                 DirectoryField.claimPath: .string("credentialSubject.role"),
-                DirectoryField.expectedValue: .string("student"),
+                DirectoryField.expectedValue: .string(TestRole.student),
             ], as: nodeOwner)
             XCTFail("trust.list wrote to a TrustedIssuers the node owner does not own")
         } catch {}
@@ -572,7 +572,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         let context = "house.students"
         let condition = GroupRoleCondition(
             name: "house.students", anchor: requirement.anchor, issuerDID: requirement.issuerDID,
-            role: "student", credentialType: requirement.credentialType,
+            role: TestRole.student, credentialType: requirement.credentialType,
             credentialKeypath: "identity.claims.house_student", trustContextID: context)
         let consumer = try await hostedConsumer()
         try await presentAt("house_student", [(issued.holder, issued.credential)])
@@ -653,7 +653,7 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         let anchor = try GroupAnchor(slug: "some-group")
         let good = GroupRoleCondition(
             name: "c", anchor: anchor, issuerDID: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-            role: "staff", credentialKeypath: "identity.claims.staff", trustContextID: "c")
+            role: TestRole.student, credentialKeypath: "identity.claims.staff", trustContextID: "c")
         XCTAssertNil(good.fault)
         var faults: [GroupRoleConditionFault: GroupRoleCondition] = [:]
         var condition = good
@@ -666,6 +666,9 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         condition.role = ""
         faults[.roleMissing] = condition
         condition = good
+        condition.role = "staff"
+        faults[.roleInvalid] = condition
+        condition = good
         condition.credentialKeypath = "source.claims.staff"
         faults[.keypathNotRequesters] = condition
         condition = good
@@ -674,14 +677,21 @@ final class GroupRoleCredentialCheckTests: GroupDirectoryTestCase {
         XCTAssertEqual(Set(faults.keys), Set(GroupRoleConditionFault.allCases))
         // The edges the interop README states: a bare did:key: prefix, a
         // role of white space only and a bare identity. prefix are faults;
-        // a keypath with white space at its ends is judged trimmed.
+        // a keypath with white space at its ends is judged trimmed. A role
+        // is never trimmed: it is a `GroupIdentifier` or it is invalid.
         var edges: [(GroupRoleConditionFault?, GroupRoleCondition)] = []
         condition = good
         condition.issuerDID = "did:key:"
         edges.append((.issuerNotDIDKey, condition))
         condition = good
         condition.role = " \t\n"
-        edges.append((.roleMissing, condition))
+        edges.append((.roleInvalid, condition))
+        condition = good
+        condition.role = " " + TestRole.student
+        edges.append((.roleInvalid, condition))
+        condition = good
+        condition.role = "Student"
+        edges.append((.roleInvalid, condition))
         condition = good
         condition.credentialKeypath = " identity. "
         edges.append((.keypathNotRequesters, condition))

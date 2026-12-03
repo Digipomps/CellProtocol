@@ -126,7 +126,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(vaultPhase, .ready)
 
         // The next mutation signs what waited with enough approvals.
-        _ = try await createProposal(try roleRequest(subject: grace, role: "supervisor"), in: group, as: founder)
+        _ = try await createProposal(try roleRequest(subject: grace, role: TestRole.supervisor), in: group, as: founder)
         let signed = try held(group, created)
         XCTAssertEqual(signed.status, .signed)
         XCTAssertNotNil(signed.resultRef)
@@ -256,6 +256,7 @@ extension GroupEntityCellTests {
             previousPolicyHash: try current.policyHash(),
             owners: current.owners + [stage.definition.cellOwnerKey],
             agreement: .rolesOneGovernanceAll,
+            ownerRoleID: current.ownerRoleID,
             validFrom: "2026-12-02T12:00:00Z"
         )
         let amendment = try await propose(try amendmentPayload(next: next, proposer: founder), in: vault, as: cellOwner)

@@ -233,7 +233,7 @@ final class OrganizationVaultCellOperatorTests: GroupVaultCellTestCase {
 
         // One role exists, and one approved bundle is waiting to be signed.
         let credential = try await issueRole(to: student, approvedBy: [founder], in: cell, as: owner)
-        let waiting = try await propose(try rolePayload(subject: founder, proposer: founder, role: "supervisor"), in: cell, as: owner)
+        let waiting = try await propose(try rolePayload(subject: founder, proposer: founder, role: TestRole.supervisor), in: cell, as: owner)
         let waitingBundle = try await bundleJSON(waiting.proposal, approvedBy: [founder])
         let snapshotBefore = try XCTUnwrap(cell.persistedSnapshotData)
 

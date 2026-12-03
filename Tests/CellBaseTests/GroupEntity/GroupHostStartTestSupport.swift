@@ -219,6 +219,7 @@ class GroupHostStartTestCase: GroupEntityCellTestCase {
             displayName: displayName,
             credentialType: "SecondRoleCredential",
             ownershipTemplateID: OwnershipAgreement.oneAlone.templateID,
+            ownerRoleID: TestRole.owner.rawValue,
             sealedAt: FixtureGroup.sealedAt,
             timeZoneID: "UTC",
             initialRoles: .open,

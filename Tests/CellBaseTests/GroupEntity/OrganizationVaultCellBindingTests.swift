@@ -28,6 +28,7 @@ final class OrganizationVaultCellBindingTests: GroupVaultCellTestCase {
             displayName: "Another group",
             credentialType: "AnotherRoleCredential",
             ownershipTemplateID: OwnershipAgreement.oneAlone.templateID,
+            ownerRoleID: TestRole.owner.rawValue,
             sealedAt: FixtureGroup.sealedAt,
             timeZoneID: "UTC",
             initialRoles: .open,

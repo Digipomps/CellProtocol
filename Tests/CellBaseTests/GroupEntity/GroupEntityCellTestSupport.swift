@@ -458,7 +458,7 @@ class GroupEntityCellTestCase: GroupVaultCellTestCase {
 
     func roleRequest(
         subject: Identity,
-        role: String = "student",
+        role: String = TestRole.student,
         cohort: String? = "2026",
         validUntil: String = "2027-06-30T00:00:00Z"
     ) throws -> Object {
@@ -606,12 +606,13 @@ class GroupEntityCellTestCase: GroupVaultCellTestCase {
         _ proposal: OrganizationActionProposal,
         by approver: Identity,
         _ decision: OrganizationApprovalDecision = .approve,
-        evidence: IdentityLinkFreshAuthEvidence?
+        evidence: IdentityLinkFreshAuthEvidence?,
+        role: OrganizationRole = TestRole.owner
     ) async throws -> Data {
         try JSONEncoder().encode(try await OrganizationApproval.signed(
             proposal: proposal,
             approver: approver,
-            role: .owner,
+            role: role,
             decision: decision,
             freshAuthEvidence: evidence,
             now: clock.now
@@ -631,9 +632,13 @@ class GroupEntityCellTestCase: GroupVaultCellTestCase {
         as approver: Identity,
         _ decision: OrganizationApprovalDecision = .approve
     ) async throws -> Object {
+        // The approver signs as the owner role of the group's own policy:
+        // a group declared at runtime has an owner role nobody chose.
+        let ownerRole = await group.binding().bound.map { OrganizationRole(rawValue: $0.definition.ownerRoleID) }
         let approval = try await approvalJSON(
             created.proposal, by: approver, decision,
-            evidence: try await freshAuth(created.proposal, decision, approver: approver, in: group)
+            evidence: try await freshAuth(created.proposal, decision, approver: approver, in: group),
+            role: ownerRole ?? TestRole.owner
         )
         let result = try await group.set(
             keypath: decision == .approve ? GroupEntityContract.proposalApprove : GroupEntityContract.proposalReject,
@@ -675,7 +680,7 @@ class GroupEntityCellTestCase: GroupVaultCellTestCase {
     func issueRoleThroughTheGroup(
         _ stage: GroupStage,
         to subject: Identity,
-        role: String = "student",
+        role: String = TestRole.student,
         validUntil: String = "2027-06-30T00:00:00Z",
         approvers: [Identity]? = nil
     ) async throws -> String {
