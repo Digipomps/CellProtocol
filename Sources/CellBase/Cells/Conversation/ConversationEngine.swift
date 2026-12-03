@@ -28,7 +28,8 @@ public enum ConversationMemberStatus: Equatable, Sendable {
 /// index, then `message.appended` and the push hook. If a write before `sent/`
 /// fails, the inbox copies are removed and nothing is published. If the index
 /// fails after `sent/`, the message is kept as committed-but-unindexed; a retry
-/// with the same `clientMessageID` completes it with the same `seq`.
+/// with the same `clientMessageID`, or the next send, completes it with the
+/// same `seq` and publishes and pushes it then, before anything newer.
 actor ConversationEngine {
     nonisolated let conversationID: String
     private let store: ConversationStore
@@ -38,7 +39,9 @@ actor ConversationEngine {
     private var meta: ConversationMeta
     private var lastSeq = 0
     private var loaded = false
-    private var unindexed: [String: ConversationMessage] = [:]
+    /// Committed to `sent/` but not yet indexed, published or pushed, with
+    /// the recipients the push goes to.
+    private var unindexed: [String: (message: ConversationMessage, recipients: [String])] = [:]
     private var emitter: (@Sendable (FlowElement) -> Void)?
     private var storedHook: (@Sendable (ConversationMessage, [String]) async -> Void)?
     private var membershipObserver: (@Sendable (ConversationMeta) -> Void)?
@@ -168,20 +171,13 @@ actor ConversationEngine {
         guard case .accepted = status(uuid: author.uuid, signingFingerprint: author.signingPublicKeyFingerprint) else {
             return .failure(status(uuid: author.uuid, signingFingerprint: author.signingPublicKeyFingerprint).denial ?? .notMember)
         }
-        await flushUnindexed(except: trimmedID)
-
-        // Committed earlier but the index failed: finish that message.
-        if let pending = unindexed[trimmedID] {
-            guard pending.authorUUID == author.uuid else { return .failure(.invalidPayload) }
-            do {
-                try await index.record(pending)
-            } catch {
-                return .failure(.storageFailed)
-            }
-            unindexed.removeValue(forKey: trimmedID)
-            await publish(pending)
-            return .stored(pending, duplicate: false)
-        }
+        // Committed earlier but the index failed: finish it, and every older
+        // one, in seq order. Nothing newer is stored while one is waiting, so
+        // the feed never shows a later seq before an earlier one.
+        let pending = unindexed[trimmedID]
+        if let pending, pending.message.authorUUID != author.uuid { return .failure(.invalidPayload) }
+        guard await flushUnindexed() else { return .failure(.storageFailed) }
+        if let pending { return .stored(pending.message, duplicate: false) }
         // Already stored and indexed: the same answer, nothing new.
         do {
             if let known = try await index.message(conversationID: conversationID, clientMessageID: trimmedID) {
@@ -225,11 +221,10 @@ actor ConversationEngine {
         do {
             try await index.record(message)
         } catch {
-            unindexed[trimmedID] = message
+            unindexed[trimmedID] = (message, recipients)
             return .failure(.storageFailed)
         }
-        await publish(message)
-        if let storedHook { await storedHook(message, recipients) }
+        await announce(message, to: recipients)
         return .stored(message, duplicate: false)
     }
 
@@ -342,12 +337,23 @@ actor ConversationEngine {
 
     // MARK: Helpers
 
-    private func flushUnindexed(except clientMessageID: String) async {
-        for (id, message) in unindexed where id != clientMessageID {
-            if (try? await index.record(message)) != nil {
-                unindexed.removeValue(forKey: id)
-            }
+    /// Indexes, publishes and pushes messages left unindexed by an earlier
+    /// failure, in seq order, before anything newer is published.
+    /// Returns false if one is still waiting.
+    private func flushUnindexed() async -> Bool {
+        let waiting = unindexed.sorted { $0.value.message.seq < $1.value.message.seq }
+        for (id, pending) in waiting {
+            guard (try? await index.record(pending.message)) != nil else { return false }
+            unindexed.removeValue(forKey: id)
+            await announce(pending.message, to: pending.recipients)
         }
+        return true
+    }
+
+    /// `message.appended`, then the push hook: once per stored message.
+    private func announce(_ message: ConversationMessage, to recipients: [String]) async {
+        await publish(message)
+        if let storedHook { await storedHook(message, recipients) }
     }
 
     /// Create-only, but writing the same bytes again counts as done.
