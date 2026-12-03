@@ -81,7 +81,7 @@ The `org.*` cases come from `Tests/CellBaseTests/InteropFixturesV1OrganizationCa
 
 | Type | Excluded | Verdict |
 |---|---|---|
-| `GovernancePolicy` | nothing, unsigned | `valid`; `related.policyHashBase64` is SHA-256 of the canonical bytes |
+| `GovernancePolicy` | nothing, unsigned | `valid`, or for `org.policy-validate.*` the `GovernancePolicyValidationError` case name (`memberRoleMissing`, …); `related.policyHashBase64` is SHA-256 of the canonical bytes |
 | `OrganizationGenesisSeal` | `signatures` | `OrganizationGenesisSeal.verify(initialPolicy:)` against `related.policy`: `valid` or the error case name (`founderSignatureInvalid`, `unexpectedSigner`, ...) |
 | `OrganizationActionProposal` | nothing, unsigned | `valid`; `related.proposalHashBase64` is what approvals sign |
 | `OrganizationApproval` | `signature` | `valid` or `bad_signature` |
@@ -95,6 +95,22 @@ The evaluator rules a port must copy exactly:
 - A person who approves twice counts once.
 - A clause's role counts are filled with distinct people, trying people in sorted uuid order.
 - When no candidate rule holds, the error is the first gate failure (exclusion, limit, fresh auth) if any rule had one, otherwise the first `clauseNotSatisfied`.
+
+A policy says itself which role owns the group (`ownerRoleID`) and which role a
+membership credential carries (`memberRoleID`); no code knows a role by a
+word. Genesis and every amendment refuse a policy, in this order, when: a role
+of a member or of a role count, `ownerRoleID` or `memberRoleID` is not a role
+id (`invalidRoleID`); no member holds `ownerRoleID` (`ownerRoleNotHeld`);
+`amendmentRuleID` names no rule (`amendmentRuleMissing`); no role count of
+that rule requires `ownerRoleID` (`ownerRoleNotRequiredByAmendmentRule`); a
+rule names a `membership.*` action class and `memberRoleID` is absent
+(`memberRoleMissing`); `memberRoleID` equals `ownerRoleID`
+(`memberRoleIsOwnerRole`) or is required by any role count
+(`memberRoleApproves`). A wildcard rule (`*`) does not count as covering
+`membership.*`. A role id is 12 bytes of ASCII `a-z0-9-`, checked as written.
+The vault signs a credential under `membership.admit` only when its role is
+the policy's `memberRoleID`, and under `role.issue` only when it is not; a
+credential carries `admittedVia` exactly when its role is `memberRoleID`.
 
 `org.access-matrix.json` is not a signed case but a shared table: seven
 scenarios (valid, wrong role, revoked, expired, tampered, issuer not trusted,
@@ -138,6 +154,11 @@ Rules another implementation must match:
 - JSON `null` is never read as a key left out: a definition that holds a
   `null` anywhere is refused with `null_value`, as a file and as a record.
   A writer leaves the key out.
+- A role id (of the catalogue, and the definition's required `ownerRoleID`)
+  is exactly 12 bytes of ASCII `a-z0-9-`, checked as written: nothing is
+  trimmed or normalised first (`invalid_role_catalogue`,
+  `invalid_owner_role_id`). It means nothing; the label is what a person
+  reads. `ownerRoleID` is in the definition hash and in policy version 1.
 - An anchor is `entity:<slug>`, the slug 3 to 48 of `a-z0-9-`, starting and
   ending with a letter or digit. A cell name is 3 to 64 ASCII characters, a
   letter first, then letters, digits, `-` or `_`; the two names differ when
@@ -268,8 +289,10 @@ out), `credentialKeypath` and `trustContextID`; every one but
 (`undecodable`). It is checkable only when, in this order: the anchor is an
 anchor (`invalid_anchor`); the issuer starts with `did:key:` and has at least
 one character after it, untrimmed (`issuer_not_did_key`: `did:key:` alone is
-refused); the role is not empty after trimming white space (`role_missing`:
-a role of white space only is refused); the keypath, after trimming white
+refused); the role is not empty (`role_missing`), and is a role id as
+written, untrimmed: exactly 12 characters of ASCII `[a-z0-9-]`
+(`role_invalid`: a role of white space only, a word such as `Student`, or
+an id with white space at an end is refused); the keypath, after trimming white
 space at both ends, starts with `identity.` and has at least one character
 after it (`keypath_not_requesters`: ` identity.claims.x` is checkable,
 `identity.` alone is not); and the trust context is not empty after trimming
