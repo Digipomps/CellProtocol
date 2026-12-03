@@ -46,7 +46,7 @@
     "issuerDID" : "did:key:z6MkntdJrjwfKZoEFQRZJ2EUHmg2CArgTf2Ax62wXsmx6vUj",
     "payloadHashBase64" : "P4GRjJoRoyeHfyJJkJ5M\/0IwUjRXPKXEDFWfclFlNhc=",
     "policy" : "org.policy.moderated",
-    "summary" : "Interop-gruppa (test) gir rollen «h4j9s2d7l3ec» til did:key:z6MkiZzefQibuYciaiKytyVgJR97SesjdvJ7UcYVkwukyhH2 (godtatt med eID (norsk nummer)), gyldig til 2027-06-30."
+    "summary" : "{\"args\":{\"admittedVia\":\"national-id:NO\",\"group\":\"Interop-gruppa (test)\",\"holder\":\"did:key:z6MkiZzefQibuYciaiKytyVgJR97SesjdvJ7UcYVkwukyhH2\",\"role\":\"h4j9s2d7l3ec\",\"validUntil\":\"2027-06-30\"},\"code\":\"summary.role-issue\"}"
   },
   "signatureBase64" : "GsF9aD\/47HqlHrJLISXOkIXAYCt\/DQlyoCr6CfSRMzLxNIaq5p542KftB\/\/4D+wuKWkxI4hIVetdOq1zSb5SBw==",
   "signer" : {

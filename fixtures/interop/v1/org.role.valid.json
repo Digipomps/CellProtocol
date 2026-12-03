@@ -45,7 +45,7 @@
     "holderDID" : "did:key:z6MkiZzefQibuYciaiKytyVgJR97SesjdvJ7UcYVkwukyhH2",
     "issuerDID" : "did:key:z6MkntdJrjwfKZoEFQRZJ2EUHmg2CArgTf2Ax62wXsmx6vUj",
     "payloadHashBase64" : "0pRv9+5PLFEqEcoOR7v43X6ak0zps+CR3suXz1aqN+k=",
-    "summary" : "Interop-gruppa (test) gir rollen «y3w7e1u9i4of» til did:key:z6MkiZzefQibuYciaiKytyVgJR97SesjdvJ7UcYVkwukyhH2 i kullet MasterHAVEN26, gyldig til 2027-06-30."
+    "summary" : "{\"args\":{\"cohort\":\"MasterHAVEN26\",\"group\":\"Interop-gruppa (test)\",\"holder\":\"did:key:z6MkiZzefQibuYciaiKytyVgJR97SesjdvJ7UcYVkwukyhH2\",\"role\":\"y3w7e1u9i4of\",\"validUntil\":\"2027-06-30\"},\"code\":\"summary.role-issue\"}"
   },
   "signatureBase64" : "Uyvi2\/S7wNCTgF5kU\/ezflNPFQc333n5sSSERltKLRxtdVsIITLbrtF4rwa\/Ayi3PXtWfImEx57lHdk0j+zjAQ==",
   "signer" : {

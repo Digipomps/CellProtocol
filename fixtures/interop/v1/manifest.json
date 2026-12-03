@@ -632,6 +632,36 @@
       "type" : "GroupDefinitionRefused"
     },
     {
+      "file" : "group.definition-validate.catalogue-single-label.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.catalogue-single-label",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.catalogue-duplicate-label.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.catalogue-duplicate-label",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.catalogue-label-locale.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.catalogue-label-locale",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.catalogue-no-labels.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.catalogue-no-labels",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
+      "file" : "group.definition-validate.locale-invalid.json",
+      "flow" : "group",
+      "id" : "group.definition-validate.locale-invalid",
+      "type" : "GroupDefinitionRefused"
+    },
+    {
       "file" : "group.definition-validate.null-genesis-window.json",
       "flow" : "group",
       "id" : "group.definition-validate.null-genesis-window",
@@ -1116,6 +1146,72 @@
       "flow" : "group",
       "id" : "group.contract",
       "type" : "GroupContract"
+    },
+    {
+      "file" : "group.summary-text.role-issue.nb.json",
+      "flow" : "group",
+      "id" : "group.summary-text.role-issue.nb",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.role-issue.en.json",
+      "flow" : "group",
+      "id" : "group.summary-text.role-issue.en",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.role-issue.fallback.json",
+      "flow" : "group",
+      "id" : "group.summary-text.role-issue.fallback",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.role-unknown.json",
+      "flow" : "group",
+      "id" : "group.summary-text.role-unknown",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.member-admit.json",
+      "flow" : "group",
+      "id" : "group.summary-text.member-admit",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.role-revoke.json",
+      "flow" : "group",
+      "id" : "group.summary-text.role-revoke",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.status-list-genesis.json",
+      "flow" : "group",
+      "id" : "group.summary-text.status-list-genesis",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.policy-amend.json",
+      "flow" : "group",
+      "id" : "group.summary-text.policy-amend",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.catalogue.json",
+      "flow" : "group",
+      "id" : "group.summary-text.catalogue",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.catalogue-open.json",
+      "flow" : "group",
+      "id" : "group.summary-text.catalogue-open",
+      "type" : "GroupSummaryText"
+    },
+    {
+      "file" : "group.summary-text.unknown.json",
+      "flow" : "group",
+      "id" : "group.summary-text.unknown",
+      "type" : "GroupSummaryText"
     },
     {
       "file" : "org.policy.moderated.json",
