@@ -20,6 +20,10 @@ public struct ConversationMessage: Codable, Equatable, Sendable {
     public var contentType: String
     public var content: String
     public var createdAt: String
+    /// Set on reads when the author's account is deleted and the conversation's
+    /// agreement does not keep their messages: content is then empty and the
+    /// author is shown as «Slettet bruker». Never stored.
+    public var authorDeleted: Bool?
 
     public init(
         conversationID: String,
@@ -90,6 +94,12 @@ public struct ConversationMeta: Codable, Equatable, Sendable {
     public var members: [ConversationMember]
     public var pendingInviteeUUIDs: [String]
     public var blockedUUIDs: [String]
+    /// Members whose account was deleted. Their messages stay in storage
+    /// (create-only) but are read as «Slettet bruker» without content, unless
+    /// `keepMessagesOfDeletedMembers` is true (Kjetil 2026-11-20).
+    public var deletedUUIDs: [String]?
+    /// The conversation's agreement term: keep a deleted member's messages.
+    public var keepMessagesOfDeletedMembers: Bool?
     public var updatedAt: String
 
     public init(
@@ -144,6 +154,15 @@ public struct ConversationMeta: Codable, Equatable, Sendable {
             && members.sorted { $0.uuid < $1.uuid } == other.members.sorted { $0.uuid < $1.uuid }
             && Set(pendingInviteeUUIDs) == Set(other.pendingInviteeUUIDs)
             && Set(blockedUUIDs) == Set(other.blockedUUIDs)
+            && Set(deletedUUIDs ?? []) == Set(other.deletedUUIDs ?? [])
+            && (keepMessagesOfDeletedMembers ?? false) == (other.keepMessagesOfDeletedMembers ?? false)
+    }
+
+    public static let deletedAuthorDisplayName = "Slettet bruker"
+
+    /// The message as members read it.
+    public func presented(_ message: ConversationMessage) -> ConversationMessage {
+        message
     }
 }
 

@@ -197,6 +197,34 @@ final class ConversationCellTests: XCTestCase {
         XCTAssertEqual(pushes.seqs, [1, 2])
     }
 
+    // MARK: pilotens krav: slettet bruker (Kjetil 2026-11-20, HD-0529)
+
+    func testDeletedMembersMessagesReadAsDeletedUserUnlessTheAgreementKeepsThem() async throws {
+        let f = try await fixture(members: 3)
+        let gone = f.people[2]
+        _ = try await send(f.cell, from: gone, "hemmelig fra den som slettes")
+        _ = try await send(f.cell, from: f.people[1], "blir stående")
+        let before = try snapshot(f.root).0
+        try await f.cell.applyMembership(title: "Planlegging", members: Array(f.people.prefix(2)).map(member),
+                                         pendingInviteeUUIDs: [], deletedUUIDs: [gone.uuid])
+        let page = try await since(f.cell, as: f.people[1], after: 0)
+        XCTAssertEqual(page.messages.map(\.authorDisplayName), ["Slettet bruker", f.people[1].displayName])
+        XCTAssertEqual(page.messages[0].content, "", "the deleted member's text is not shown")
+        XCTAssertEqual(page.messages[0].authorDeleted, true)
+        XCTAssertEqual(page.messages[1].content, "blir stående")
+        XCTAssertNil(page.messages[1].authorDeleted)
+        let state = try await stateField("messages", f.cell, f.people[0])
+        XCTAssertFalse(String(describing: state).contains("hemmelig"), "state does not carry the text either")
+        let after = try snapshot(f.root).0
+        XCTAssertEqual(before.filter { $0.key.hasPrefix("sent/") }, after.filter { $0.key.hasPrefix("sent/") },
+                       "storage stays create-only; nothing is rewritten")
+
+        try await f.cell.applyMembership(title: "Planlegging", members: Array(f.people.prefix(2)).map(member),
+                                         pendingInviteeUUIDs: [], keepMessagesOfDeletedMembers: true)
+        let kept = try await since(f.cell, as: f.people[1], after: 0)
+        XCTAssertEqual(kept.messages[0].content, "hemmelig fra den som slettes", "the agreement may keep the messages")
+    }
+
     // MARK: test.chat.auth-outsider
 
     func testOutsiderCannotReadSendOrSubscribeAndPendingInviteeSeesOnlyPreview() async throws {

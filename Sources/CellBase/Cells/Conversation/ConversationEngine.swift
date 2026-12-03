@@ -125,13 +125,20 @@ actor ConversationEngine {
     /// Records a new generation when title or membership changed. Returns the
     /// generation now in force.
     @discardableResult
-    func applyMembership(title: String, members: [ConversationMember], pending: [String], blocked: [String]) async throws -> Int {
+    func applyMembership(title: String, members: [ConversationMember], pending: [String], blocked: [String],
+                         deleted: [String]? = nil, keepMessagesOfDeletedMembers: Bool? = nil) async throws -> Int {
         try await loadIfNeeded()
-        return try await exclusive { try await applyMembershipLocked(title: title, members: members, pending: pending, blocked: blocked) }
+        return try await exclusive {
+            try await applyMembershipLocked(title: title, members: members, pending: pending, blocked: blocked,
+                                            deleted: deleted, keepMessagesOfDeletedMembers: keepMessagesOfDeletedMembers)
+        }
     }
 
-    private func applyMembershipLocked(title: String, members: [ConversationMember], pending: [String], blocked: [String]) async throws -> Int {
+    private func applyMembershipLocked(title: String, members: [ConversationMember], pending: [String], blocked: [String],
+                                       deleted: [String]?, keepMessagesOfDeletedMembers: Bool?) async throws -> Int {
         var next = meta
+        if let deleted { next.deletedUUIDs = deleted.isEmpty ? nil : Array(Set(deleted)).sorted() }
+        if let keepMessagesOfDeletedMembers { next.keepMessagesOfDeletedMembers = keepMessagesOfDeletedMembers }
         next.title = title
         next.members = members.sorted { $0.uuid < $1.uuid }
         next.pendingInviteeUUIDs = Array(Set(pending)).sorted()
@@ -281,7 +288,7 @@ actor ConversationEngine {
         for key in keys.prefix(size) {
             guard let data = try await store.read(key) else { continue }
             let message = try JSONDecoder().decode(ConversationMessage.self, from: data)
-            if message.seq > afterSeq { messages.append(message) }
+            if message.seq > afterSeq { messages.append(meta.presented(message)) }
         }
         return ConversationMessagePage(messages: messages, lastSeq: lastSeq, hasMore: keys.count > size)
     }

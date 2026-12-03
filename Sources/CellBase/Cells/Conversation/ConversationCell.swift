@@ -137,10 +137,13 @@ public final class ConversationCell: GeneralCell, MeddleOperationAuthorizationRe
         title: String,
         members: [ConversationMember],
         pendingInviteeUUIDs: [String],
-        blockedUUIDs: [String] = []
+        blockedUUIDs: [String] = [],
+        deletedUUIDs: [String]? = nil,
+        keepMessagesOfDeletedMembers: Bool? = nil
     ) async throws -> Int {
         guard let engine else { throw ConversationStoreError.backend("conversation not provisioned") }
-        return try await engine.applyMembership(title: title, members: members, pending: pendingInviteeUUIDs, blocked: blockedUUIDs)
+        return try await engine.applyMembership(title: title, members: members, pending: pendingInviteeUUIDs, blocked: blockedUUIDs,
+                                                deleted: deletedUUIDs, keepMessagesOfDeletedMembers: keepMessagesOfDeletedMembers)
     }
 
     /// Host-side migration of a message from before this cell existed. See
