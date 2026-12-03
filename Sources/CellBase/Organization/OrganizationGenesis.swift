@@ -27,6 +27,9 @@ public enum OrganizationGenesisError: Error, Equatable, Sendable {
     case initialPolicyMustBeVersionOne
     case initialPolicyHasPredecessor
     case anchorMismatch
+    /// The initial policy does not say who owns the group, or says it in ids
+    /// of the wrong format.
+    case invalidPolicy(GovernancePolicyValidationError)
 }
 
 public enum GovernancePolicyChainError: Error, Equatable, Sendable {
@@ -39,6 +42,9 @@ public enum GovernancePolicyChainError: Error, Equatable, Sendable {
     case payloadIsNotTheNewPolicy
     case amendmentRuleNotUsed(expected: String, used: String)
     case approvalsRefused(GovernanceEvaluationError)
+    /// The new policy does not say who owns the group, or says it in ids of
+    /// the wrong format.
+    case invalidPolicy(GovernancePolicyValidationError)
 }
 
 /// One founder's signature over the seal's canonical payload.
@@ -126,6 +132,11 @@ public struct OrganizationGenesisSeal: Codable, Equatable, Sendable, CanonicalPa
         guard initialPolicy.version == 1 else { throw OrganizationGenesisError.initialPolicyMustBeVersionOne }
         guard initialPolicy.previousPolicyHash == nil else { throw OrganizationGenesisError.initialPolicyHasPredecessor }
         guard try initialPolicy.policyHash() == initialPolicyHash else { throw OrganizationGenesisError.policyHashMismatch }
+        do {
+            try initialPolicy.validate()
+        } catch let error as GovernancePolicyValidationError {
+            throw OrganizationGenesisError.invalidPolicy(error)
+        }
 
         let owners = initialPolicy.owners
         for founder in founders where owners.contains(founder) == false {
@@ -249,6 +260,11 @@ public enum GovernancePolicyChain {
         }
         guard proposal.payloadHash == (try next.policyHash()) else {
             throw GovernancePolicyChainError.payloadIsNotTheNewPolicy
+        }
+        do {
+            try next.validate()
+        } catch let error as GovernancePolicyValidationError {
+            throw GovernancePolicyChainError.invalidPolicy(error)
         }
         // Evaluated at the moment of the newest approval, so a chain stays
         // verifiable after its proposals expire.

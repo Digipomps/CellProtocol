@@ -30,13 +30,13 @@ public enum OrganizationRoleCredential {
 
     // purpose://candidate.medlemsbevis-gruppe.credential
     //
-    // A membership credential is a role credential with role `member` and the
-    // field `admittedVia`. Only membership credentials carry `admittedVia`, so
-    // an Agreement condition on `credentialSubject.admittedVia` can only be met
-    // by a member. The credential never carries the national-ID pseudonym.
-
-    /// The role a membership credential carries.
-    public static let memberRole = "member"
+    // A membership credential is a role credential whose role is the policy's
+    // `memberRoleID`, with the field `admittedVia`. Only membership
+    // credentials carry `admittedVia`, so an Agreement condition on
+    // `credentialSubject.admittedVia` can only be met by a member. The
+    // credential never carries the national-ID pseudonym. The member role is
+    // an id that means nothing; no code knows it by a word
+    // (purpose://candidate.informasjonssystemer-gruppeentitet.role-node).
 
     /// How a member was admitted. The value is what the credential carries.
     public enum AdmissionRoute: String, Codable, CaseIterable, Sendable {
@@ -63,6 +63,10 @@ public enum OrganizationRoleCredential {
 
     /// The unsigned credential the owners approve. Its hash is the proposal's
     /// payload hash; the vault signs exactly this.
+    ///
+    /// `memberRoleID` is the policy's: a credential carries `admittedVia`
+    /// exactly when its role is that id. Without a member role nothing can
+    /// carry `admittedVia`.
     public static func unsigned(
         organizationAnchorID: String,
         credentialType: String,
@@ -73,9 +77,12 @@ public enum OrganizationRoleCredential {
         validUntil: String,
         policyHash: Data,
         issuedAt: Date,
+        memberRoleID: String?,
         admittedVia: AdmissionRoute? = nil
     ) throws -> VCClaim {
-        guard (role == memberRole) == (admittedVia != nil) else { throw CredentialError.admittedViaOnlyOnMembership }
+        guard (memberRoleID != nil && role == memberRoleID) == (admittedVia != nil) else {
+            throw CredentialError.admittedViaOnlyOnMembership
+        }
         let issuer = IdentityLinkProtocolService.identity(from: custodian)
         let holder = IdentityLinkProtocolService.identity(from: subject)
         var subjectObject: Object = [
@@ -117,9 +124,11 @@ public enum OrganizationRoleCredential {
         claim.credentialSubject[Field.role].flatMap(stringValue)
     }
 
-    /// True for a credential with role `member`.
-    public static func isMembership(_ claim: VCClaim) -> Bool {
-        role(of: claim) == memberRole
+    /// True for a credential whose role is `memberRoleID`. False when the
+    /// policy names no member role.
+    public static func isMembership(_ claim: VCClaim, memberRoleID: String?) -> Bool {
+        guard let memberRoleID, let role = role(of: claim) else { return false }
+        return role == memberRoleID
     }
 
     /// The credential's subject (its holder) as the identity string the

@@ -23,7 +23,7 @@ public enum OrganizationActionClass {
     public static let policyAmend = "policy.amend"
 
     public static let roleActions = [roleIssue, roleRevoke, roleStatusPublish]
-    /// Admit a member: sign a membership credential (role `member`).
+    /// Admit a member: sign a membership credential (the policy's `memberRoleID`).
     /// Separate from `role.issue` so a moderator can admit members without
     /// being able to give any other role (purpose://candidate.medlemsbevis-gruppe.moderator-admits).
     public static let membershipAdmit = "membership.admit"
@@ -77,6 +77,10 @@ public enum OwnershipAgreementError: Error, Equatable, Sendable {
     case duplicateOwner(String)
     case duplicateModerator(String)
     case quorumCannotBeMet(rule: String, ownerCount: Int)
+    /// A group that admits members needs a moderator role and a member role.
+    case membershipRolesMissing
+    case moderatorRoleIsOwnerRole
+    case invalidPolicy(GovernancePolicyValidationError)
 }
 
 public struct OwnershipAgreement: Codable, Equatable, Sendable {
@@ -117,11 +121,17 @@ public struct OwnershipAgreement: Codable, Equatable, Sendable {
 
     public static let templates = [rolesOneGovernanceAll, allTwo, oneAlone, twoOfThree]
 
-    /// The signing rules this agreement stands for, for `ownerCount` owners.
-    /// With `admitsMembers` a third rule lets one moderator, or the owners by
-    /// the roles quorum, admit and revoke members. Without it the rules, and
-    /// so the policy hash, are exactly what they were before membership.
-    public func signingRules(ownerCount: Int, admitsMembers: Bool = false) throws -> [SigningRule] {
+    /// The signing rules this agreement stands for, for `ownerCount` owners
+    /// holding `ownerRoleID`. With a `moderatorRoleID` a third rule lets one
+    /// moderator, or the owners by the roles quorum, admit and revoke
+    /// members. Without it the group admits no members. The role ids are the
+    /// caller's, from the definition or the catalogue: no template knows a
+    /// role by its word.
+    public func signingRules(
+        ownerCount: Int,
+        ownerRoleID: OrganizationRole,
+        moderatorRoleID: OrganizationRole? = nil
+    ) throws -> [SigningRule] {
         guard let rolesRequired = roles.required(ownerCount: ownerCount) else {
             throw OwnershipAgreementError.quorumCannotBeMet(rule: Self.rolesRuleID, ownerCount: ownerCount)
         }
@@ -131,36 +141,44 @@ public struct OwnershipAgreement: Codable, Equatable, Sendable {
         return [
             SigningRule(
                 ruleID: Self.rolesRuleID,
-                anyOf: [ApprovalClause(requirements: [RoleCount(role: .owner, minimum: rolesRequired)])],
+                anyOf: [ApprovalClause(requirements: [RoleCount(role: ownerRoleID, minimum: rolesRequired)])],
                 actionClasses: OrganizationActionClass.roleActions
             ),
             SigningRule(
                 ruleID: Self.governanceRuleID,
-                anyOf: [ApprovalClause(requirements: [RoleCount(role: .owner, minimum: governanceRequired)])],
+                anyOf: [ApprovalClause(requirements: [RoleCount(role: ownerRoleID, minimum: governanceRequired)])],
                 actionClasses: [OrganizationActionClass.policyAmend]
             ),
-        ] + (admitsMembers ? [
+        ] + (moderatorRoleID.map { moderatorRoleID in [
             SigningRule(
                 ruleID: Self.membershipRuleID,
                 anyOf: [
-                    ApprovalClause(requirements: [RoleCount(role: .moderator, minimum: 1)]),
-                    ApprovalClause(requirements: [RoleCount(role: .owner, minimum: rolesRequired)]),
+                    ApprovalClause(requirements: [RoleCount(role: moderatorRoleID, minimum: 1)]),
+                    ApprovalClause(requirements: [RoleCount(role: ownerRoleID, minimum: rolesRequired)]),
                 ],
                 actionClasses: OrganizationActionClass.membershipActions
             ),
-        ] : [])
+        ] } ?? [])
     }
 }
 
 public extension GovernancePolicy {
     /// A policy for a group owned by `owners`, with the signing rules of
     /// `agreement`. Amendments use the governance rule.
+    ///
+    /// The role ids come from the caller (the definition or the catalogue).
+    /// A group that admits members (`admitsMembers`, or any moderator) needs
+    /// `moderatorRoleID` and `memberRoleID`; the policy then says which role
+    /// a membership credential carries.
     static func ownerGroup(
         policyID: String,
         version: Int = 1,
         previousPolicyHash: Data? = nil,
         owners: [IdentityPublicKeyDescriptor],
         agreement: OwnershipAgreement,
+        ownerRoleID: OrganizationRole,
+        moderatorRoleID: OrganizationRole? = nil,
+        memberRoleID: OrganizationRole? = nil,
         evidence: [PolicyEvidenceReference] = [],
         validFrom: String,
         ownerValidFrom: [String: String] = [:],
@@ -176,33 +194,53 @@ public extension GovernancePolicy {
         for moderator in moderators where seenModerators.insert(moderator.uuid).inserted == false {
             throw OwnershipAgreementError.duplicateModerator(moderator.uuid)
         }
+        let admits = admitsMembers || moderators.isEmpty == false
+        var membershipRoles: (moderator: OrganizationRole, member: OrganizationRole)?
+        if admits {
+            guard let moderatorRoleID, let memberRoleID else { throw OwnershipAgreementError.membershipRolesMissing }
+            guard moderatorRoleID != ownerRoleID else { throw OwnershipAgreementError.moderatorRoleIsOwnerRole }
+            membershipRoles = (moderatorRoleID, memberRoleID)
+        }
         // An owner who is also a moderator is one member with both roles.
-        var members = owners.map {
-            OrganizationMember(identity: $0, roles: seenModerators.contains($0.uuid) ? [.owner, .moderator] : [.owner],
-                               validFrom: ownerValidFrom[$0.uuid] ?? validFrom)
+        var members = owners.map { owner -> OrganizationMember in
+            var roles = [ownerRoleID]
+            if let membershipRoles, seenModerators.contains(owner.uuid) { roles.append(membershipRoles.moderator) }
+            return OrganizationMember(identity: owner, roles: roles, validFrom: ownerValidFrom[owner.uuid] ?? validFrom)
         }
-        members += moderators.filter { seen.contains($0.uuid) == false }.map {
-            OrganizationMember(identity: $0, roles: [.moderator], validFrom: ownerValidFrom[$0.uuid] ?? validFrom)
+        if let membershipRoles {
+            members += moderators.filter { seen.contains($0.uuid) == false }.map {
+                OrganizationMember(identity: $0, roles: [membershipRoles.moderator],
+                                   validFrom: ownerValidFrom[$0.uuid] ?? validFrom)
+            }
         }
-        return GovernancePolicy(
+        let policy = GovernancePolicy(
             policyID: policyID,
             version: version,
             previousPolicyHash: previousPolicyHash,
             members: members,
-            rules: try agreement.signingRules(ownerCount: owners.count, admitsMembers: admitsMembers || moderators.isEmpty == false),
+            rules: try agreement.signingRules(ownerCount: owners.count, ownerRoleID: ownerRoleID,
+                                              moderatorRoleID: membershipRoles?.moderator),
             amendmentRuleID: OwnershipAgreement.governanceRuleID,
+            ownerRoleID: ownerRoleID,
+            memberRoleID: membershipRoles?.member,
             evidence: [PolicyEvidenceReference(kind: OwnershipAgreement.evidenceKind, reference: agreement.templateID)] + evidence,
             validFrom: validFrom
         )
+        do {
+            try policy.validate()
+        } catch let error as GovernancePolicyValidationError {
+            throw OwnershipAgreementError.invalidPolicy(error)
+        }
+        return policy
     }
 
-    /// Owners in this policy version.
-    var owners: [IdentityPublicKeyDescriptor] {
-        members.filter { $0.roles.contains(.owner) }.map(\.identity)
-    }
-
-    /// Moderators in this policy version.
+    /// Moderators in this policy version: members who hold a role, other
+    /// than `ownerRoleID`, that a rule for `membership.*` requires.
     var moderators: [IdentityPublicKeyDescriptor] {
-        members.filter { $0.roles.contains(.moderator) }.map(\.identity)
+        var admitting = Set(rules.filter { rule in
+            rule.actionClasses.contains { $0.hasPrefix(Self.membershipActionPrefix) }
+        }.flatMap { $0.anyOf.flatMap { $0.requirements.map(\.role) } })
+        admitting.remove(ownerRoleID)
+        return members.filter { $0.roles.contains(where: admitting.contains) }.map(\.identity)
     }
 }

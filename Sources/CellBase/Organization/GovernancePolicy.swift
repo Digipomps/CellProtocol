@@ -21,6 +21,11 @@ public enum EntityKind: String, Codable, Sendable {
 
 /// Open set of roles so a policy can carry roles this build does not know.
 /// Unknown roles never satisfy a clause; they are only carried.
+///
+/// A group's roles are ids that mean nothing (`GroupIdentifier`); which one
+/// owns the group and which one a membership credential carries is said by
+/// the policy (`GovernancePolicy.ownerRoleID`, `memberRoleID`), never by a
+/// word this code knows.
 public struct OrganizationRole: RawRepresentable, Codable, Hashable, Sendable {
     public let rawValue: String
 
@@ -28,14 +33,11 @@ public struct OrganizationRole: RawRepresentable, Codable, Hashable, Sendable {
         self.rawValue = rawValue
     }
 
-    public static let owner = OrganizationRole(rawValue: "owner")
+    // Roles of a legal organization's board. No group template uses them.
     public static let chair = OrganizationRole(rawValue: "chair")
     public static let boardMember = OrganizationRole(rawValue: "boardMember")
     public static let ceo = OrganizationRole(rawValue: "ceo")
     public static let procurist = OrganizationRole(rawValue: "procurist")
-    /// May admit and revoke members of a group, nothing else
-    /// (purpose://candidate.medlemsbevis-gruppe.moderator-admits).
-    public static let moderator = OrganizationRole(rawValue: "moderator")
 }
 
 public struct OrganizationMember: Codable, Equatable, Sendable {
@@ -145,6 +147,17 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
     public var rules: [SigningRule]
     /// The rule an amendment of this policy must satisfy.
     public var amendmentRuleID: String
+    /// The role whose holders own the group: they are let into the group
+    /// cell and are the owners every surface and summary names. An id that
+    /// means nothing; held by at least one member and required by the
+    /// amendment rule. Changes only with `policy.amend`.
+    /// purpose://candidate.informasjonssystemer-gruppeentitet.role-node
+    public var ownerRoleID: OrganizationRole
+    /// The role a membership credential carries. Required when a rule covers
+    /// `membership.*`. Held by credential holders, never by policy members,
+    /// so it never appears in a `RoleCount` and never approves anything.
+    /// Changes only with `policy.amend`.
+    public var memberRoleID: OrganizationRole?
     public var evidence: [PolicyEvidenceReference]
     public var validFrom: String
 
@@ -155,6 +168,8 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
         members: [OrganizationMember],
         rules: [SigningRule],
         amendmentRuleID: String,
+        ownerRoleID: OrganizationRole,
+        memberRoleID: OrganizationRole? = nil,
         evidence: [PolicyEvidenceReference] = [],
         validFrom: String
     ) {
@@ -164,6 +179,8 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
         self.members = members
         self.rules = rules
         self.amendmentRuleID = amendmentRuleID
+        self.ownerRoleID = ownerRoleID
+        self.memberRoleID = memberRoleID
         self.evidence = evidence
         self.validFrom = validFrom
     }
@@ -179,28 +196,125 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
     public func rule(id: String) -> SigningRule? {
         rules.first { $0.ruleID == id }
     }
+
+    /// Owners in this policy version: the members holding `ownerRoleID`.
+    public var owners: [IdentityPublicKeyDescriptor] {
+        members.filter { $0.roles.contains(ownerRoleID) }.map(\.identity)
+    }
+
+    /// True when a rule names a `membership.*` action class. A wildcard
+    /// rule does not count: it admits no member, since the vault signs a
+    /// membership credential only with the policy's `memberRoleID`.
+    public var coversMembership: Bool {
+        rules.contains { rule in
+            rule.actionClasses.contains { $0.hasPrefix(Self.membershipActionPrefix) }
+        }
+    }
+
+    static let membershipActionPrefix = "membership."
+
+    /// Fails closed on a policy that does not say, in ids of the right
+    /// format, who owns the group and which role a member holds.
+    ///
+    /// - every role id (members, role counts, `ownerRoleID`, `memberRoleID`)
+    ///   is a `GroupIdentifier`;
+    /// - `ownerRoleID` is held by at least one member and required by a
+    ///   role count in the rule `amendmentRuleID` names;
+    /// - `memberRoleID` is present when a rule covers `membership.*`; when
+    ///   present it differs from `ownerRoleID` and from every role a role
+    ///   count requires.
+    ///
+    /// Role ids need not be in the group's catalogue: the catalogue is group
+    /// state outside the policy hash.
+    public func validate() throws {
+        for role in members.flatMap(\.roles) where GroupIdentifier.isValid(role.rawValue) == false {
+            throw GovernancePolicyValidationError.invalidRoleID(role.rawValue)
+        }
+        let counted = rules.flatMap { $0.anyOf.flatMap { $0.requirements.map(\.role) } }
+        for role in counted where GroupIdentifier.isValid(role.rawValue) == false {
+            throw GovernancePolicyValidationError.invalidRoleID(role.rawValue)
+        }
+        guard GroupIdentifier.isValid(ownerRoleID.rawValue) else {
+            throw GovernancePolicyValidationError.invalidRoleID(ownerRoleID.rawValue)
+        }
+        guard members.contains(where: { $0.roles.contains(ownerRoleID) }) else {
+            throw GovernancePolicyValidationError.ownerRoleNotHeld
+        }
+        guard let amendmentRule = rule(id: amendmentRuleID) else {
+            throw GovernancePolicyValidationError.amendmentRuleMissing
+        }
+        guard amendmentRule.anyOf.contains(where: { $0.requirements.contains { $0.role == ownerRoleID } }) else {
+            throw GovernancePolicyValidationError.ownerRoleNotRequiredByAmendmentRule
+        }
+        guard let memberRoleID else {
+            guard coversMembership == false else { throw GovernancePolicyValidationError.memberRoleMissing }
+            return
+        }
+        guard GroupIdentifier.isValid(memberRoleID.rawValue) else {
+            throw GovernancePolicyValidationError.invalidRoleID(memberRoleID.rawValue)
+        }
+        guard memberRoleID != ownerRoleID else { throw GovernancePolicyValidationError.memberRoleIsOwnerRole }
+        guard counted.contains(memberRoleID) == false else {
+            throw GovernancePolicyValidationError.memberRoleApproves
+        }
+    }
+}
+
+/// Why a policy was refused. Genesis, every amendment and every template
+/// builder check it.
+public enum GovernancePolicyValidationError: Error, Equatable, Sendable {
+    /// A role id that is not a `GroupIdentifier`.
+    case invalidRoleID(String)
+    /// No member holds `ownerRoleID`.
+    case ownerRoleNotHeld
+    /// `amendmentRuleID` names no rule of the policy.
+    case amendmentRuleMissing
+    /// The amendment rule has no role count for `ownerRoleID`.
+    case ownerRoleNotRequiredByAmendmentRule
+    /// A rule covers `membership.*` and the policy names no `memberRoleID`.
+    case memberRoleMissing
+    case memberRoleIsOwnerRole
+    /// `memberRoleID` is required by a role count, so it would approve.
+    case memberRoleApproves
+
+    public var reasonCode: String {
+        switch self {
+        case .invalidRoleID: return "invalid_role_id"
+        case .ownerRoleNotHeld: return "owner_role_not_held"
+        case .amendmentRuleMissing: return "amendment_rule_missing"
+        case .ownerRoleNotRequiredByAmendmentRule: return "owner_role_not_required_by_amendment_rule"
+        case .memberRoleMissing: return "member_role_missing"
+        case .memberRoleIsOwnerRole: return "member_role_is_owner_role"
+        case .memberRoleApproves: return "member_role_approves"
+        }
+    }
 }
 
 public extension GovernancePolicy {
-    /// Enkeltpersonforetak: the owner alone binds the organization.
+    /// Enkeltpersonforetak: the owner alone binds the organization. The
+    /// owner role is the caller's id, from the definition or the catalogue.
     static func soleProprietorship(
         policyID: String,
         owner: IdentityPublicKeyDescriptor,
+        ownerRoleID: OrganizationRole,
         validFrom: String
-    ) -> GovernancePolicy {
-        GovernancePolicy(
+    ) throws -> GovernancePolicy {
+        let policy = GovernancePolicy(
             policyID: policyID,
             version: 1,
-            members: [OrganizationMember(identity: owner, roles: [.owner], validFrom: validFrom)],
+            members: [OrganizationMember(identity: owner, roles: [ownerRoleID], validFrom: validFrom)],
             rules: [
                 SigningRule(
                     ruleID: "signatur",
-                    anyOf: [ApprovalClause(requirements: [RoleCount(role: .owner, minimum: 1)])],
+                    anyOf: [ApprovalClause(requirements: [RoleCount(role: ownerRoleID, minimum: 1)])],
                     actionClasses: ["*"]
                 )
             ],
             amendmentRuleID: "signatur",
+            ownerRoleID: ownerRoleID,
             validFrom: validFrom
         )
+        try policy.validate()
+        return policy
     }
 }
