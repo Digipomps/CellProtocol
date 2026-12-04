@@ -51,7 +51,9 @@ extension GroupEntityCell {
         _ ledger: Ledger?,
         _ bound: Bound,
         catalogue: GroupRoleCatalogue? = nil,
-        nextPolicy: GovernancePolicy? = nil
+        nextPolicy: GovernancePolicy? = nil,
+        previousCatalogue: GroupRoleCatalogue? = nil,
+        locale: String? = nil
     ) -> GroupSummaryContext {
         var names: [String: String] = [:]
         var credentials: [String: GroupSummaryCredential] = [:]
@@ -74,13 +76,14 @@ extension GroupEntityCell {
             }
         }
         return GroupSummaryContext(
-            locale: bound.definition.displayLocale,
+            locale: locale ?? bound.definition.displayLocale,
             catalogue: catalogue ?? currentCatalogue(bound),
             policy: ledger?.policy,
             nextPolicy: nextPolicy,
             names: names,
             credentials: credentials,
-            timeZoneID: bound.definition.timeZoneID
+            timeZoneID: bound.definition.timeZoneID,
+            previousCatalogue: previousCatalogue
         )
     }
 
@@ -99,27 +102,37 @@ extension GroupEntityCell {
         })
     }
 
-    /// A signed summary as text for the group's language, with what it
-    /// takes to name it: for a catalogue proposal the proposed catalogue,
-    /// for an amendment the proposed policy.
+    /// A signed summary as text for the group's language (or `locale`),
+    /// with what it takes to name it: for a catalogue proposal the proposed
+    /// catalogue, and the one in force while the proposal is the next
+    /// version, so a relabelled role is said; for an amendment the proposed
+    /// policy.
     func summaryText(
         _ payloadSummary: String,
         payloadJSON: Data?,
         proposal: OrganizationActionProposal?,
         ledger: Ledger,
-        bound: Bound
+        bound: Bound,
+        locale: String? = nil
     ) -> GroupSummaryText {
         var catalogue: GroupRoleCatalogue?
+        var previous: GroupRoleCatalogue?
         var next: GovernancePolicy?
         if let proposal, let payloadJSON {
             if Self.isCatalogue(proposal, anchorID: bound.definition.anchor.id) {
-                catalogue = (try? JSONDecoder().decode(GroupCataloguePayload.self, from: payloadJSON))?.catalogue
+                if let payload = try? JSONDecoder().decode(GroupCataloguePayload.self, from: payloadJSON) {
+                    catalogue = payload.catalogue
+                    if payload.version == read({ $0.catalogue?.version ?? 0 }) + 1 {
+                        previous = currentCatalogue(bound)
+                    }
+                }
             } else if proposal.actionClass == OrganizationActionClass.policyAmend {
                 next = try? JSONDecoder().decode(GovernancePolicy.self, from: payloadJSON)
             }
         }
         return GroupLabels.shipped.render(
-            payloadSummary, context: labelContext(ledger, bound, catalogue: catalogue, nextPolicy: next))
+            payloadSummary, context: labelContext(
+                ledger, bound, catalogue: catalogue, nextPolicy: next, previousCatalogue: previous, locale: locale))
     }
 
     // MARK: Sentences

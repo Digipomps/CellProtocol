@@ -24,6 +24,8 @@ import CellBaseTestSupport
 //   no label anywhere: placeholder with fingerprint        testNoLabelShowsAPlaceholderNeverTheID
 //   a new translation changes no hash                      testANewTranslationChangesNoHash
 //   labels are unique per language                         testLabelsAreUniquePerLanguage
+//   a new key with a role change is named                  testAMemberWhoseRolesAndKeyChangeIsNamedAsChanged
+//   the approver sees the group's own summary              testTheChallengeShowsTheSummaryAsTheGroupNamesIt
 //   adding only a moderator is not an empty summary        testAnAmendmentThatOnlyAddsAModeratorSaysSo
 //   the operator's table cannot rename what is approved    testTheOperatorTableCannotNameWhatAnApproverSees
 //   no raw id is shown as a name                           testNoSurfaceShowsARawIDAsAName
@@ -67,7 +69,7 @@ final class GroupLocalizedLabelsTests: GroupEntityCellTestCase {
                  "summary.policy.membership-rule-changed", "summary.policy.rules-changed",
                  "summary.policy.amendment-rule", "summary.policy.owner-role", "summary.policy.member-role",
                  "summary.policy.member-role-removed", "summary.policy.template", "summary.policy.roles-added",
-                 "summary.policy.roles-removed"]
+                 "summary.policy.roles-removed", "summary.catalogue-relabel"]
         for key in keys {
             let values = try XCTUnwrap(labels.messages[key], key)
             for locale in LocalizationDefaults.defaultRequiredLocales {
@@ -252,12 +254,70 @@ final class GroupLocalizedLabelsTests: GroupEntityCellTestCase {
         XCTAssertThrowsError(try clash.validate()) { error in
             XCTAssertEqual(error as? GroupDefinitionError, .duplicateRoleLabel)
         }
-        // The same word in two languages is two labels.
-        let crossed = GroupRoleCatalogue.closed([
-            GroupRole(id: TestRole.student, labels: ["nb-NO": "Student"]),
-            GroupRole(id: TestRole.researcher, labels: ["en-US": "Student"]),
+        // Uniqueness is on what is shown, through the fallback order, not
+        // on the raw key: each of these shows two roles as "Student" in
+        // some language a reader can ask for.
+        let shownTheSame: [(String, [GroupRole])] = [
+            ("base language", [
+                GroupRole(id: TestRole.student, labels: ["nb-NO": "Student"]),
+                GroupRole(id: TestRole.researcher, labels: ["nb": "Student", "en-US": "Pupil"]),
+            ]),
+            ("key case", [
+                GroupRole(id: TestRole.student, labels: ["nb-NO": "Student"]),
+                GroupRole(id: TestRole.researcher, labels: ["NB-NO": "Student"]),
+            ]),
+            ("fallback language", [
+                GroupRole(id: TestRole.student, labels: ["nb-NO": "Student"]),
+                GroupRole(id: TestRole.researcher, labels: ["en-US": "Student"]),
+            ]),
+        ]
+        for (what, roles) in shownTheSame {
+            XCTAssertThrowsError(try GroupRoleCatalogue.closed(roles).validate(), what) { error in
+                XCTAssertEqual(error as? GroupDefinitionError, .duplicateRoleLabel, what)
+            }
+        }
+        // The same word in two languages of one role is one role's labels.
+        let oneRole = GroupRoleCatalogue.closed([
+            GroupRole(id: TestRole.student, labels: ["nb-NO": "Student", "en-US": "Student"]),
+            GroupRole(id: TestRole.researcher, labels: ["nb-NO": "Forsker", "en-US": "Researcher"]),
         ])
-        XCTAssertNoThrow(try crossed.validate())
+        XCTAssertNoThrow(try oneRole.validate())
+        // A role with a bad label and a label another role has: the bad
+        // label decides, on every run (every label is checked first).
+        let both = GroupRoleCatalogue.closed([
+            GroupRole(id: TestRole.student, labels: ["nb-NO": "Student"]),
+            GroupRole(id: TestRole.researcher, labels: ["nb-NO": "Student", "en-US": " x"]),
+        ])
+        for _ in 0..<20 {
+            XCTAssertThrowsError(try both.validate()) { error in
+                XCTAssertEqual(error as? GroupDefinitionError, .invalidRoleCatalogue)
+            }
+        }
+    }
+
+    func testAMemberWhoseRolesAndKeyChangeIsNamedAsChanged() throws {
+        let owner = descriptorStub()
+        let mona = IdentityPublicKeyDescriptor(uuid: "0D9A0000-0000-4000-8000-0000000000F1", displayName: "Mona",
+                                               publicKey: Data(repeating: 8, count: 32), algorithm: .EdDSA, curveType: .Curve25519)
+        var rekeyed = mona
+        rekeyed.publicKey = Data(repeating: 10, count: 32)
+        let current = try GovernancePolicy.ownerGroup(
+            policyID: FixtureGroup.anchorID, owners: [owner, mona], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
+            validFrom: "2026-12-01T00:00:00Z", admitsMembers: true)
+        let next = try GovernancePolicy.ownerGroup(
+            policyID: FixtureGroup.anchorID, version: 2, previousPolicyHash: try current.policyHash(),
+            owners: [owner], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
+            validFrom: "2026-12-01T00:00:00Z", moderators: [rekeyed], admitsMembers: true)
+        let summary = try XCTUnwrap(OrganizationSummary.decode(GovernancePolicyAmendment.summary(replacing: current, with: next)))
+        XCTAssertEqual(summary.list("granted"), ["\(TestRole.moderator.rawValue) \(mona.uuid)"])
+        XCTAssertEqual(summary.list("withdrawn"), ["\(TestRole.owner.rawValue) \(mona.uuid)"])
+        // The new key is named on its own, not hidden behind the role change.
+        XCTAssertEqual(summary.list("membersChanged"), [mona.uuid])
+        let shown = labels.render(summary.encoded(), context: GroupSummaryContext(
+            locale: "nb-NO", catalogue: catalogue, policy: current, nextPolicy: next, names: [mona.uuid: "Mona"]))
+        XCTAssertTrue(shown.text.contains("Vilkårene for Mona endres."), shown.text)
     }
 
     // MARK: Hashes
@@ -383,6 +443,74 @@ final class GroupLocalizedLabelsTests: GroupEntityCellTestCase {
         }
         XCTAssertTrue(englishDetail.hasPrefix("Researcher · "), englishDetail)
         XCTAssertEqual(englishState["labelGaps"], .list([]))
+    }
+
+    /// The summary an approver is shown with the nonce, in their own
+    /// language, named as the group names it: the owner role by its place in
+    /// the policy, a relabelled role old and new.
+    private func shownSummary(
+        _ proposalID: String, as approver: Identity, in group: GroupEntityCell, locale: String
+    ) async throws -> Object {
+        let result = try await group.set(
+            keypath: GroupEntityContract.proposalChallenge,
+            value: .object([Proposal.proposalID: .string(proposalID), Proposal.decision: .string("approve"),
+                            Proposal.locale: .string(locale)]),
+            requester: approver)
+        guard case .object(let object)? = result, case .object(let shown)? = object[Proposal.shownSummary] else {
+            throw GroupEntityTestFailure(what: "proposal.challenge shows no summary: \(String(describing: result))")
+        }
+        return shown
+    }
+
+    func testTheChallengeShowsTheSummaryAsTheGroupNamesIt() async throws {
+        let stage = try await makeGroupStage(founderNames: ["kjetil", "petter"])
+        let (kjetil, petter) = (stage.founders[0], stage.founders[1])
+        // An owner added: the owner role is not in the catalogue, and is
+        // named by its place in the policy, in both languages.
+        let sara = await identity("founder:sara", displayName: "Sara")
+        let amend = try await createProposal(amendRequest(addOwner: try descriptor(sara)), in: stage.group, as: kjetil)
+        let norwegian = try await shownSummary(amend.proposalID, as: petter, in: stage.group, locale: "nb-NO")
+        XCTAssertEqual(norwegian["locale"], .string("nb-NO"))
+        XCTAssertEqual(norwegian["gaps"], .list([]))
+        guard case .string(let text)? = norwegian["text"] else { return XCTFail("no text") }
+        XCTAssertTrue(text.contains("Sara får rollen «Eier»."), text)
+        XCTAssertEqual(norwegian["fingerprint"], .string(GroupLabels.fingerprint(amend.proposal.payloadSummary)))
+        let english = try await shownSummary(amend.proposalID, as: petter, in: stage.group, locale: "en-US")
+        guard case .string(let englishText)? = english["text"] else { return XCTFail("no text") }
+        XCTAssertTrue(englishText.contains("Sara gets the role “Owner”."), englishText)
+        XCTAssertEqual(english["gaps"], .list([]))
+        // What the state shows for the proposal is the same text.
+        let state = try await groupState(stage.group, as: kjetil)
+        let row = try XCTUnwrap(rows(state[GroupState.proposals]).first { $0["id"] == .string(amend.proposalID) })
+        XCTAssertEqual(row["summary"], norwegian["display"])
+
+        // Two labels swapped: the roles sentence alone would read as no
+        // change, so each relabelled role is said, old and new.
+        let swap = try await stage.group.set(
+            keypath: GroupEntityContract.cataloguePropose,
+            value: .object([
+                "mode": .string("closed"),
+                "roles": .list([
+                    .object(["id": .string(TestRole.student),
+                             "labels": .object(["nb-NO": .string("Veileder"), "en-US": .string("Supervisor")])]),
+                    .object(["id": .string(TestRole.researcher),
+                             "labels": .object(["nb-NO": .string("Forsker"), "en-US": .string("Researcher")])]),
+                    .object(["id": .string(TestRole.supervisor),
+                             "labels": .object(["nb-NO": .string("Student"), "en-US": .string("Student")])]),
+                ]),
+            ]),
+            requester: kjetil)
+        let catalogueProposal = try created(from: swap, "catalogue.propose")
+        let relabel = try await shownSummary(catalogueProposal.proposalID, as: petter, in: stage.group, locale: "nb-NO")
+        guard case .string(let relabelText)? = relabel["text"] else { return XCTFail("no text") }
+        XCTAssertTrue(relabelText.contains("Rollen Student (\(GroupLabels.fingerprint(TestRole.student))) får navnet Veileder."), relabelText)
+        XCTAssertTrue(relabelText.contains("Rollen Veileder (\(GroupLabels.fingerprint(TestRole.supervisor))) får navnet Student."), relabelText)
+        XCTAssertFalse(relabelText.contains("Rollen Forsker"), relabelText)
+        XCTAssertEqual(relabel["gaps"], .list([]))
+        // A language tag that is not one is refused.
+        await assertGroupError(.invalidPayload("locale_invalid"), "a bad locale") {
+            try await self.shownSummary(amend.proposalID, as: petter, in: stage.group, locale: "nb_NO")
+        }
     }
 
     func testTheOperatorTableCannotNameWhatAnApproverSees() async throws {

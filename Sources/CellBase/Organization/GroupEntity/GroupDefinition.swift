@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 
 import Foundation
+import HavenCoreSchemas
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -82,13 +83,21 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
 
     /// Every id is well formed and used once; every role has at least one
     /// label, each under a well-formed language tag and one that can be
-    /// shown; and no two roles have the same label in one language, compared
-    /// as display names are (`GroupNameFolding`).
+    /// shown; and no two roles are shown with the same label in any
+    /// language, compared as display names are (`GroupNameFolding`).
+    ///
+    /// Labels are shown through `LocalizationDefaults.resolveText`, so
+    /// uniqueness is checked on what is shown, not on the raw keys: for
+    /// every language a reader can ask for that makes a difference (each
+    /// label key, its base language, and a language no role has), every
+    /// role's resolved label must differ from every other's. Every label is
+    /// checked before any two are compared, and keys are read sorted, so the
+    /// refusal is the same on every run and in every runtime.
     public func validate() throws {
         guard case .closed(let roles) = self else { return }
         guard roles.count <= Self.maximumRoles else { throw GroupDefinitionError.invalidRoleCatalogue }
         var seen = Set<String>()
-        var labelsSeen: [String: Set<String>] = [:]
+        var locales = Set<String>()
         for role in roles {
             guard Self.isValidRoleID(role.id),
                   seen.insert(role.id).inserted,
@@ -96,17 +105,31 @@ public enum GroupRoleCatalogue: Equatable, Sendable, Codable {
                   role.labels.count <= Self.maximumLabelsPerRole else {
                 throw GroupDefinitionError.invalidRoleCatalogue
             }
-            for (locale, label) in role.labels {
-                let folded = GroupNameFolding.fold(label)
+            for locale in role.labels.keys.sorted() {
+                let label = role.labels[locale] ?? ""
                 guard GroupLabelLocale.isValid(locale),
                       label == label.trimmingCharacters(in: .whitespacesAndNewlines),
                       label.isEmpty == false,
                       GroupNameRules.length(label) <= Self.maximumLabelLength,
                       GroupNameRules.hasUnprintableInDisplayText(label) == false,
-                      folded.isEmpty == false else {
+                      GroupNameFolding.fold(label).isEmpty == false else {
                     throw GroupDefinitionError.invalidRoleCatalogue
                 }
-                guard labelsSeen[locale, default: []].insert(folded).inserted else {
+                locales.insert(locale)
+                if let base = locale.split(separator: "-").first {
+                    locales.insert(String(base))
+                }
+            }
+        }
+        // nil: a language no role has, shown through the fallback order.
+        let requested: [String?] = [nil] + locales.sorted().map { Optional($0) }
+        for locale in requested {
+            var shown = Set<String>()
+            for role in roles {
+                guard let resolved = LocalizationDefaults.resolveText(values: role.labels, requestedLocale: locale) else {
+                    throw GroupDefinitionError.invalidRoleCatalogue
+                }
+                guard shown.insert(GroupNameFolding.fold(resolved.value)).inserted else {
                     throw GroupDefinitionError.duplicateRoleLabel
                 }
             }

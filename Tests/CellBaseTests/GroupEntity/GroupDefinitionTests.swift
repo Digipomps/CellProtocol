@@ -292,7 +292,9 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             ["id": TestRole.student, "labels": ["nb-NO": "Student"]],
             ["id": TestRole.researcher, "labels": ["en-US": "Student"]],
         ]] as [String: Any]
-        XCTAssertNoThrow(try GroupDefinition.decode(try jsonData(sameLabel)))
+        // Shown through the fallback order, both read "Student" in either
+        // language: uniqueness is on what is shown, not on the raw key.
+        try assertRefused(.duplicateRoleLabel, sameLabel)
         // The group's language is a language tag, or left out.
         for locale in ["", "norsk", "nb_NO", " nb-NO", "nb-NO-", "\u{00E6}\u{00F8}"] {
             var bad = good

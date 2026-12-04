@@ -159,6 +159,8 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let nonce = "nonce"
         static let challenge = "challenge"
         static let approverJSON = "approverJSON"
+        static let locale = "locale"
+        static let shownSummary = "shownSummary"
         // catalogue.propose
         static let roles = "roles"
         static let mode = "mode"
