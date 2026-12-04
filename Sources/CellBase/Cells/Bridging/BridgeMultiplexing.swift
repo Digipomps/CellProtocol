@@ -1271,6 +1271,17 @@ public final class BridgeMultiplexServerSession: BridgeDelegateProtocol, @unchec
         }
     }
 
+    /// A delegate whose open did not publish (session closed, open cancelled or
+    /// the open failed after the factory returned). Its retirement is tracked
+    /// like a closed channel's, and the record is registered before the open's
+    /// pending completion fires, so closeAndJoin, which waits for that
+    /// completion first, also joins this retirement (HD-0530, loopback D245).
+    private func retireUnpublished(_ record: ChannelRecord) async {
+        stateLock.withLock { retiringChannels[ObjectIdentifier(record)] = record }
+        await record.retire()
+        trackRetirement(record)
+    }
+
     /// Started by the channel's own transport (its delegate). Never joins: the
     /// caller may be owned work of the very retirement it starts.
     fileprivate func beginClosingChannel(_ channelID: String, matching transport: ServerChannelTransport) {
@@ -1289,6 +1300,10 @@ public final class BridgeMultiplexServerSession: BridgeDelegateProtocol, @unchec
         }
         for record in records { await record.retirementTask().value }
         for completion in pending { await completion.wait() }
+        // A pending factory that returned after close registered its retirement
+        // before its completion fired; join those too.
+        let late = stateLock.withLock { Array(retiringChannels.values) }
+        for record in late { await record.retirementTask().value }
         for join in joins { await join.value }
         await controlWork.finishStop()
     }
@@ -1432,7 +1447,7 @@ public final class BridgeMultiplexServerSession: BridgeDelegateProtocol, @unchec
                 channels[channelID] = record
                 return true
             }
-            guard inserted else { await record.retire(); return }
+            guard inserted else { await retireUnpublished(record); return }
             let opened = BridgeCommand(cmd: Command.channelOpened.rawValue, identity: identity,
                 payload: nil, cid: command.cid, protocolVersion: protocolVersion, channelID: channelID)
             try await send(JSONEncoder().encode(opened), channelID: channelID, transport: channelTransport)
@@ -1444,7 +1459,7 @@ public final class BridgeMultiplexServerSession: BridgeDelegateProtocol, @unchec
             }
             // A factory may have installed a delegate before failing: retire it
             // before the reservation is released (loopback D245).
-            if let result { await result.retire() }
+            if let result { await retireUnpublished(result) }
             else { channelTransport.beginRetiringDelegate() }
             guard stateLock.withLock({ !closed && !cancelledPendingChannelIDs.contains(channelID) }),
                   !Task.isCancelled, (try? channelSession?.check()) != nil else { return }
