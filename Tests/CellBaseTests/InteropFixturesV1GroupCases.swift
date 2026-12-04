@@ -825,6 +825,10 @@ extension InteropFixturesV1Tests {
             organizationAnchorID: definition.anchor.id, issuerDID: "did:key:interop", sequence: 3,
             issuedAt: definition.sealedAt, revokedCredentialIDs: ["urn:uuid:0000-a1", "urn:uuid:0000-b2"])
         let revoke = list.summary(displayName: display, newlyRevoked: ["urn:uuid:0000-b2", "urn:uuid:0000-a1"])
+        let revokeOne = OrganizationRoleStatusList(
+            organizationAnchorID: definition.anchor.id, issuerDID: "did:key:interop", sequence: 2,
+            issuedAt: definition.sealedAt, revokedCredentialIDs: ["urn:uuid:0000-a1"]
+        ).summary(displayName: display, newlyRevoked: ["urn:uuid:0000-a1"])
         let credentials = ["urn:uuid:0000-a1": GroupSummaryCredential(roleID: TestRole.student, holder: aliceDID)]
         let amend = GovernancePolicyAmendment.summary(replacing: policy, with: next)
         let catalogue = OrganizationSummary(code: .catalogue, args: [
@@ -833,20 +837,24 @@ extension InteropFixturesV1Tests {
         let open = OrganizationSummary(code: .catalogueOpen, args: ["version": .text("3")]).encoded()
         let genesis = OrganizationSummary(code: .statusListGenesis).encoded()
 
-        let items: [(String, String, String, String, GovernancePolicy?, GovernancePolicy?)] = [
-            ("role-issue.nb", "A role with a cohort, in the group's language.", roleIssue, "nb-NO", policy, nil),
-            ("role-issue.en", "The same summary in English: the same fingerprint.", roleIssue, "en-US", policy, nil),
-            ("role-issue.fallback", "A language no label has: the fallback order, and every label reported as a gap.", roleIssue, "de-DE", policy, nil),
-            ("role-unknown", "A role no label names: a placeholder with a fingerprint of the id, and a gap.", unknownRole, "nb-NO", policy, nil),
-            ("member-admit", "A membership: the member role named by its place in the policy, and how the member was admitted.", memberAdmit, "nb-NO", policy, nil),
-            ("role-revoke", "A revocation: one credential the reader knows, one it does not.", revoke, "en-US", policy, nil),
-            ("status-list-genesis", "The empty status list at genesis.", genesis, "nb-NO", nil, nil),
-            ("policy-amend", "An amendment that adds an owner and a moderator and switches template: every change is said.", amend, "nb-NO", policy, next),
-            ("catalogue", "A catalogue proposal, named from the proposed catalogue; a role it does not label gets a placeholder.", catalogue, "nb-NO", nil, nil),
-            ("catalogue-open", "An open catalogue proposal.", open, "en-US", nil, nil),
-            ("unknown", "A summary that is a sentence, not a code: never shown as given.", "Gruppa gir rollen «student» til Alice.", "nb-NO", nil, nil),
+        // (name, description, summary, locale, policy, next policy, now, journal)
+        let items: [(String, String, String, String, GovernancePolicy?, GovernancePolicy?, String?, Bool)] = [
+            ("role-issue.nb", "A role with a cohort, in the group's language.", roleIssue, "nb-NO", policy, nil, nil, false),
+            ("role-issue.en", "The same summary in English: the same fingerprint.", roleIssue, "en-US", policy, nil, nil, false),
+            ("role-issue.fallback", "A language no label has: the fallback order, and every label reported as a gap.", roleIssue, "de-DE", policy, nil, nil, false),
+            ("role-unknown", "A role no label names: a placeholder with a fingerprint of the id, and a gap.", unknownRole, "nb-NO", policy, nil, nil, false),
+            ("member-admit", "A membership: the member role named by its place in the policy, and how the member was admitted.", memberAdmit, "nb-NO", policy, nil, nil, false),
+            ("role-revoke", "A revocation: one credential the reader knows, one it does not.", revoke, "en-US", policy, nil, nil, false),
+            ("status-list-genesis", "The empty status list at genesis.", genesis, "nb-NO", nil, nil, nil, false),
+            ("policy-amend", "An amendment that adds an owner and a moderator and switches template: every change is said.", amend, "nb-NO", policy, next, nil, false),
+            ("catalogue", "A catalogue proposal, named from the proposed catalogue; a role it does not label gets a placeholder.", catalogue, "nb-NO", nil, nil, nil, false),
+            ("catalogue-open", "An open catalogue proposal.", open, "en-US", nil, nil, nil, false),
+            ("unknown", "A summary that is a sentence, not a code: never shown as given.", "Gruppa gir rollen «student» til Alice.", "nb-NO", nil, nil, nil, false),
+            ("role-revoke.one", "A revocation of one credential: said as the role it was, not as a count.", revokeOne, "nb-NO", policy, nil, nil, false),
+            ("policy-amend.today", "The same amendment read on the day the proposed policy gives the roles from: said as today. Nothing signed changes.", amend, "nb-NO", policy, next, "2026-10-02T09:30:00Z", false),
+            ("policy-amend.journal", "The same amendment as a line of the group's journal: names without their identity, no dates, no version line.", amend, "nb-NO", policy, next, nil, true),
         ]
-        for (name, text, summary, locale, current, proposed) in items {
+        for (name, text, summary, locale, current, proposed, now, journal) in items {
             var input: [String: Any] = [
                 "payloadSummary": summary,
                 "locale": locale,
@@ -857,6 +865,8 @@ extension InteropFixturesV1Tests {
             ]
             if let current { input["policy"] = try JSONSerialization.jsonObject(with: try current.canonicalPayloadData()) }
             if let proposed { input["nextPolicy"] = try JSONSerialization.jsonObject(with: try proposed.canonicalPayloadData()) }
+            if let now { input["now"] = now }
+            if journal { input["journal"] = true }
             let data = try groupJSON(input)
             cases.append(groupCase("group.summary-text.\(name)", type: "GroupSummaryText", description: text,
                 encoded: data, canonical: try groupSummaryTextCanonical(data), verdict: "valid",
@@ -916,7 +926,9 @@ extension InteropFixturesV1Tests {
             names: input["names"] as? [String: String] ?? [:],
             credentials: credentials,
             timeZoneID: timeZoneID,
-            previousCatalogue: try decoded(GroupRoleCatalogue.self, input["previousCatalogue"]))
+            previousCatalogue: try decoded(GroupRoleCatalogue.self, input["previousCatalogue"]),
+            now: input["now"] as? String,
+            journal: input["journal"] as? Bool ?? false)
         let shown = GroupLabels.shipped.render(summary, context: context)
         let output: [String: Any] = [
             "code": shown.code.map { $0 as Any } ?? NSNull(),

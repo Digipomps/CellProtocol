@@ -274,10 +274,16 @@ public struct GroupLabels: Sendable {
     }
 
     /// An identity as named in `names`, or by the last four characters of
-    /// its id.
-    func identityName(_ id: String, names: [String: String], locale: String, gaps: inout [GroupLabelGap]) -> String {
-        if let name = names[id], name.isEmpty == false { return name }
-        return sentence("identity.short", ["suffix": String(id.suffix(4))], locale: locale, gaps: &gaps)
+    /// its id. With `withSuffix`, a named identity is said with the last four
+    /// characters of its id too, so an approver knows which identity it is.
+    func identityName(
+        _ id: String, names: [String: String], locale: String, withSuffix: Bool = false, gaps: inout [GroupLabelGap]
+    ) -> String {
+        let suffix = String(id.suffix(4))
+        if let name = names[id], name.isEmpty == false {
+            return withSuffix ? sentence("identity.named", ["name": name, "suffix": suffix], locale: locale, gaps: &gaps) : name
+        }
+        return sentence("identity.short", ["suffix": suffix], locale: locale, gaps: &gaps)
     }
 
     /// An ISO 8601 time as a date in the label pattern of `locale`, in
@@ -326,6 +332,13 @@ public struct GroupSummaryContext: Sendable {
     public var credentials: [String: GroupSummaryCredential]
     /// Dates are shown in this time zone.
     public var timeZoneID: String
+    /// When it is shown (ISO 8601), so that a date that is today is said
+    /// as today. Nil: every date is said as a date.
+    public var now: String?
+    /// For a line in the group's journal rather than for an approver: names
+    /// without their identity suffix, no dates on what an amendment grants,
+    /// and no line saying which version becomes which.
+    public var journal: Bool
 
     public init(
         locale: String,
@@ -335,7 +348,9 @@ public struct GroupSummaryContext: Sendable {
         names: [String: String] = [:],
         credentials: [String: GroupSummaryCredential] = [:],
         timeZoneID: String = "UTC",
-        previousCatalogue: GroupRoleCatalogue? = nil
+        previousCatalogue: GroupRoleCatalogue? = nil,
+        now: String? = nil,
+        journal: Bool = false
     ) {
         self.locale = locale
         self.catalogue = catalogue
@@ -345,6 +360,8 @@ public struct GroupSummaryContext: Sendable {
         self.names = names
         self.credentials = credentials
         self.timeZoneID = timeZoneID
+        self.now = now
+        self.journal = journal
     }
 }
 
@@ -380,7 +397,7 @@ extension GroupLabels {
             return found.text
         }
         func name(_ id: String) -> String {
-            identityName(id, names: context.names, locale: locale, gaps: &gaps)
+            identityName(id, names: context.names, locale: locale, withSuffix: context.journal == false, gaps: &gaps)
         }
         func say(_ key: String, _ values: [String: String]) {
             parts.append(sentence(key, values, locale: locale, gaps: &gaps))
@@ -419,7 +436,8 @@ extension GroupLabels {
                 }
                 return sentence("credential.short", ["suffix": String(id.suffix(4))], locale: locale, gaps: &gaps)
             }
-            say("summary.role-revoke", [
+            // One credential is said as the role it was; more as a count.
+            say(summary.text("count") == "1" ? "summary.role-revoke-one" : "summary.role-revoke", [
                 "group": summary.text("group") ?? "?",
                 "count": summary.text("count") ?? "?",
                 "credentials": credentials.joined(separator: separator),
@@ -428,8 +446,11 @@ extension GroupLabels {
         case .statusListGenesis?:
             say("summary.status-list-genesis", [:])
         case .policyAmend?:
-            renderAmendment(summary!, context: context, separator: separator, role: role, name: name, say: say,
-                            note: { gaps.append($0) })
+            let date = { (iso: String) -> String in
+                self.date(iso, timeZoneID: context.timeZoneID, locale: locale, gaps: &gaps)
+            }
+            renderAmendment(summary!, context: context, separator: separator, role: role, name: name, date: date,
+                            say: say, note: { gaps.append($0) })
         case .catalogue?:
             let summary = summary!
             say("summary.catalogue", [
@@ -477,12 +498,12 @@ extension GroupLabels {
         separator: String,
         role: (String, GovernancePolicy?) -> String,
         name: (String) -> String,
+        date: (String) -> String,
         say: (String, [String: String]) -> Void,
         note: (GroupLabelGap) -> Void
     ) {
         let locale = context.locale
         let after = context.nextPolicy ?? context.policy
-        say("summary.policy-amend", ["from": summary.text("from") ?? "?", "to": summary.text("to") ?? "?"])
         // "<roleID> <uuid>" pairs, said once per role, in role id order.
         func byRole(_ pairs: [String]) -> [(role: String, ids: [String])] {
             var out: [(role: String, ids: [String])] = []
@@ -497,15 +518,33 @@ extension GroupLabels {
             }
             return out
         }
+        // Who gets a role is said first, with the day the proposed policy
+        // gives it from when all of them get it from the same day, and that
+        // day as today when it is the day the summary is shown.
+        let today = context.now.map(date)
         for (roleID, ids) in byRole(summary.list("granted")) {
-            say("summary.policy.role-granted", [
-                "names": ids.map(name).joined(separator: separator), "role": role(roleID, after),
-            ])
+            var values = ["names": ids.map(name).joined(separator: separator), "role": role(roleID, after)]
+            var key = "summary.policy.role-granted"
+            let days = Set(ids.map { id in
+                context.nextPolicy?.members.first { $0.identity.uuid == id }.map { date($0.validFrom) }
+            })
+            if context.journal == false, days.count == 1, let day = days.first ?? nil {
+                if day == today {
+                    key = "summary.policy.role-granted-today"
+                } else {
+                    key = "summary.policy.role-granted-from"
+                    values["date"] = day
+                }
+            }
+            say(key, values)
         }
         for (roleID, ids) in byRole(summary.list("withdrawn")) {
             say("summary.policy.role-withdrawn", [
                 "names": ids.map(name).joined(separator: separator), "role": role(roleID, context.policy),
             ])
+        }
+        if context.journal == false {
+            say("summary.policy-amend", ["from": summary.text("from") ?? "?", "to": summary.text("to") ?? "?"])
         }
         let changed = summary.list("membersChanged")
         if changed.isEmpty == false {
