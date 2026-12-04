@@ -439,6 +439,44 @@ final class GroupStatusMirrorTests: GroupHostStartTestCase {
         XCTAssertEqual(freshCheck.decision, .valid)
     }
 
+    /// test.ge.status-offline: a role check asks the node's own mirror and
+    /// nothing else. The only way to the group is the mirror's fetch; it is
+    /// counted, and it fails if it is ever called again. Fifty checks while
+    /// the mirror is fresh, and fifty after the window, make no call: the
+    /// first are valid, the rest fail closed as `unknown` (never `revoked`
+    /// or a missing role), and the count stays at the one refresh.
+    func testARoleCheckMakesNoCallToTheGroup() async throws {
+        let stage = try await startStage()
+        let ada = try await identity("student:ada")
+        let credentialID = try await issueRoleThroughTheGroup(
+            stage, to: ada, validUntil: GroupCredentialStatusCheckTests.farValidUntil)
+        let credential = try await credential(credentialID, of: stage, heldBy: ada)
+        let served = ServedAnswer(try await answer(stage))
+        let calls = FetchCount()
+        let relying = CredentialStatusRegistry()
+        let mirror = try GroupStatusMirror(
+            trusting: try await trusted(stage), registry: relying, markStore: relyingStore, clock: nodeClock,
+            fetch: {
+                calls.increment()
+                return served.answer
+            })
+        try await mirror.refresh()
+        XCTAssertEqual(calls.value, 1)
+
+        for _ in 0..<50 {
+            let check = try await roleCheck(credential, of: stage, on: relying)
+            XCTAssertEqual(check.decision, .valid)
+        }
+        XCTAssertEqual(calls.value, 1, "a check while the mirror is fresh called the group")
+
+        clock.now = clock.now.addingTimeInterval(CredentialStatusRegistry.defaultMaximumAge + 1)
+        for _ in 0..<50 {
+            let check = try await roleCheck(credential, of: stage, on: relying)
+            XCTAssertEqual(check.decision, .unknown, "a stale mirror fails closed with its own reason")
+        }
+        XCTAssertEqual(calls.value, 1, "a check on a stale mirror called the group")
+    }
+
     func testAReplayedAnswerGoesStaleAndDoesNotHideARevocation() async throws {
         let stage = try await startStage()
         let ada = try await identity("student:ada")
@@ -681,4 +719,11 @@ private final class ReachableFlag: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return value }
         set { lock.lock(); value = newValue; lock.unlock() }
     }
+}
+
+private final class FetchCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.lock(); count += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
