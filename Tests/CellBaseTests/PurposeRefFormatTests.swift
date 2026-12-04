@@ -208,9 +208,10 @@ final class PurposeRefFormatTests: XCTestCase {
         ]
         for cell in cells {
             let descriptor = try await cell.entityAtlasDescriptor(requester: owner)
-            XCTAssertFalse(descriptor.purposeRefs.isEmpty, descriptor.title)
+            let name = descriptor.title ?? String(describing: type(of: cell))
+            XCTAssertFalse(descriptor.purposeRefs.isEmpty, name)
             for ref in descriptor.purposeRefs {
-                XCTAssertNil(PurposeRefFormat.validate(ref), "\(descriptor.title): \(ref)")
+                XCTAssertNil(PurposeRefFormat.validate(ref), "\(name): \(ref)")
             }
         }
     }
