@@ -129,18 +129,18 @@ extension GroupEntityCellTests {
         var actions = Set<String>()
         var reads = Set<String>()
         var perFile: [String: Set<String>] = [:]
-        for file in ["gruppe.v1.json", "gi-rolle.v1.json"] {
+        for file in ["gruppe.v2.json", "gi-rolle.v2.json"] {
             var found = Set<String>()
             keypaths(in: try skeleton(file), actions: &found, reads: &reads)
             perFile[file] = found
             actions.formUnion(found)
         }
         // The walk found what the approved skeletons hold, no less.
-        XCTAssertEqual(perFile["gruppe.v1.json"], [
+        XCTAssertEqual(perFile["gruppe.v2.json"], [
             "group.proposal.approve", "group.proposal.reject", "group.owner.propose",
             "group.agreement.propose", "group.role.revoke", "group.role.new",
         ])
-        XCTAssertEqual(perFile["gi-rolle.v1.json"], [
+        XCTAssertEqual(perFile["gi-rolle.v2.json"], [
             "group.newRole.recipient.set", "group.newRole.validUntil.set",
             "group.newRole.submit", "group.newRole.cancel",
         ])
