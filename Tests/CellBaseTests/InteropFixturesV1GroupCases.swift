@@ -852,6 +852,7 @@ extension InteropFixturesV1Tests {
             ("unknown", "A summary that is a sentence, not a code: never shown as given.", "Gruppa gir rollen «student» til Alice.", "nb-NO", nil, nil, nil, false),
             ("role-revoke.one", "A revocation of one credential: said as the role it was, not as a count.", revokeOne, "nb-NO", policy, nil, nil, false),
             ("policy-amend.today", "The same amendment read on the day the proposed policy gives the roles from: said as today. Nothing signed changes.", amend, "nb-NO", policy, next, "2026-10-02T09:30:00Z", false),
+            ("policy-amend.after", "The same amendment read days after it was proposed: nobody gets a role before it is signed, so the day the proposed policy gives (its validFrom, already past) is said as today. Nothing signed changes.", amend, "nb-NO", policy, next, "2026-10-05T09:30:00Z", false),
             ("policy-amend.journal", "The same amendment as a line of the group's journal: names without their identity, no dates, no version line.", amend, "nb-NO", policy, next, nil, true),
         ]
         for (name, text, summary, locale, current, proposed, now, journal) in items {

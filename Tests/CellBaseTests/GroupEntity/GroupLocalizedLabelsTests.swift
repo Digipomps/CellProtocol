@@ -324,7 +324,10 @@ final class GroupLocalizedLabelsTests: GroupEntityCellTestCase {
         XCTAssertEqual(summary.list("membersChanged"), [mona.uuid])
         let shown = labels.render(summary.encoded(), context: GroupSummaryContext(
             locale: "nb-NO", catalogue: catalogue, policy: current, nextPolicy: next, names: [mona.uuid: "Mona"]))
-        XCTAssertTrue(shown.text.contains("Vilkårene for Mona (identitet …00F1) endres."), shown.text)
+        // Named by the suffix of the key the policy in force has for her.
+        let suffix = GroupLabels.identitySuffix(of: mona)
+        XCTAssertNotEqual(suffix, "00F1")
+        XCTAssertTrue(shown.text.contains("Vilkårene for Mona (identitet …\(suffix)) endres."), shown.text)
     }
 
     // MARK: Hashes
@@ -374,14 +377,28 @@ final class GroupLocalizedLabelsTests: GroupEntityCellTestCase {
         XCTAssertEqual(summary.list("withdrawn"), [])
         let shown = labels.render(summary.encoded(), context: GroupSummaryContext(
             locale: "nb-NO", catalogue: catalogue, policy: current, nextPolicy: next, names: [moderator.uuid: "Mona"]))
+        // Mona is named by the suffix of her key's did:key, not of her uuid:
+        // the suffix a role summary, which names a holder by DID, shows too.
+        let mona = GroupLabels.identitySuffix(of: moderator)
+        XCTAssertEqual(mona, String(try IdentityLinkProtocolService.identity(from: moderator).did().suffix(4)))
+        XCTAssertNotEqual(mona, "00F1")
         // Who gets a role first, from the day the proposed policy says,
         // then which version becomes which.
-        XCTAssertEqual(shown.text, "Mona (identitet …00F1) får rollen «Moderator» fra 01.12.2026. Policy v1 blir v2.")
+        XCTAssertEqual(shown.text, "Mona (identitet …\(mona)) får rollen «Moderator» fra 01.12.2026. Policy v1 blir v2.")
         let today = labels.render(summary.encoded(), context: GroupSummaryContext(
             locale: "nb-NO", catalogue: catalogue, policy: current, nextPolicy: next, names: [moderator.uuid: "Mona"],
             now: "2026-12-01T15:00:00Z"))
-        XCTAssertEqual(today.text, "Mona (identitet …00F1) får rollen «Moderator» fra i dag. Policy v1 blir v2.")
+        XCTAssertEqual(today.text, "Mona (identitet …\(mona)) får rollen «Moderator» fra i dag. Policy v1 blir v2.")
         XCTAssertEqual(today.fingerprint, shown.fingerprint, "the day it is read changes nothing signed")
+        // Read days after it was proposed: nobody gets a role before the
+        // vault signs it, so a validFrom already past is not said as that
+        // day, but as the day it is read (the later of the two).
+        let later = labels.render(summary.encoded(), context: GroupSummaryContext(
+            locale: "nb-NO", catalogue: catalogue, policy: current, nextPolicy: next, names: [moderator.uuid: "Mona"],
+            timeZoneID: "Europe/Oslo", now: "2026-12-03T08:11:00Z"))
+        XCTAssertEqual(later.text, "Mona (identitet …\(mona)) får rollen «Moderator» fra i dag. Policy v1 blir v2.")
+        XCTAssertFalse(later.text.contains("01.12.2026"), later.text)
+        XCTAssertEqual(later.fingerprint, shown.fingerprint)
         let journal = labels.render(summary.encoded(), context: GroupSummaryContext(
             locale: "nb-NO", catalogue: catalogue, policy: current, nextPolicy: next, names: [moderator.uuid: "Mona"],
             journal: true))
@@ -407,7 +424,8 @@ final class GroupLocalizedLabelsTests: GroupEntityCellTestCase {
         XCTAssertFalse(all.list("actions").isEmpty)
         let english = labels.render(all.encoded(), context: GroupSummaryContext(
             locale: "en-US", catalogue: catalogue, policy: plain, nextPolicy: wider, names: [moderator.uuid: "Mona"]))
-        for part in ["Policy v1 becomes v2.", "Mona (identity …00F1) gets the role “Owner” from 2026-12-01.",
+        for part in ["Policy v1 becomes v2.",
+                     "Mona (identity …\(GroupLabels.identitySuffix(of: moderator))) gets the role “Owner” from 2026-12-01.",
                      "Adds a rule for admitting members.",
                      "The member role becomes “Member”.", "Ownership agreement: Everything needs two owners."] {
             XCTAssertTrue(english.text.contains(part), "\(part) not in \(english.text)")
@@ -494,11 +512,12 @@ final class GroupLocalizedLabelsTests: GroupEntityCellTestCase {
         guard case .string(let text)? = norwegian["text"] else { return XCTFail("no text") }
         // Sara is named with her identity, from the day the proposed
         // policy says: today.
-        XCTAssertTrue(text.contains("Sara (identitet …\(sara.uuid.suffix(4))) får rollen «Eier» fra i dag."), text)
+        let saraSuffix = GroupLabels.identitySuffix(of: try descriptor(sara))
+        XCTAssertTrue(text.contains("Sara (identitet …\(saraSuffix)) får rollen «Eier» fra i dag."), text)
         XCTAssertEqual(norwegian["fingerprint"], .string(GroupLabels.fingerprint(amend.proposal.payloadSummary)))
         let english = try await shownSummary(amend.proposalID, as: petter, in: stage.group, locale: "en-US")
         guard case .string(let englishText)? = english["text"] else { return XCTFail("no text") }
-        XCTAssertTrue(englishText.contains("Sara (identity …\(sara.uuid.suffix(4))) gets the role “Owner” from today."), englishText)
+        XCTAssertTrue(englishText.contains("Sara (identity …\(saraSuffix)) gets the role “Owner” from today."), englishText)
         XCTAssertEqual(english["gaps"], .list([]))
         // What the state shows for the proposal is the same text.
         let state = try await groupState(stage.group, as: kjetil)
