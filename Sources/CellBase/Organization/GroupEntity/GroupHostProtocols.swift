@@ -81,6 +81,9 @@ public protocol GroupRecipientResolving: Sendable {
     /// resolver leaves the default, which is true.
     var isAvailable: Bool { get }
 
+    /// The recipient's public descriptor, and a label for the host's own
+    /// use. The group names the recipient by the descriptor's display name
+    /// only, never by the label, and words one without a name itself.
     func resolve(
         reference: String,
         requester: Identity

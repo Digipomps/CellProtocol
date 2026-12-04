@@ -203,7 +203,7 @@ extension GroupEntityCellTests {
         let stage = try await makeGroupStage(founderNames: ["kjetil", "petter"])
         let group = stage.group
         let (kjetil, petter) = (stage.founders[0], stage.founders[1])
-        let olaShown = "Ola Student (identitet …\(ola.uuid.suffix(4))), har akseptert invitasjonen"
+        let olaShown = "Ola Student (identitet …\(GroupLabels.identitySuffix(of: try descriptor(ola)))), har akseptert invitasjonen"
 
         // A new draft is empty and offers the group's roles.
         let empty = try await setDraft(GroupEntityContract.roleNew, .object([:]), in: group, as: kjetil)
@@ -759,13 +759,22 @@ extension GroupEntityCellTests {
             return XCTFail("no summary")
         }
         XCTAssertTrue(summary.hasPrefix(
-            "Sammendraget hvelvet har laget, vist på norsk: Petter Nielsen (identitet …\(petter.uuid.suffix(4))) får rollen «Eier» fra i dag. Policy v1 blir v2."
+            "Sammendraget hvelvet har laget, vist på norsk: Petter Nielsen (identitet …\(GroupLabels.identitySuffix(of: try descriptor(petter)))) får rollen «Eier» fra i dag. Policy v1 blir v2."
         ), summary)
         XCTAssertEqual(texts(state[GroupState.journal], "what").last, "Forslag: Legg til Petter Nielsen som eier (policy v2)")
 
         // Approved the next day: that is when policy v2 and Petter start.
         clock.now = clock.now.addingTimeInterval(20 * 60 * 60)
         let approvedAt = clock.now
+        // Read the next day, the card still says Petter gets the role from
+        // today, not from the day it was proposed: nobody gets a role
+        // before it is signed, and «eier siden» will say the day it is.
+        state = try await groupState(group, as: kjetil)
+        guard case .string(let nextDay)? = rows(state[GroupState.proposals]).first?["summary"] else {
+            return XCTFail("no summary the next day")
+        }
+        XCTAssertTrue(nextDay.contains("får rollen «Eier» fra i dag."), nextDay)
+        XCTAssertFalse(nextDay.contains(day(proposedAt, "dd.MM.yyyy")), nextDay)
         let signed = try await decide(addPetter, in: group, as: kjetil)
         XCTAssertEqual(signed[Proposal.status], .string("signed"))
         let admitted = await admit(petter, to: group)
@@ -841,5 +850,126 @@ extension GroupEntityCellTests {
         // Nobody else's role is in a holder's state.
         XCTAssertFalse(try canonicalJSON(ValueType.object(saraSees)).contains("Ola"))
     }
-}
 
+    // MARK: One identity, one suffix; names only from what was decided (#g3-rettinger review)
+
+    /// The suffix after «identitet …» in `text`.
+    private func suffixes(in text: String) -> [String] {
+        var found: [String] = []
+        var rest = Substring(text)
+        while let range = rest.range(of: "identitet …") {
+            found.append(String(rest[range.upperBound...].prefix(4)))
+            rest = rest[range.upperBound...]
+        }
+        return found
+    }
+
+    func testTheRecipientLineAndThePendingSummaryShowTheSameIdentitySuffix() async throws {
+        let ola = await identity("student:ola", displayName: "Ola Student")
+        recipientResolver = StubRecipientResolver(table: ["K7QX-2M": try descriptor(ola)], accepted: ["K7QX-2M": true])
+        let stage = try await makeGroupStage(founderNames: ["kjetil", "petter"])
+        let (group, kjetil, petter) = (stage.group, stage.founders[0], stage.founders[1])
+        let draft = try await setDraft(GroupEntityContract.newRoleRecipientSet, .string("K7QX-2M"), in: group, as: kjetil)
+        _ = try await setDraft(GroupEntityContract.newRoleRoleSet, .string(TestRole.student), in: group, as: kjetil)
+        _ = try await setDraft(GroupEntityContract.newRoleValidUntilSet, .string("30.06.2027"), in: group, as: kjetil)
+        guard case .string(let line)? = draft[DraftField.recipientResolved] else {
+            return XCTFail("no recipient line: \(draft)")
+        }
+        let onTheForm = suffixes(in: line)
+        XCTAssertEqual(onTheForm.count, 1, line)
+        let submitted = try created(
+            try await group.set(keypath: GroupEntityContract.newRoleSubmit, value: .object([:]), requester: kjetil))
+        // What the other owner reads on the card, and in the challenge they
+        // answer, names Ola by the suffix the form showed.
+        let state = try await groupState(group, as: petter)
+        let row = try XCTUnwrap(rows(state[GroupState.proposals]).first { $0["id"] == .string(submitted.proposalID) })
+        guard case .string(let card)? = row["summary"] else { return XCTFail("no summary") }
+        XCTAssertTrue(card.contains("Ola Student (identitet …\(onTheForm[0]))"), card)
+        XCTAssertEqual(suffixes(in: card), onTheForm, card)
+        // It is the suffix of the key the vault signs the role for: the
+        // last four characters of the holder's did:key, not of the uuid.
+        let did = try IdentityLinkProtocolService.identity(from: try descriptor(ola)).did()
+        XCTAssertEqual(OrganizationSummary.decode(submitted.proposal.payloadSummary)?.text("holder"), did)
+        XCTAssertEqual(onTheForm, [String(did.suffix(4))])
+        XCTAssertNotEqual(onTheForm, [String(ola.uuid.suffix(4))])
+        // Once it is signed, the role row, the owner rows and the journal
+        // use the same key: no line shows another suffix for Ola.
+        _ = try await decide(submitted, in: group, as: kjetil)
+        let after = try await groupState(group, as: kjetil)
+        XCTAssertEqual(texts(after[GroupState.roles], "holder"), ["Ola Student"])
+        for text in texts(after[GroupState.journal], "what") + texts(after[GroupState.roles], "holder") {
+            XCTAssertFalse(text.contains("did:"), text)
+        }
+    }
+
+    func testANameFromAProposalTheOwnersTurnedDownNamesNobody() async throws {
+        let stage = try await makeGroupStage(founderNames: ["kjetil", "petter"])
+        let (group, kjetil, petter) = (stage.group, stage.founders[0], stage.founders[1])
+        let holder = await identity("member:x", displayName: "Xenia")
+        // Kjetil types a name of his own choosing for X's key.
+        var typed = try descriptor(holder)
+        typed.displayName = "Kjetil Hansen"
+        var payload = try roleRequest(subject: holder, role: TestRole.researcher, cohort: "MasterHAVEN26")
+        payload[Proposal.subject] = descriptorObject(typed)
+        let wrong = try await createProposal(payload, in: group, as: kjetil)
+        // The card names X as proposed, so the approver sees what is asked.
+        var state = try await groupState(group, as: petter)
+        guard case .string(let card)? = rows(state[GroupState.proposals]).first?["summary"] else {
+            return XCTFail("no summary")
+        }
+        XCTAssertTrue(card.contains("Kjetil Hansen (identitet …\(GroupLabels.identitySuffix(of: typed)))"), card)
+        let rejected = try await decide(wrong, in: group, as: petter, .reject)
+        XCTAssertEqual(rejected[Proposal.status], .string("rejected"))
+        // The rejected line says which role for whom it was, as proposed.
+        state = try await groupState(group, as: kjetil)
+        let rejectedLine = try XCTUnwrap(texts(state[GroupState.journal], "what").first { $0.hasPrefix("Avvist av ") })
+        XCTAssertTrue(rejectedLine.contains("«Forsker»"), rejectedLine)
+        XCTAssertNotEqual(rejectedLine, "Avvist av petter: Gi rolle")
+
+        // Later X gets a role through a descriptor without a name: X is
+        // shown by the suffix of their key, never by the name the others
+        // turned down.
+        var nameless = try descriptor(holder)
+        nameless.displayName = nil
+        payload[Proposal.subject] = descriptorObject(nameless)
+        payload[Proposal.role] = .string(TestRole.student)
+        let right = try await createProposal(payload, in: group, as: kjetil)
+        state = try await groupState(group, as: petter)
+        guard case .string(let second)? = rows(state[GroupState.proposals]).first?["summary"] else {
+            return XCTFail("no summary")
+        }
+        XCTAssertFalse(second.contains("Kjetil Hansen"), second)
+        _ = try await decide(right, in: group, as: kjetil)
+        state = try await groupState(group, as: kjetil)
+        let shortX = "identitet …\(GroupLabels.identitySuffix(of: nameless))"
+        XCTAssertEqual(texts(state[GroupState.roles], "holder"), [shortX])
+        let journal = texts(state[GroupState.journal], "what")
+        XCTAssertTrue(journal.contains { $0.hasPrefix("Rollen «Student» gitt til \(shortX)") }, "\(journal)")
+        XCTAssertEqual(journal.filter { $0.contains("Kjetil Hansen") }, [rejectedLine], "\(journal)")
+    }
+
+    func testARecipientWithoutANameIsShownByTheirSuffixNotTheHostsLabel() async throws {
+        let nameless = await identity("student:nameless", displayName: " ")
+        var found = try descriptor(nameless)
+        found.displayName = nil
+        // A host that labels a recipient without a name with words of its own.
+        struct LabellingResolver: GroupRecipientResolving {
+            var descriptor: IdentityPublicKeyDescriptor
+            func resolve(reference: String, requester: Identity) async -> (descriptor: IdentityPublicKeyDescriptor, label: String)? {
+                reference == "N0NA-ME" ? (descriptor, "Uten navn") : nil
+            }
+            func invitationAccepted(reference: String, requester: Identity) async -> Bool? { nil }
+        }
+        recipientResolver = LabellingResolver(descriptor: found)
+        let stage = try await makeGroupStage(founderNames: ["kjetil"])
+        let (group, kjetil) = (stage.group, stage.founder)
+        let suffix = GroupLabels.identitySuffix(of: found)
+        var draft = try await setDraft(GroupEntityContract.newRoleRecipientSet, .string("N0NA-ME"), in: group, as: kjetil)
+        XCTAssertEqual(draft[DraftField.recipientResolved], .string("identitet …\(suffix)"))
+        _ = try await setDraft(GroupEntityContract.newRoleRoleSet, .string(TestRole.student), in: group, as: kjetil)
+        draft = try await setDraft(GroupEntityContract.newRoleValidUntilSet, .string("30.06.2027"), in: group, as: kjetil)
+        guard case .string(let preview)? = draft[DraftField.preview] else { return XCTFail("no preview") }
+        XCTAssertTrue(preview.hasPrefix("Informasjonssystemer bekrefter at identitet …\(suffix) har rollen «Student»"), preview)
+        XCTAssertFalse(try canonicalJSON(ValueType.object(draft)).contains("Uten navn"))
+    }
+}

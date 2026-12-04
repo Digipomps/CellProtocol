@@ -449,7 +449,7 @@ extension GroupEntityCell {
             ? ledger.policy.amendmentRuleID
             : Self.rules(for: proposal.actionClass, in: ledger.policy).first?.ruleID
         let summary = summaryText(proposal.payloadSummary, payloadJSON: payloadJSON, proposal: proposal,
-                                  ledger: ledger, bound: bound)
+                                  ledger: ledger, bound: bound, own: recipient)
         return .object(GroupEntitySchema.object {
             $0[ProposalField.proposalID] = .string(proposal.proposalID)
             $0[ProposalField.proposalHash] = .string(proposalHash.base64EncodedString())
@@ -717,6 +717,13 @@ extension GroupEntityCell {
     /// the host's resolver found the recipient, their name and their key's
     /// DID. Whether they accepted the invitation is said only when the
     /// resolver knows.
+    ///
+    /// The name is the display name of the descriptor the resolver found,
+    /// the one the proposal keeps and its summary is named from; the
+    /// resolver's own label is not a name (a host may put a placeholder of
+    /// its own there). A recipient without one is said by their identity
+    /// suffix alone, in the group's words. The suffix is the one the
+    /// approver is shown: the last four characters of the key's did:key.
     static func resolvedRecipient(
         _ reference: String, requester: Identity, bound: Bound
     ) async -> (text: String, label: String, did: String?) {
@@ -727,13 +734,18 @@ extension GroupEntityCell {
         guard let resolved = await recipients.resolve(reference: reference, requester: requester) else {
             return (bound.messages.sentence(.recipientNotFound), "", nil)
         }
-        let accepted = await recipients.invitationAccepted(reference: reference, requester: requester)
-        let text = bound.messages.sentence(accepted == true ? .recipientResolvedAccepted : .recipientResolved, [
-            "label": resolved.label,
-            "suffix": String(resolved.descriptor.uuid.suffix(4)),
-        ])
-        let did = try? IdentityLinkProtocolService.identity(from: resolved.descriptor).did()
-        return (text, resolved.label, did)
+        let accepted = await recipients.invitationAccepted(reference: reference, requester: requester) == true
+        let name = resolved.descriptor.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let suffix = GroupLabels.identitySuffix(of: resolved.descriptor)
+        let text: String
+        if name.isEmpty {
+            text = bound.messages.sentence(
+                accepted ? .recipientResolvedUnnamedAccepted : .recipientResolvedUnnamed, ["suffix": suffix])
+        } else {
+            text = bound.messages.sentence(
+                accepted ? .recipientResolvedAccepted : .recipientResolved, ["label": name, "suffix": suffix])
+        }
+        return (text, name, GroupLabels.did(of: resolved.descriptor))
     }
 
     /// "Valid until" as the vault takes it. ISO 8601 is passed on as typed;
@@ -826,11 +838,18 @@ extension GroupEntityCell {
         var previewCode: GroupMessageCode?
         var previewFingerprint: String?
         if draft.recipient.isEmpty == false, let role = draft.role, let until = Self.validUntilISO(draft.validUntil, bound: bound) {
-            // The recipient by name when the resolver found them; the line
-            // above the preview says which identity that is.
-            let who = draft.recipientLabel.isEmpty
-                ? (draft.recipientResolved.isEmpty ? draft.recipient : draft.recipientResolved)
-                : draft.recipientLabel
+            // The recipient by name when the resolver found them and their
+            // descriptor has one, the line above the preview saying which
+            // identity that is; one without a name by their identity suffix;
+            // one the resolver did not find as the owner typed them.
+            let who: String
+            if draft.recipientLabel.isEmpty == false {
+                who = draft.recipientLabel
+            } else if let did = draft.recipientDID {
+                who = Self.shortIdentity(did, messages)
+            } else {
+                who = draft.recipient
+            }
             var values = [
                 "group": bound.definition.displayName,
                 "who": who,
@@ -952,7 +971,8 @@ extension GroupEntityCell {
         // What the approver reads before answering: the group's own
         // rendering, with the same context as its state and log use.
         let shown = summaryText(record.proposal.payloadSummary, payloadJSON: record.payloadJSON,
-                                proposal: record.proposal, ledger: ledger, bound: bound, locale: locale)
+                                proposal: record.proposal, ledger: ledger, bound: bound, locale: locale,
+                                own: record.recipient)
         return .object(GroupEntitySchema.object {
             $0[ProposalField.proposalID] = .string(proposalID)
             $0[ProposalField.proposalHash] = .string(proposalHash.base64EncodedString())

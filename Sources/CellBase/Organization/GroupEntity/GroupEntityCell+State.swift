@@ -54,12 +54,13 @@ extension GroupEntityCell {
         nextPolicy: GovernancePolicy? = nil,
         previousCatalogue: GroupRoleCatalogue? = nil,
         locale: String? = nil,
-        journal: Bool = false
+        journal: Bool = false,
+        own: IdentityPublicKeyDescriptor? = nil
     ) -> GroupSummaryContext {
         var names: [String: String] = [:]
         var credentials: [String: GroupSummaryCredential] = [:]
         if let ledger {
-            names = knownNames(ledger, nextPolicy: nextPolicy)
+            names = knownNames(ledger, nextPolicy: nextPolicy, own: own)
             for credential in ledger.credentials {
                 let subject = credential.credentialSubject
                 if case .string(let role)? = subject[OrganizationRoleCredential.Field.role],
@@ -82,35 +83,57 @@ extension GroupEntityCell {
         )
     }
 
-    /// The names the group has for identities, by uuid and by DID: its
-    /// owners and members as the policy in force (and `nextPolicy`) names
-    /// them, then each role's recipient as the owner who proposed the role
-    /// was told it (the host's directory, or the descriptor the owner gave).
-    /// No name is made up: an identity the group has no name for is not in
-    /// it, and is shown by the last four characters of its id.
-    func knownNames(_ ledger: Ledger, nextPolicy: GovernancePolicy? = nil) -> [String: String] {
+    /// The names the group has for identities, by uuid and by DID. Only
+    /// what the owners decided names anyone: the members of the policy in
+    /// force (and `nextPolicy`), then each recipient of a role the vault
+    /// signed, as the descriptor of that signed proposal named them. A
+    /// proposal that was rejected, expired, failed or still waits names
+    /// nobody, so a name one owner typed into a proposal the others turned
+    /// down is never shown for that identity. The one exception is `own`:
+    /// the recipient of the proposal being shown, so its own summary says
+    /// who it names; anything the group decided overrides it.
+    ///
+    /// Later decisions override earlier ones, and the policy overrides a
+    /// role's recipient. No name is made up: an identity the group has no
+    /// name for is not in it, and is shown by its suffix.
+    func knownNames(
+        _ ledger: Ledger, nextPolicy: GovernancePolicy? = nil, own: IdentityPublicKeyDescriptor? = nil
+    ) -> [String: String] {
         var names: [String: String] = [:]
-        func add(_ descriptor: IdentityPublicKeyDescriptor) {
+        func set(_ descriptor: IdentityPublicKeyDescriptor) {
             guard let name = descriptor.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
                   name.isEmpty == false else {
                 return
             }
-            if names[descriptor.uuid] == nil {
-                names[descriptor.uuid] = name
-            }
-            if let did = try? IdentityLinkProtocolService.identity(from: descriptor).did(), names[did] == nil {
+            names[descriptor.uuid] = name
+            if let did = GroupLabels.did(of: descriptor) {
                 names[did] = name
             }
         }
-        for policy in [ledger.policy, nextPolicy].compactMap({ $0 }) {
-            policy.members.forEach { add($0.identity) }
+        if let own {
+            set(own)
         }
-        for record in read({ $0.log.records }) {
+        for record in read({ $0.log.records }) where record.status == .signed {
             if let recipient = record.recipient {
-                add(recipient)
+                set(recipient)
             }
         }
+        // The policy in force last, so that it decides over a proposed one.
+        for policy in [nextPolicy, ledger.policy].compactMap({ $0 }) {
+            policy.members.forEach { set($0.identity) }
+        }
         return names
+    }
+
+    /// uuid to did:key for the identities the group has a key for: the
+    /// members of the policy in force (and `nextPolicy`) and the founders.
+    /// What `shortIdentity` shows a uuid by.
+    func identityKeys(_ ledger: Ledger, _ bound: Bound, nextPolicy: GovernancePolicy? = nil) -> [String: String] {
+        var keys = GroupLabels.identityKeys([ledger.policy, nextPolicy])
+        for founder in bound.definition.founders where keys[founder.uuid] == nil {
+            keys[founder.uuid] = GroupLabels.did(of: founder)
+        }
+        return keys
     }
 
     /// When the policy in force came into force: version 1 when the group
@@ -200,7 +223,8 @@ extension GroupEntityCell {
         ledger: Ledger,
         bound: Bound,
         locale: String? = nil,
-        journal: Bool = false
+        journal: Bool = false,
+        own: IdentityPublicKeyDescriptor? = nil
     ) -> GroupSummaryText {
         var catalogue: GroupRoleCatalogue?
         var previous: GroupRoleCatalogue?
@@ -220,7 +244,7 @@ extension GroupEntityCell {
         return GroupLabels.shipped.render(
             payloadSummary, context: labelContext(
                 ledger, bound, catalogue: catalogue, nextPolicy: next, previousCatalogue: previous, locale: locale,
-                journal: journal))
+                journal: journal, own: own))
     }
 
     // MARK: Sentences
@@ -229,11 +253,14 @@ extension GroupEntityCell {
         if let name = descriptor.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), name.isEmpty == false {
             return name
         }
-        return shortIdentity(descriptor.uuid, messages)
+        return messages.sentence(.identityShort, ["suffix": GroupLabels.identitySuffix(of: descriptor)])
     }
 
-    static func shortIdentity(_ uuid: String, _ messages: GroupMessageTable) -> String {
-        messages.sentence(.identityShort, ["suffix": String(uuid.suffix(4))])
+    /// An identity the group has no name for, by its suffix: the last four
+    /// characters of its did:key, `keys` giving the DID of a uuid
+    /// (`GroupLabels.identityName` says the same).
+    static func shortIdentity(_ id: String, _ messages: GroupMessageTable, keys: [String: String] = [:]) -> String {
+        messages.sentence(.identityShort, ["suffix": GroupLabels.identitySuffix(keys[id] ?? id)])
     }
 
     /// Dates are shown in the group's own time zone, in the group's pattern.
@@ -490,10 +517,11 @@ extension GroupEntityCell {
         let catalogue = currentCatalogue(bound)
         let locale = bound.definition.displayLocale
         let names = knownNames(ledger)
+        let keys = identityKeys(ledger, bound)
         let history = CredentialHistory(ledger)
         let separator = messages.sentence(.detailSeparator)
         func people(_ uuids: [String]) -> String {
-            uuids.map { names[$0] ?? Self.shortIdentity($0, messages) }
+            uuids.map { names[$0] ?? Self.shortIdentity($0, messages, keys: keys) }
                 .joined(separator: messages.sentence(.nameSeparator))
         }
         var rows = ValueTypeList()
@@ -530,7 +558,7 @@ extension GroupEntityCell {
             }
             var holder = messages.sentence(.holderUnknown)
             if case .string(let id)? = subject["id"] {
-                holder = names[id] ?? Self.shortIdentity(id, messages)
+                holder = names[id] ?? Self.shortIdentity(id, messages, keys: keys)
             }
             var status: GroupMessageCode = .roleStatusActive
             var statusText = messages.sentence(.roleStatusActive)
@@ -575,6 +603,10 @@ extension GroupEntityCell {
             return (.proposalTitleRoleIssue, [:])
         case OrganizationActionClass.roleRevoke:
             return (.proposalTitleRoleRevoke, [:])
+        case OrganizationActionClass.membershipAdmit:
+            return (.proposalTitleMembershipAdmit, [:])
+        case OrganizationActionClass.membershipRevoke:
+            return (.proposalTitleMembershipRevoke, [:])
         case OrganizationActionClass.policyAmend:
             if let next = try? JSONDecoder().decode(GovernancePolicy.self, from: record.payloadJSON) {
                 return (.proposalTitlePolicyAmendVersion, ["version": String(next.version)])
@@ -609,7 +641,7 @@ extension GroupEntityCell {
             pairs.map { pair -> String in
                 let uuid = String(pair.dropFirst(owner.count))
                 return policy.members.first { $0.identity.uuid == uuid }.map { Self.displayName(of: $0.identity, messages) }
-                    ?? Self.shortIdentity(uuid, messages)
+                    ?? Self.shortIdentity(uuid, messages, keys: identityKeys(ledger, bound, nextPolicy: next))
             }.joined(separator: messages.sentence(.nameSeparator))
         }
         var values = titled.1
@@ -657,7 +689,7 @@ extension GroupEntityCell {
             }
             let hash = (try? proposal.proposalHash())?.base64EncodedString()
             let summary = summaryText(proposal.payloadSummary, payloadJSON: record.payloadJSON, proposal: proposal,
-                                      ledger: ledger, bound: bound)
+                                      ledger: ledger, bound: bound, own: record.recipient)
             gaps.append(contentsOf: summary.gaps)
             // Said as the vault's summary, in the language it is shown in.
             let intro = GroupLabels.shipped.sentence(
@@ -689,9 +721,10 @@ extension GroupEntityCell {
         let locale = bound.definition.displayLocale
         let catalogue = currentCatalogue(bound)
         let names = knownNames(ledger)
+        let keys = identityKeys(ledger, bound)
         let nameSeparator = messages.sentence(.nameSeparator)
         let log = read { $0.log }
-        func person(_ id: String) -> String { names[id] ?? Self.shortIdentity(id, messages) }
+        func person(_ id: String) -> String { names[id] ?? Self.shortIdentity(id, messages, keys: keys) }
         func people(_ ids: [String]) -> String { ids.map(person).joined(separator: nameSeparator) }
         func role(_ id: String) -> String {
             let found = labels.roleName(id, catalogue: catalogue, policy: ledger.policy, locale: locale)
@@ -753,10 +786,22 @@ extension GroupEntityCell {
                 add(row.recordedAt, .journalSigned, ["summary": shown(row), "names": approvers])
             }
         }
-        // What waits, and what ended without a signature, by its title.
-        for record in log.records {
+        // What waits, and what ended without a signature, by its title when
+        // the title says what it is about (whom an owner change adds, which
+        // version a policy becomes); otherwise by its summary as a journal
+        // line, so a role or a member says who and which role.
+        for record in log.records where record.status != .signed {
             let (titleCode, titleValues) = proposalTitle(record, ledger: ledger, bound: bound, gaps: &gaps)
-            let title = messages.sentence(titleCode, titleValues)
+            let title: String
+            if titleValues.isEmpty {
+                let text = summaryText(record.proposal.payloadSummary, payloadJSON: record.payloadJSON,
+                                       proposal: record.proposal, ledger: ledger, bound: bound, journal: true,
+                                       own: record.recipient)
+                gaps.append(contentsOf: text.gaps)
+                title = text.text
+            } else {
+                title = messages.sentence(titleCode, titleValues)
+            }
             let id = record.proposal.proposalID
             func event(_ kind: String) -> GroupProposalEvent? {
                 log.events.last { $0.proposalID == id && $0.kind == kind }
@@ -914,12 +959,13 @@ extension GroupEntityCell {
         let locale = bound.definition.displayLocale
         let catalogue = currentCatalogue(bound)
         let names = knownNames(ledger)
+        let keys = identityKeys(ledger, bound)
         let history = CredentialHistory(ledger)
         let group = bound.definition.displayName
         var gaps: [GroupLabelGap] = []
         func people(_ uuids: [String]) -> String {
             guard uuids.isEmpty == false else { return messages.sentence(.holderUnknown) }
-            return uuids.map { names[$0] ?? Self.shortIdentity($0, messages) }
+            return uuids.map { names[$0] ?? Self.shortIdentity($0, messages, keys: keys) }
                 .joined(separator: messages.sentence(.nameSeparator))
         }
         var rows = ValueTypeList()
