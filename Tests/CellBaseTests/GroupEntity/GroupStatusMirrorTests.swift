@@ -451,11 +451,15 @@ final class GroupStatusMirrorTests: GroupHostStartTestCase {
         let credentialID = try await issueRoleThroughTheGroup(
             stage, to: ada, validUntil: GroupCredentialStatusCheckTests.farValidUntil)
         let credential = try await credential(credentialID, of: stage, heldBy: ada)
+        // Read from the group once, before it goes away: the issuer and the
+        // one answer the mirror is given.
+        let issuer = try await issuerDID(of: stage)
         let served = ServedAnswer(try await answer(stage))
         let calls = FetchCount()
         let relying = CredentialStatusRegistry()
         let mirror = try GroupStatusMirror(
-            trusting: try await trusted(stage), registry: relying, markStore: relyingStore, clock: nodeClock,
+            trusting: GroupTrustedIssuer(anchor: stage.definition.anchor, issuerDID: issuer),
+            registry: relying, markStore: relyingStore, clock: nodeClock,
             fetch: {
                 calls.increment()
                 return served.answer
@@ -463,18 +467,32 @@ final class GroupStatusMirrorTests: GroupHostStartTestCase {
         try await mirror.refresh()
         XCTAssertEqual(calls.value, 1)
 
-        for _ in 0..<50 {
-            let check = try await roleCheck(credential, of: stage, on: relying)
-            XCTAssertEqual(check.decision, .valid)
-        }
-        XCTAssertEqual(calls.value, 1, "a check while the mirror is fresh called the group")
+        // The group goes away: neither of its cells is on the node's
+        // resolver, and the process resolver has no cell at all.
+        await resolver.unregisterEmitCell(uuid: stage.group.uuid)
+        await resolver.unregisterEmitCell(uuid: stage.vault.uuid)
+        let groupAfter = await liveGroup(stage.definition)
+        let vaultAfter = await liveVault(stage.definition)
+        XCTAssertNil(groupAfter, "the premise: the group cell is gone from the resolver")
+        XCTAssertNil(vaultAfter, "the premise: the vault cell is gone from the resolver")
+        let previousResolver = CellBase.defaultCellResolver
+        defer { CellBase.defaultCellResolver = previousResolver }
+        CellBase.defaultCellResolver = MockCellResolver()
 
+        func check() async -> GroupCredentialStatus {
+            await GroupCredentialStatusCheck.check(
+                credential, anchor: stage.definition.anchor, issuerDID: issuer, registry: relying, now: clock.now)
+        }
+        for _ in 0..<50 {
+            let decision = await check().decision
+            XCTAssertEqual(decision, .valid, "a check on a fresh mirror needed the group")
+        }
         clock.now = clock.now.addingTimeInterval(CredentialStatusRegistry.defaultMaximumAge + 1)
         for _ in 0..<50 {
-            let check = try await roleCheck(credential, of: stage, on: relying)
-            XCTAssertEqual(check.decision, .unknown, "a stale mirror fails closed with its own reason")
+            let decision = await check().decision
+            XCTAssertEqual(decision, .unknown, "a stale mirror fails closed with its own reason")
         }
-        XCTAssertEqual(calls.value, 1, "a check on a stale mirror called the group")
+        XCTAssertEqual(calls.value, 1, "a check fetched through the mirror")
     }
 
     func testAReplayedAnswerGoesStaleAndDoesNotHideARevocation() async throws {

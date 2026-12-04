@@ -92,20 +92,25 @@ of these holds; each failure has its own decision:
 
 ### Unknown status, and no call to the group
 
-The check reads only the node's `CredentialStatusRegistry`. It makes no call
-to the group or to anything else: the only way to the group is the mirror's
-own fetch, on its own timer. `GroupStatusMirrorTests.testARoleCheckMakesNoCallToTheGroup`
-counts the fetches: one refresh, then 100 checks (50 fresh, 50 stale), and
-the count stays at 1.
+The check reads only the node's `CredentialStatusRegistry`. It is given the
+credential, the anchor, the issuer's DID and the registry, and no cell, so
+the only way to the group is the mirror's own fetch, on its own timer.
+`GroupStatusMirrorTests.testARoleCheckMakesNoCallToTheGroup` shows the
+decisions do not need the group: after one refresh, the group cell and the
+vault cell are taken off the node's resolver, and the process resolver is
+one with no cells. Then 50 checks on the fresh mirror are `valid`, 50 checks
+on the stale mirror are `unknown`, and the mirror's fetch count stays at 1.
 
 When the mirror is older than the window, or the node has never had a list,
 the decision is `unknown`. It is its own decision: never `revoked`, never a
 missing role. Through an Agreement condition the same case reaches
 TrustedIssuers as the reason `revocation_status_unknown`
 (`fixtures/interop/v1/org.access-matrix.json`, scenario `status-unknown`).
-A service with its own refusal codes maps `unknown` to its own code; the
-student quota service, for example, answers `role_status_unknown`. CellBase
-does not have a code by that name.
+A service with its own refusal codes maps `unknown` to its own code. The
+student quota service is specified to answer `role_status_unknown`
+(CellProtocolDocuments, `Deliverables/PDD_informasjonssystemer-gruppeentitet_2026-11-17/FORMAALSSPEC.md`,
+test `test.ge.status-offline`, from the Mistral quota PDD); that service is
+not built yet. CellBase does not have a code by that name.
 
 ### Right before the write
 
