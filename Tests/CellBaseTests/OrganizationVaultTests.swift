@@ -199,6 +199,8 @@ final class OrganizationVaultTests: XCTestCase {
         let issuerTrusted: Bool
         let status: String
         let expectedRole: String
+        /// `stranger`: an account other than the subject presents it.
+        let requester: String?
         let decision: String
         let reason: String
     }
@@ -215,7 +217,10 @@ final class OrganizationVaultTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("fixtures/interop/v1/org.access-matrix.json")
         let matrix = try JSONDecoder().decode(AccessMatrix.self, from: Data(contentsOf: url))
-        XCTAssertEqual(matrix.scenarios.count, 7)
+        XCTAssertEqual(matrix.scenarios.count, 8)
+        XCTAssertTrue(
+            Set(["valid", "stranger", "wrong-role", "revoked", "expired"]).isSubset(of: Set(matrix.scenarios.map(\.id))),
+            "the five scenarios of test.ge.condition-interop")
         for scenario in matrix.scenarios {
             await CredentialStatusRegistry.shared.clear()
             let org = try await makeVault()
@@ -241,23 +246,35 @@ final class OrganizationVaultTests: XCTestCase {
                 XCTFail("\(scenario.id): unknown status \(scenario.status)")
             }
 
+            // The stranger holds the student's credential in its own anchor
+            // and presents it as its own.
+            let requester: Identity
+            switch scenario.requester {
+            case nil: requester = student
+            case "stranger"?: requester = try await identity("stranger")
+            default: return XCTFail("\(scenario.id): unknown requester \(scenario.requester!)")
+            }
             let rig = try await conditionRig(issuerDID: issuerDID, credential: credential,
-                                             registerIssuer: scenario.issuerTrusted, expectedRole: scenario.expectedRole)
-            let state = await rig.condition.isMet(context: ConnectContext(source: nil, target: rig.target, identity: student))
-            XCTAssertEqual(state == .met ? "met" : "unresolved", scenario.decision, scenario.id)
+                                             registerIssuer: scenario.issuerTrusted, expectedRole: scenario.expectedRole,
+                                             holder: requester)
+            let state = await rig.condition.isMet(context: ConnectContext(source: nil, target: rig.target, identity: requester))
+            let decision = state == .met ? "met" : "unresolved"
+            XCTAssertEqual(decision, scenario.decision, scenario.id)
 
             let resolved = try await CellBase.defaultCellResolver?.cellAtEndpoint(endpoint: "cell:///TrustedIssuers", requester: student)
             let trusted = try XCTUnwrap(resolved as? Meddle)
             let response = try await trusted.set(keypath: "trustedIssuers.evaluate", value: .object([
                 "issuerId": .string(issuerDID), "contextId": .string(rig.contextID),
-                "requesterId": .string(try student.did()),
+                "requesterId": .string(try requester.did()),
                 "candidateVc": .object(try JSONDecoder().decode(Object.self, from: try JSONEncoder().encode(credential))),
-            ]), requester: student)
+            ]), requester: requester)
             guard case .object(let body)? = response, case .list(let reasons)? = body["reasons"] else {
                 XCTFail("\(scenario.id): no reasons in \(String(describing: response))")
                 continue
             }
             XCTAssertTrue(reasons.contains(.string(scenario.reason)), "\(scenario.id): \(reasons) lacks \(scenario.reason)")
+            // One line per scenario for TESTRESULT.md#condition-interop.
+            print("condition-interop swift \(scenario.id) \(decision) \(reasons.contains(.string(scenario.reason)) ? scenario.reason : "-")")
         }
     }
 
@@ -270,7 +287,8 @@ final class OrganizationVaultTests: XCTestCase {
     }
 
     private func conditionRig(issuerDID: String, credential: VCClaim, registerIssuer: Bool = true,
-                              expectedRole: String = TestRole.researcher) async throws -> ConditionRig {
+                              expectedRole: String = TestRole.researcher,
+                              holder: Identity? = nil) async throws -> ConditionRig {
         CellBase.debugValidateAccessForEverything = false
         let resolver = MockCellResolver()
         CellBase.defaultCellResolver = resolver
@@ -278,10 +296,11 @@ final class OrganizationVaultTests: XCTestCase {
         let targetOwner = try await identity("target-owner")
         let contextID = "informasjonssystemer.researcher"
 
-        let anchor = TestEmitCell(owner: student, uuid: "student-anchor-\(UUID().uuidString)")
+        let holder: Identity = holder ?? student
+        let anchor = TestEmitCell(owner: holder, uuid: "holder-anchor-\(UUID().uuidString)")
         _ = try await anchor.set(keypath: "claims.informasjonssystemer_researcher",
-                                 value: .verifiableCredential(credential), requester: student)
-        try await resolver.registerNamedEmitCell(name: "EntityAnchor", emitCell: anchor, scope: .identityUnique, identity: student)
+                                 value: .verifiableCredential(credential), requester: holder)
+        try await resolver.registerNamedEmitCell(name: "EntityAnchor", emitCell: anchor, scope: .identityUnique, identity: holder)
 
         let trusted = await TrustedIssuerCell(owner: registryOwner)
         try await resolver.registerNamedEmitCell(name: "TrustedIssuers", emitCell: trusted, scope: .scaffoldUnique, identity: student)
