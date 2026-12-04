@@ -1287,6 +1287,14 @@ public class CellResolver: CellResolverProtocol {
     }
     
     public func set(value: ValueType, into url: URL, requester: Identity) async throws -> ValueType? {
+        // A purpose declared in the payload applies to the resolver's
+        // authorization preflight as well as to the target's own dispatch.
+        if let declared = PurposeCondition.declaredPurpose(in: value),
+           declared != PurposeDeclaration.current {
+            return try await PurposeDeclaration.$current.withValue(declared) {
+                try await self.set(value: value, into: url, requester: requester)
+            }
+        }
         // cell:///Purposes/state
         CellBase.diagnosticLog(
             "Resolver set requested",

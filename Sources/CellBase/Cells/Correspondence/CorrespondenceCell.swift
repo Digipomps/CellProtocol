@@ -252,7 +252,7 @@ public final class CorrespondenceCell: GeneralCell, MeddleOperationAuthorization
     }
 
     public override func installCellRuntimeBindingsForAccess() async throws {
-        agreementTemplate = CorrespondenceAgreementTemplates.withAttachments(owner: owner)
+        agreementTemplate = CorrespondenceAgreementTemplates.withAttachments(owner: owner, retentionPolicy: retentionPolicy)
         agreementAdmissionPolicy = .ownerApprovalRequired
         guard let emitter = await makeCellOwnedFlowEmitterForRuntimeBinding(requester: owner) else {
             throw CorrespondenceCellRuntimeError.flowEmitterUnavailable
@@ -511,13 +511,19 @@ public final class CorrespondenceCell: GeneralCell, MeddleOperationAuthorization
         let renewing = pending.status == "approved"
         guard !renewing || decision.approve else { return .object(["status": .string("rejected")]) }
         if decision.approve {
-            let template = CorrespondenceAgreementTemplates.withAttachments(owner: owner)
+            let template = CorrespondenceAgreementTemplates.withAttachments(owner: owner, retentionPolicy: retentionPolicy)
             let expectedGrants = template.grants
+            let templatePurposes = template.purposeConditions
             let grantKey: (Grant) -> String = { "\($0.keypath):\($0.permission.fullPermissionString)" }
             guard let contract = decision.contract,
                   UUID(uuidString: contract.uuid) != nil, UUID(uuidString: contract.agreement.uuid) != nil,
                   contract.agreement.name == template.name,
-                  contract.agreement.conditions.isEmpty, contract.agreement.authorizationPolicyBinding == nil,
+                  // Only purpose conditions that narrow the template's are accepted.
+                  contract.agreement.conditions.allSatisfy({ condition in
+                      guard let purpose = condition as? PurposeCondition else { return false }
+                      return templatePurposes.contains(where: { purpose.narrows($0) })
+                  }),
+                  contract.agreement.authorizationPolicyBinding == nil,
                   contract.agreement.signatories.count == 2,
                   Set(contract.agreement.signatories.map { $0.uuid }) == Set([owner.uuid, pending.request.identityUUID]),
                   contract.agreement.grants.allSatisfy({ grant in
@@ -577,7 +583,7 @@ public final class CorrespondenceCell: GeneralCell, MeddleOperationAuthorization
     private func configureFixedPolicy(owner: Identity) {
         identityDomain = Self.identityDomainName
         persistancy = .persistant
-        agreementTemplate = CorrespondenceAgreementTemplates.withAttachments(owner: owner)
+        agreementTemplate = CorrespondenceAgreementTemplates.withAttachments(owner: owner, retentionPolicy: retentionPolicy)
         agreementAdmissionPolicy = .ownerApprovalRequired
     }
 
@@ -751,6 +757,10 @@ public final class CorrespondenceCell: GeneralCell, MeddleOperationAuthorization
         ) else {
             return denial(.grantNotHeld)
         }
+        // Access by purpose is decided by the Agreement's PurposeCondition
+        // before this handler runs (see CorrespondenceAgreementTemplates).
+        // This lookup only picks the retention rule; a purpose without one
+        // (reachable only on the owner path) cannot be stored.
         guard let defaultRetention = retentionPolicy.defaultSecondsByPurpose[request.purposeRef] else {
             return denial(.purposeNotAllowed)
         }
@@ -875,7 +885,7 @@ public final class CorrespondenceCell: GeneralCell, MeddleOperationAuthorization
         for id in identityUUIDs(from: payload) where !memberIdentityUUIDs.contains(id) {
             guard let vault = CellBase.defaultIdentityVault,
                   let identity = await vault.identity(forUUID: id) else { return denial(.grantNotHeld) }
-            let agreement = CorrespondenceAgreementTemplates.withAttachments(owner: owner)
+            let agreement = CorrespondenceAgreementTemplates.withAttachments(owner: owner, retentionPolicy: retentionPolicy)
             agreement.state = .signed
             agreement.signatories = [Self.canonicalIdentity(owner), Self.canonicalIdentity(identity)]
             guard let contract = try? await Contract.signed(agreement: agreement, issuer: requester,

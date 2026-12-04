@@ -20,9 +20,30 @@ public enum CorrespondenceAgreementTemplates {
     ]
 
     /// Explicitly opt in by signing this Agreement; existing v0 contracts gain no rights.
-    public static func withAttachments(owner: Identity) -> Agreement {
-        make(name: "Correspondence with attachments v1", owner: owner,
+    /// Keypaths whose every use must declare one of the cell's purposes.
+    public static let purposeBoundKeypaths = ["sendMessage"]
+
+    /// The purpose condition for a correspondence cell. The allowed purposes
+    /// are the ones the cell has a retention rule for, so the two lists can
+    /// never drift apart.
+    public static func purposeCondition(
+        retentionPolicy: CorrespondenceRetentionPolicy = .relationshipDefault
+    ) -> PurposeCondition {
+        PurposeCondition(
+            allowedPurposeRefs: retentionPolicy.defaultSecondsByPurpose.keys.sorted(),
+            appliesToKeypaths: purposeBoundKeypaths,
+            name: "Correspondence purposes"
+        )
+    }
+
+    public static func withAttachments(
+        owner: Identity,
+        retentionPolicy: CorrespondenceRetentionPolicy = .relationshipDefault
+    ) -> Agreement {
+        let agreement = make(name: "Correspondence with attachments v1", owner: owner,
              grants: externalGrantSpecifications + [("feed", "r---"), ("state", "r---")] + attachmentGrantSpecifications)
+        agreement.conditions = [purposeCondition(retentionPolicy: retentionPolicy)]
+        return agreement
     }
 
     public static let ownerGrantSpecifications: [(keypath: String, permission: String)] = [

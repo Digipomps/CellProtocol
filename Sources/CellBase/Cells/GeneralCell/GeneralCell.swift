@@ -1703,7 +1703,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         derived.state = .signed
         derived.owner = owner
         derived.signatories = [owner, subject]
-        derived.conditions = agreementTemplate.conditions
+        // The template's conditions, plus any purpose narrowing the request
+        // carries. A narrowing never widens: both lists apply at every use.
+        derived.conditions = agreementTemplate.conditions + request.purposeConditions.map { $0 as any Condition }
         derived.grants = request.grants
         derived.authorizationPolicyBinding = agreementTemplate.authorizationPolicyBinding
         derived.duration = request.duration
@@ -1714,6 +1716,18 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         _ requested: [any Condition],
         _ template: [any Condition]
     ) -> Bool {
+        // Purpose conditions only narrow. A requested one must be a valid
+        // narrowing of a template one; a missing one is fine because the
+        // template's purpose conditions apply at every use anyway.
+        let requestedPurposes = requested.compactMap { $0 as? PurposeCondition }
+        let templatePurposes = template.compactMap { $0 as? PurposeCondition }
+        guard requestedPurposes.allSatisfy({ candidate in
+            templatePurposes.contains(where: { candidate.narrows($0) })
+        }) else {
+            return false
+        }
+        let requested = requested.filter { ($0 is PurposeCondition) == false }
+        let template = template.filter { ($0 is PurposeCondition) == false }
         if requested.isEmpty && template.isEmpty {
             return true
         }
@@ -2006,6 +2020,19 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     }
     
     open func set(keypath: String, value: ValueType, requester: Identity) async throws -> ValueType? {
+        // The purpose a caller declares in the payload applies to this use,
+        // including its authorization. Nested uses inherit it unless their
+        // own payload declares another.
+        if let declared = PurposeCondition.declaredPurpose(in: value),
+           declared != PurposeDeclaration.current {
+            return try await PurposeDeclaration.$current.withValue(declared) {
+                try await self.performSet(keypath: keypath, value: value, requester: requester)
+            }
+        }
+        return try await performSet(keypath: keypath, value: value, requester: requester)
+    }
+
+    private func performSet(keypath: String, value: ValueType, requester: Identity) async throws -> ValueType? {
         try await rejectForeignOwnerKeyBeforeReadiness(requester, keypath: keypath, requestedAccess: "-w--")
         try await ensureRuntimeReady()
         if keypath == OwnerAttachEntityExtensionHost.acceptKeypath {
@@ -2261,6 +2288,33 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         ).allowed
     }
 
+    /// Authorization for one use with an explicitly declared purpose. The
+    /// purpose only narrows Contracts that carry a `PurposeCondition`.
+    public func authorizationDecision(
+        requestedAccess: String,
+        at keypath: String,
+        for identity: Identity,
+        purposeRef: String?
+    ) async -> CellAuthorizationDecision {
+        await PurposeDeclaration.$current.withValue(purposeRef) {
+            await self.authorizationDecision(requestedAccess: requestedAccess, at: keypath, for: identity)
+        }
+    }
+
+    public func validateAccess(
+        _ requestedAccess: String,
+        at keypath: String,
+        for identity: Identity,
+        purposeRef: String?
+    ) async -> Bool {
+        await authorizationDecision(
+            requestedAccess: requestedAccess,
+            at: keypath,
+            for: identity,
+            purposeRef: purposeRef
+        ).allowed
+    }
+
     open func authorizationDecision(
         requestedAccess: String,
         at keypath: String,
@@ -2371,8 +2425,10 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             identityDomain: identityDomain,
             keypath: keypath,
             requestedAccess: requestedAccess,
-            requester: identity
+            requester: identity,
+            purposeRef: PurposeDeclaration.current
         )
+        let templatePurposeConditions = agreementTemplate.purposeConditions
         let cellSpecificAllowed = evidence.ownerReferenceMatches
             ? false
             : await validateCellSpecificAccess(requestedAccess, at: keypath, for: identity)
@@ -2387,7 +2443,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             ownerUUIDMatches: owner.uuid == identity.uuid,
             ownerProofValid: evidence.ownerProofValid,
             contracts: activeContracts.map(\.agreement),
-            cellSpecificAllowed: cellSpecificAllowed
+            cellSpecificAllowed: cellSpecificAllowed,
+            templatePurposeConditions: templatePurposeConditions
         )
         if decision.allowed, decision.path == .ownerProof, let linkID = evidence.linkedIdentityLinkID {
             decision.reasonCode = "linked_identity_proof"
@@ -2398,6 +2455,12 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             let requestedGrant = Grant(keypath: keypath, permission: requestedAccess)
             if let contract = activeContracts.first(where: {
                 $0.agreement.checkGrant(requestedGrant: requestedGrant)
+                    && CellAuthorizationPolicy.purposeEvaluation(
+                        contract: $0.agreement,
+                        templatePurposeConditions: templatePurposeConditions,
+                        keypath: keypath,
+                        declared: request.purposeRef
+                    ).permits
             }), let grant = contract.agreement.grants.first(where: {
                 $0.granted(requestedGrant)
             }) {

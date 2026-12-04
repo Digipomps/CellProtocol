@@ -11,6 +11,9 @@ public enum CellAuthorizationPath: String, Codable, Sendable {
     case deniedOwnerProofFailed
     case deniedIdentityReferenceMismatch
     case deniedNoGrant
+    /// A Contract granted the keypath, but its purpose condition refused the
+    /// declared purpose of this use.
+    case deniedPurpose
 }
 
 public struct CellAuthorizationRequest: Codable, Sendable {
@@ -20,13 +23,17 @@ public struct CellAuthorizationRequest: Codable, Sendable {
     public var requestedAccess: String
     public var requesterUUID: String
     public var requesterSigningKeyFingerprint: String?
+    /// The purpose the caller declared for this use, if any. It only narrows
+    /// a Contract that carries a `PurposeCondition`; it never grants.
+    public var purposeRef: String?
 
     public init(
         cellUUID: String,
         identityDomain: String,
         keypath: String,
         requestedAccess: String,
-        requester: Identity
+        requester: Identity,
+        purposeRef: String? = nil
     ) {
         self.cellUUID = cellUUID
         self.identityDomain = identityDomain
@@ -34,6 +41,7 @@ public struct CellAuthorizationRequest: Codable, Sendable {
         self.requestedAccess = requestedAccess
         self.requesterUUID = requester.uuid
         self.requesterSigningKeyFingerprint = requester.signingPublicKeyFingerprint
+        self.purposeRef = purposeRef
     }
 }
 
@@ -176,7 +184,8 @@ public enum CellAuthorizationPolicy {
         ownerUUIDMatches: Bool,
         ownerProofValid: Bool,
         contracts: [Agreement],
-        cellSpecificAllowed: Bool
+        cellSpecificAllowed: Bool,
+        templatePurposeConditions: [PurposeCondition] = []
     ) -> CellAuthorizationDecision {
         if CellBase.debugValidateAccessForEverything {
             return CellAuthorizationDecision(
@@ -229,7 +238,22 @@ public enum CellAuthorizationPolicy {
             keypath: request.keypath,
             permission: request.requestedAccess
         )
-        if contracts.contains(where: { $0.checkGrant(requestedGrant: requestedGrant) }) {
+        let grantingContracts = contracts.filter { $0.checkGrant(requestedGrant: requestedGrant) }
+        var purposeRefusal: PurposeEvaluation?
+        if grantingContracts.isEmpty == false {
+            let evaluations = grantingContracts.map {
+                purposeEvaluation(
+                    contract: $0,
+                    templatePurposeConditions: templatePurposeConditions,
+                    keypath: request.keypath,
+                    declared: request.purposeRef
+                )
+            }
+            if evaluations.contains(where: \.permits) == false {
+                purposeRefusal = evaluations.first
+            }
+        }
+        if grantingContracts.isEmpty == false, purposeRefusal == nil {
             return CellAuthorizationDecision(
                 allowed: true,
                 path: .signedContract,
@@ -255,6 +279,20 @@ public enum CellAuthorizationPolicy {
             )
         }
 
+        if let purposeRefusal {
+            return CellAuthorizationDecision(
+                allowed: false,
+                path: .deniedPurpose,
+                reason: "A signed contract grants the keypath, but its purpose condition refused the declared purpose (\(purposeRefusal.reasonCode)).",
+                request: request,
+                reasonCode: purposeRefusal.reasonCode,
+                userMessage: "This use must declare a purpose the agreement allows.",
+                requiredAction: "declare_allowed_purpose",
+                canAutoResolve: false,
+                developerHint: "Send purposeRef in the payload (or use authorizationDecision(requestedAccess:at:for:purposeRef:)). A purpose only narrows a grant; it never grants one."
+            )
+        }
+
         return CellAuthorizationDecision(
             allowed: false,
             path: .deniedNoGrant,
@@ -265,6 +303,21 @@ public enum CellAuthorizationPolicy {
             requiredAction: "request_contract_or_present_proof",
             canAutoResolve: false,
             developerHint: "Route this denial to admission/policy handling so the user can request a contract, present a proof, or complete an entity-extension flow."
+        )
+    }
+
+    /// The purpose conditions in force for one Contract are its own and the
+    /// cell template's. Both must accept; neither can widen the other.
+    public static func purposeEvaluation(
+        contract: Agreement,
+        templatePurposeConditions: [PurposeCondition],
+        keypath: String,
+        declared: String?
+    ) -> PurposeEvaluation {
+        PurposeCondition.evaluate(
+            conditions: contract.purposeConditions + templatePurposeConditions,
+            keypath: keypath,
+            declared: declared
         )
     }
 }

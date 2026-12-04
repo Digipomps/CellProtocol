@@ -1088,4 +1088,27 @@ final class CorrespondenceRelationshipTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), bytes)
     }
 
+
+    /// PDD formålsbetingelse i Agreement, test.pc.cells-green: the purpose list
+    /// moved from a local check into the Agreement. A member's contract signed
+    /// before the change is narrowed by the template's condition at every use.
+    func testCorrespondencePurposeIsDecidedByTheAgreementCondition() async throws {
+        let f = try await fixture()
+        let condition = try XCTUnwrap(f.cell.agreementTemplate.purposeConditions.first)
+        XCTAssertEqual(condition.appliesToKeypaths, ["sendMessage"])
+        XCTAssertEqual(Set(condition.allowedPurposeRefs),
+                       Set(CorrespondenceRetentionPolicy.relationshipDefault.defaultSecondsByPurpose.keys))
+        let allowed = await f.cell.authorizationDecision(requestedAccess: "-w--", at: "sendMessage",
+            for: f.invitee, purposeRef: "purpose://contact.communication")
+        XCTAssertTrue(allowed.allowed)
+        let other = await f.cell.authorizationDecision(requestedAccess: "-w--", at: "sendMessage",
+            for: f.invitee, purposeRef: "purpose://contact.followup")
+        XCTAssertFalse(other.allowed)
+        XCTAssertEqual(other.reasonCode, "purpose_not_allowed")
+        let missing = await f.cell.authorizationDecision(requestedAccess: "-w--", at: "sendMessage",
+            for: f.invitee, purposeRef: nil)
+        XCTAssertEqual(missing.reasonCode, "purpose_missing")
+        let inbox = await f.cell.authorizationDecision(requestedAccess: "r---", at: "inbox", for: f.invitee)
+        XCTAssertTrue(inbox.allowed)
+    }
 }
