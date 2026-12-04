@@ -1,0 +1,13 @@
+{
+  "cell": "membership",
+  "key": "proposal.challenge",
+  "method": "set",
+  "requester": "moderator",
+  "payload": {
+    "proposalID": "$ownerProposalID",
+    "decision": "approve"
+  },
+  "expect": "refused",
+  "reasonCode": "proposal_unknown",
+  "given": "ready"
+}

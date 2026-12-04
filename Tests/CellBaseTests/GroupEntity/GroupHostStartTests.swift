@@ -65,6 +65,45 @@ final class GroupHostStartTests: GroupHostStartTestCase {
         XCTAssertNotNil(line.vaultCellUUID)
     }
 
+    /// purpose://candidate.informasjonssystemer-gruppeentitet.access-in-agreement
+    /// The host registers a membership cell beside each group cell it
+    /// starts, with the same owner identity, and no other cell for it.
+    func testTheHostStartsAMembershipCellBesideTheGroupCell() async throws {
+        let stage = try await startStage(create: false)
+        let entry = try XCTUnwrap(resolver.groupTable.entry(for: stage.definition.anchor))
+        let cell = try await membershipCell(stage)
+        XCTAssertEqual(entry.state.membershipCellUUID, cell.uuid)
+        XCTAssertEqual(cell.storedOwnerIdentity.uuid, stage.cellOwner.uuid)
+        XCTAssertEqual(
+            Set([entry.state.groupCellUUID, entry.state.vaultCellUUID, entry.state.membershipCellUUID].compactMap { $0 }).count, 3)
+        // Before genesis nobody gets in: the condition reads the policy in
+        // force, and there is none.
+        let probe = try await cell.get(keypath: GroupMembershipContract.admission, requester: stage.founder)
+        XCTAssertEqual(probe, .bool(false))
+        // The ledger records the group's two cells, as before.
+        let cells = try XCTUnwrap(try ledgerView().group(stage.definition.anchor)?.cells)
+        XCTAssertEqual(cells.groupCellUUID, stage.group.uuid)
+        XCTAssertEqual(cells.vaultCellUUID, stage.vault.uuid)
+    }
+
+    /// A name another cell holds leaves the group without a membership
+    /// cell; the group itself starts and serves its owners as before.
+    func testAMembershipCellNameHeldByAnotherCellLeavesTheGroupWithoutOne() async throws {
+        let parties = try await makeParties()
+        let definition = try groupDefinition(parties)
+        await CredentialStatusRegistry.shared.clear()
+        try await boot(withLedger: false)
+        try await resolver.addCellResolve(
+            name: definition.names.membership, cellScope: .scaffoldUnique, persistency: .ephemeral,
+            identityDomain: "test:squatter", owner: try await identity("squatter"), ownerPolicy: .strict,
+            type: GeneralCell.self)
+        let report = try await host.start(declared: [definition], options: GroupStartOptions())
+        XCTAssertEqual(report.status(of: definition.anchor), .awaitingGenesis)
+        let entry = try XCTUnwrap(resolver.groupTable.entry(for: definition.anchor))
+        XCTAssertNil(entry.state.membershipCellUUID)
+        XCTAssertNotNil(entry.state.groupCellUUID)
+    }
+
     func testAStartTwiceInOneProcessChangesNothing() async throws {
         let stage = try await startStage()
         let snapshot = try XCTUnwrap(stage.vault.persistedSnapshotData)

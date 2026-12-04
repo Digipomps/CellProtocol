@@ -1,0 +1,12 @@
+{
+  "cell": "membership",
+  "key": "proposal.create",
+  "method": "set",
+  "requester": "moderator",
+  "payload": {
+    "kind": "membership.admit"
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

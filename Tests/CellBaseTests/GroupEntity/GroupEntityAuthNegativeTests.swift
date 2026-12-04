@@ -467,4 +467,23 @@ final class GroupEntityAuthNegativeTests: GroupEntityCellTestCase {
         let ledger = try await vaultLedger(vault, as: stage.cellOwner)
         XCTAssertNotNil(ledger[OrganizationVaultCell.LedgerField.policyJSON])
     }
+
+    /// purpose://candidate.informasjonssystemer-gruppeentitet.access-in-agreement
+    /// A moderator holding a signed Agreement with the membership cell is
+    /// let into that cell and into neither of the group's cells: every key
+    /// of the group cell and the vault cell is refused, and nothing is
+    /// signed.
+    func testAModeratorWithAMembershipAgreementReachesNoKeyOfTheGroupCells() async throws {
+        let (stage, moderator, cell) = try await makeModeratedStage()
+        let signed = await admitToMembership(moderator, to: cell)
+        XCTAssertEqual(signed, .signed)
+        let groupProbe = try await stage.group.get(keypath: GroupEntityContract.admission, requester: moderator)
+        XCTAssertEqual(groupProbe, .bool(false))
+        let toGroup = await admit(moderator, to: stage.group)
+        XCTAssertNotEqual(toGroup, .signed)
+        let before = try await journalCount(stage)
+        try await assertEveryKeyDenied("a moderator", moderator, stage)
+        let after = try await journalCount(stage)
+        XCTAssertEqual(after, before)
+    }
 }

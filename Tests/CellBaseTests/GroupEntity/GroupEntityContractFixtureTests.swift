@@ -96,7 +96,11 @@ private struct FixtureRun {
 
 final class GroupEntityContractFixtureTests: GroupEntityCellTestCase {
     private static let contractFile = "group-entity-cell.contract.json"
-    private static let cells = [GroupEntityContract.label, OrganizationVaultCellContract.label]
+    /// The cells whose fixtures share the folders. Each suite runs its own;
+    /// the membership cell's are GroupMembershipCellContractFixtureTests'.
+    private static let cells = [
+        GroupEntityContract.label, OrganizationVaultCellContract.label, GroupMembershipContract.label,
+    ]
     private static let requiredNegativeKinds = ["wrong-payload-shape", "unknown-key", "missing-grant"]
     static let groupCellNamePlaceholder = "$groupCellName"
     static let ownerContextPlaceholder = "$ownerContext"

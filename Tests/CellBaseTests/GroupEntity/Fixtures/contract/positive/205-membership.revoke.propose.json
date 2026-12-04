@@ -1,0 +1,14 @@
+{
+  "cell": "membership",
+  "key": "revoke.propose",
+  "method": "set",
+  "requester": "moderator",
+  "payload": {
+    "credentialIDs": [
+      "$membershipCredentialID"
+    ]
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

@@ -1,0 +1,10 @@
+{
+  "cell": "membership",
+  "key": "proposals.mine",
+  "method": "get",
+  "requester": "cellOwner",
+  "payload": null,
+  "expect": "refused",
+  "reasonCode": "denied",
+  "given": "ready"
+}

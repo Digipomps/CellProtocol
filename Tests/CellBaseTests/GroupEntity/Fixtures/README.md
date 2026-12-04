@@ -33,6 +33,14 @@ fixture.
   reports. In the `cell` section `$vaultCellName` stands for the vault cell
   name of a group's definition and `$ownerContext` for its owner identity
   context.
+- `group-membership-cell.contract.json`: what the membership cell answers,
+  to whom (iteration 6, `access-in-agreement`).
+  `GroupMembershipCellContractFixtureTests` compares the sections `cell`,
+  `referenceLabel`, `agreementTemplate`, `get`, `set`, `acceptedPurposes`,
+  `actionClasses` and `flowTopics` with what the running cell reports.
+  `$membershipCellName` stands for the group cell name of a group's
+  definition followed by `-membership`. The group cell's contract file is
+  not changed by it.
 - `group-surface.sample-configuration.json`: a CellConfiguration that binds
   the group cell with label `group` and reads three lists from `group.state`.
   It shows the label binding and is not a surface: no discovery, no menu slot.
@@ -48,7 +56,10 @@ fixture.
   "reasonCode": null, "given": "ready" }
 ```
 
-- `cell`: the reference label, `group` or `vault`.
+- `cell`: the reference label, `group`, `vault` or `membership`. Each
+  suite runs the files of its own cell. The membership cell's files run in
+  a ready group whose policy names a moderator (`moderator`) and a member
+  role; `narrowModerator` holds an Agreement with `proposals.mine` only.
 - `expect`: `accepted` or `refused`. A refused call names the `reasonCode` the
   cell gives: the code of the authorization decision, of
   `GroupEntityCellError` or of `OrganizationVaultCellError`, or `denied` when
