@@ -107,7 +107,12 @@ final class GroupMessageTableTests: XCTestCase {
         XCTAssertEqual(
             GroupMessageCode.allCases.filter { $0.unwordedFallsBackTo != nil },
             [.requiresAllOnlyYou, .roleStatusRevokedOn, .proposalTitleOwnerAdd, .proposalTitleOwnerRemove,
-             .proposalTitleAgreement, .proposalRuleNoneApproved, .journalGenesisOneOwner, .recipientResolvedAccepted])
+             .proposalTitleAgreement, .proposalRuleNoneApproved, .journalGenesisOneOwner, .recipientResolvedAccepted,
+             .recipientResolvedUnnamed, .recipientResolvedUnnamedAccepted])
+        // A recipient without a name, in a group worded before that code
+        // existed, is said in the group's words for an identity alone.
+        let shortOnly = try GroupMessageTable(validating: ["identity.short": "identitet …{suffix}"])
+        XCTAssertEqual(shortOnly.sentence(.recipientResolvedUnnamed, ["suffix": "zUHb"]), "identitet …zUHb")
         // A group worded before the titles per kind of policy change, the
         // revocation date and the invitation status existed says its own.
         let titled = try GroupMessageTable(validating: [
