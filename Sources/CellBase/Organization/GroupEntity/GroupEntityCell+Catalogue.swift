@@ -166,7 +166,9 @@ extension GroupEntityCell {
     /// the governance rule asks for have approved it.
     func proposeCatalogue(_ payload: Object, requester: Identity, view: VaultView) async throws -> ValueType {
         let (ledger, bound) = try ready(view)
-        let proposer = try storedOwner(requester, view: view)
+        // A catalogue change is decided as a policy change: under the
+        // amendment rule.
+        let proposer = try storedMember(requester, actingOn: OrganizationActionClass.policyAmend, view: view)
         guard read({ $0.log.records }).filter({ $0.status == .pending }).count < Self.maximumPendingProposals else {
             throw GroupEntityCellError.refused("too_many_pending")
         }

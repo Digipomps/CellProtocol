@@ -145,7 +145,16 @@ public struct GroupNames: Equatable, Sendable, Codable {
     /// does not tell `Group-A` from `group-a`, so neither does this.
     public static func folded(_ name: String) -> String { name.lowercased() }
 
+    /// Suffix of the membership cell's name: the group cell's name and
+    /// this. The name is derived, so it is in no definition and no hash.
+    public static let membershipSuffix = "-membership"
+
+    /// The name of the group's membership cell, where moderators act. It
+    /// is registered only while no other cell holds it.
+    public var membership: String { group + Self.membershipSuffix }
+
     public var groupEndpoint: String { Self.endpoint(forCellNamed: group) }
+    public var membershipEndpoint: String { Self.endpoint(forCellNamed: membership) }
     public var vaultEndpoint: String { Self.endpoint(forCellNamed: vault) }
 
     public static func endpoint(forCellNamed name: String) -> String { "cell:///" + name }

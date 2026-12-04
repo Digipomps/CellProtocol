@@ -986,7 +986,8 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
                         continue
                     }
                     reason = "catalogue_changed"
-                } else if record.proposal.actionClass == OrganizationActionClass.roleRevoke,
+                } else if record.proposal.actionClass == OrganizationActionClass.roleRevoke
+                            || record.proposal.actionClass == OrganizationActionClass.membershipRevoke,
                           (try? JSONDecoder().decode(OrganizationRoleStatusList.self, from: record.payloadJSON))?
                               .sequence != ledger.statusSequence + 1 {
                     reason = "status_list_moved"

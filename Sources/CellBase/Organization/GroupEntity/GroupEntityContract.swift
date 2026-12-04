@@ -139,6 +139,60 @@ public enum GroupEntityContract {
     public static let unknownPurpose = "purpose://prompt.unknown"
 }
 
+/// Keys of the cell a group's moderators admit and remove members through.
+/// Reference label `membership`.
+///
+/// Purpose access-in-agreement (iteration 6).
+///
+/// Its template grants the keys to propose, approve and reject
+/// `membership.admit` and `membership.revoke`, and to read the requester's
+/// own proposals that wait, and nothing else. Its one condition is the
+/// cell's own answer to "is this requester a member of the policy in force,
+/// with a role a rule for `membership.*` names"
+/// (`GovernancePolicy.membershipCellMember`). The group cell's template is
+/// not changed by it: owners only.
+public enum GroupMembershipContract {
+    /// Surface path = `label + "." + key`.
+    public static let label = "membership"
+
+    /// Open before admission: the probe the condition reads. Proof of key
+    /// control required.
+    public static let admission = "admission.admitted"
+
+    /// The requester's own proposals that wait.
+    public static let proposalsMine = "proposals.mine"
+
+    public static let admitPropose = "admit.propose"
+    public static let revokePropose = "revoke.propose"
+    public static let proposalChallenge = "proposal.challenge"
+    public static let proposalApprove = "proposal.approve"
+    public static let proposalReject = "proposal.reject"
+
+    public static let openKeys: [String] = [admission]
+    /// Granted `r---` by the template.
+    public static let readKeys: [String] = [proposalsMine]
+    /// Granted `-w--` by the template.
+    public static let writeKeys: [String] = [
+        admitPropose,
+        revokePropose,
+        proposalChallenge,
+        proposalApprove,
+        proposalReject,
+    ]
+
+    /// What a purpose a set payload names may end in, after the group's own
+    /// purpose prefix.
+    public static let purposeNames: [String] = ["access-in-agreement"]
+
+    public static func acceptedPurposes(prefix: String) -> Set<String> {
+        Set(purposeNames.map { prefix + $0 })
+    }
+
+    /// The action classes the cell reaches. A proposal of any other class
+    /// is unknown to it.
+    public static let actionClasses: [String] = GovernancePolicy.membershipCellActionClasses
+}
+
 /// Fixed refusal codes. No case carries a value, so nothing from an unverified
 /// snapshot can reach a reader.
 public enum GroupEntityRefusal: String, Codable, Sendable, CaseIterable {
