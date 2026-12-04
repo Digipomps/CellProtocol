@@ -41,7 +41,14 @@ private actor SignedAgreementCommitGate {
 public class EntityAnchorCell: GeneralCell {
     static let storageFilename = "keypathstorage.json"
     static let authorityJournalFilename = "entity-authority-journal.json"
-    private var storage: Entity
+    /// Every read and write of the entity goes through one lock. Genesis, batch persist and
+    /// keypath writes run under different gates and used to touch the dictionary at the same
+    /// time (ThreadSanitizer 2026-12-04); on Linux that corrupted the heap.
+    private let storageBox: LockedEntityStorage
+    private var storage: Entity {
+        get { storageBox.read() }
+        set { storageBox.write(newValue) }
+    }
     private let signedAgreementCommitGate = SignedAgreementCommitGate()
     private let flowPlacementGate = SignedAgreementCommitGate()
     private var authorityJournal = EntityAuthorityJournalDocument()
@@ -54,7 +61,7 @@ public class EntityAnchorCell: GeneralCell {
     // Should  support set/get keypath and persistance of json
     
     required init(owner: Identity) async {
-        self.storage = Entity() // hmmm...
+        self.storageBox = LockedEntityStorage(Entity())
         await super.init(owner: owner)
         await initialLoading()
         
@@ -796,11 +803,7 @@ public class EntityAnchorCell: GeneralCell {
     required init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let tempStorage = try container.decodeIfPresent(Entity.self, forKey: .storage)
-        if let tmpStorage = tempStorage {
-            self.storage = tmpStorage
-        } else {
-            self.storage = Entity()
-        }
+        self.storageBox = LockedEntityStorage(tempStorage ?? Entity())
         try super.init(from: decoder)
         
     }
@@ -1554,4 +1557,14 @@ private actor EntityAuthorityCommitGate {
             waiters.removeFirst().resume()
         }
     }
+}
+
+private final class LockedEntityStorage: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Entity
+
+    init(_ value: Entity) { self.value = value }
+
+    func read() -> Entity { lock.withLock { value } }
+    func write(_ newValue: Entity) { lock.withLock { value = newValue } }
 }
