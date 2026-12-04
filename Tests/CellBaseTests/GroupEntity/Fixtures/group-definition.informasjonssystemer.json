@@ -119,7 +119,7 @@
     "owner.agreement.switch": "Bytt til en annen avtale",
     "owner.agreement.choose": "Velg mal",
     "owner.agreement.propose": "Foreslå endring",
-    "owner.agreement.note": "En endring blir en ny policyversjon og må godkjennes etter regelen for styring.",
+    "owner.agreement.note": "En endring blir en ny policyversjon og må godkjennes slik kravet for «Endre policy eller eiere» sier.",
     "owner.roles.heading": "Utstedte roller",
     "owner.roles.revoke": "Trekk tilbake",
     "owner.roles.new": "Gi rolle",
@@ -133,7 +133,7 @@
     "new-role.cohort.placeholder": "Velg kull",
     "new-role.valid-until": "Gyldig til",
     "new-role.valid-until.placeholder": "dd.mm.åååå",
-    "new-role.preview.heading": "Dette signerer gruppa",
+    "new-role.preview.heading": "Dette signerer gruppa, vist på norsk",
     "new-role.submit": "Godkjenn og gi rolle",
     "new-role.cancel": "Avbryt"
   }

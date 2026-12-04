@@ -23,7 +23,7 @@ import XCTest
 //   a date typed as the hint shows is taken
 //                                          testDateHintIsADateTheGroupTakes
 final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
-    private let approvedFiles: [GroupSurface: String] = [.owner: "gruppe.v1.json", .newRole: "gi-rolle.v1.json"]
+    private let approvedFiles: [GroupSurface: String] = [.owner: "gruppe.v2.json", .newRole: "gi-rolle.v2.json"]
 
     private func fixtureDefinition() throws -> GroupDefinition {
         try GroupDefinition.decode(try Data(contentsOf: FixtureGroup.fixtureURL("group-definition.informasjonssystemer.json")))

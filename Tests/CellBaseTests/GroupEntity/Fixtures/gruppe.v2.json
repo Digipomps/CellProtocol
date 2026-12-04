@@ -353,7 +353,7 @@
             },
             {
               "Text": {
-                "text": "En endring blir en ny policyversjon og må godkjennes etter regelen for styring.",
+                "text": "En endring blir en ny policyversjon og må godkjennes slik kravet for «Endre policy eller eiere» sier.",
                 "modifiers": {
                   "foregroundColor": "#556273",
                   "fontSize": 12

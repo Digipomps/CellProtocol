@@ -140,7 +140,7 @@
           "elements": [
             {
               "Text": {
-                "text": "Dette signerer gruppa",
+                "text": "Dette signerer gruppa, vist på norsk",
                 "modifiers": {
                   "foregroundColor": "#172033",
                   "fontStyle": "headline"

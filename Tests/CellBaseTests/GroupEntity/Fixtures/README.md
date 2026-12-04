@@ -11,8 +11,8 @@ fixture.
   deploy would write it. Its `messages` word every code, the sentences the
   cell says and every text the approved owner skeletons show; `owner.title`
   is `{group}`, the group's display name.
-- `gruppe.v1.json`, `gi-rolle.v1.json`: byte-identical copies of the approved
-  surface skeletons. The tests read the keypaths the surfaces call from them;
+- `gruppe.v2.json`, `gi-rolle.v2.json`: byte-identical copies of the approved
+  surface skeletons (v2, G1-GUI 3.12.2026, PDD `skeleton/`). The tests read the keypaths the surfaces call from them;
   they are not edited here. `GroupSurfaceConfigurationTests` holds what
   `GroupSurfaceConfiguration` builds from the fixture definition equal to
   them, byte for byte.
