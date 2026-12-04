@@ -1517,7 +1517,7 @@ struct SkeletonModifiersFields: Codable {
     public var styleVariables: [String: String]?
     public var styleVariablesKeypath: String?
     // Metadata for tests and audits, not for rendering: the purpose node the
-    // element serves. Must be a non-blank `purpose://` reference when present.
+    // element serves. Must pass `PurposeRefFormat.validate` when present.
     public var purposeRef: String?
 
     public init() {}
@@ -1656,8 +1656,11 @@ struct SkeletonModifiersFields: Codable {
         self.purposeRef = try container.skeletonValue(String.self, forKey: .purposeRef)
         if let purposeRef {
             try skeletonNonempty(purposeRef, field: "purposeRef")
-            guard purposeRef.hasPrefix("purpose://") else {
-                throw SkeletonFormatError(field: "purposeRef", reason: "must start with purpose://")
+            // The purpose notation's form, not just its prefix. The legacy
+            // `purpose://candidate.<x>` form is rejected here too: a skeleton
+            // is authored, so it must use the current form.
+            if let failure = PurposeRefFormat.validate(purposeRef) {
+                throw SkeletonFormatError(field: "purposeRef", reason: "not a valid purpose ref (\(failure.rawValue))")
             }
         }
         for (name, color) in (styleVariables ?? [:]).sorted(by: { $0.key < $1.key }) {

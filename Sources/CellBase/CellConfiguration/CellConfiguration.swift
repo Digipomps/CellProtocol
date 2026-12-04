@@ -10,6 +10,11 @@ public struct CellConfigurationDiscovery: Codable, Hashable {
     public var purposeDescription: String?
     public var interests: [String]
     public var purposeRefs: [String]
+    /// Refs that were read from stored or received data but do not have the
+    /// form `PurposeRefFormat` requires. They are kept out of `purposeRefs` so
+    /// nothing downstream matches on them, and kept here so a catalog can count
+    /// and report them. Never encoded.
+    public var invalidPurposeRefs: [String] = []
     public var interestRefs: [String]
     public var menuSlots: [String]
     public var localizedText: [String: CellConfigurationDiscoveryLocalization]
@@ -61,6 +66,13 @@ public struct CellConfigurationDiscovery: Codable, Hashable {
             menuSlots: try container.decodeIfPresent([String].self, forKey: .menuSlots) ?? [],
             localizedText: try container.decodeIfPresent([String: CellConfigurationDiscoveryLocalization].self, forKey: .localizedText) ?? [:]
         )
+        // Old configurations carry free text, commons term ids and
+        // `purpose://candidate.<x>`. Decoding must not fail on them: the legacy
+        // candidate form is rewritten, everything else that is not a valid ref
+        // is moved to `invalidPurposeRefs`.
+        let partitioned = PurposeRefFormat.partition(self.purposeRefs)
+        self.purposeRefs = Self.uniqueSorted(partitioned.valid)
+        self.invalidPurposeRefs = partitioned.invalid.sorted()
     }
 
     public func encode(to encoder: Encoder) throws {
