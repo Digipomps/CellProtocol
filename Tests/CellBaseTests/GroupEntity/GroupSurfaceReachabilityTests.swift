@@ -138,13 +138,17 @@ final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
     /// their approvals) live in the membership cell. No group surface
     /// reaches into it: there is no surface for the membership cell yet.
     func testNoGroupSurfaceIsAWayIntoTheMembershipCell() throws {
+        // Every action a surface reaches, with or without root data, is read
+        // through the group cell's own label: none is under the membership
+        // cell's label, the vault's or any other.
+        let membership = GroupMembershipContract.label + "."
         for surface in GroupSurface.allCases {
-            let reachable = SkeletonReachabilityAudit.reachableActionKeypaths(try skeleton(surface), context: withRootData)
-            for found in reachable {
-                let key = String(found.dropFirst(prefix.count))
-                XCTAssertFalse(
-                    GroupMembershipContract.writeKeys.contains(key) && !GroupEntityContract.writeKeys.contains(key),
-                    "\(surface): \(found) is a membership key")
+            for context in [SkeletonReachabilityContext(), withRootData, .row] {
+                let reachable = SkeletonReachabilityAudit.reachableActionKeypaths(try skeleton(surface), context: context)
+                for found in reachable {
+                    XCTAssertFalse(found.hasPrefix(membership), "\(surface): \(found) is under the membership cell's label")
+                    XCTAssertTrue(found.hasPrefix(prefix), "\(surface): \(found) is not under \(GroupEntityContract.label)")
+                }
             }
         }
         XCTAssertEqual(GroupSurface.allCases, [.owner, .newRole], "a new surface must be audited here")
