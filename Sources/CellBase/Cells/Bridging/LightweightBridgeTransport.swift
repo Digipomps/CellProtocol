@@ -274,6 +274,52 @@ private final class LightweightInvalidation: @unchecked Sendable {
     }
 }
 
+/// Frames read from the socket, in arrival order, waiting for the delegate (HD-0530).
+/// URLSessionWebSocketTask reads frames, pongs included, only while a receive is
+/// posted. A delegate that holds one message must therefore not stop the reading:
+/// the client keeps a receive posted and stops only while this queue is full.
+private final class URLSessionLightweightWebSocketInbox: @unchecked Sendable {
+    enum Item {
+        case message(URLSessionWebSocketTask.Message, bytes: Int)
+        /// The socket ended (receive failure or close). Handled after the messages before it.
+        case end(Error?)
+    }
+    private let lock = NSLock()
+    private var items: [Item] = []
+    private var bytes = 0
+    private var delivering = false
+    private var readingHeld = false
+    private let maximumBytes: Int
+    init(maximumBytes: Int = 4 * 1024 * 1024) { self.maximumBytes = maximumBytes }
+
+    /// Queues an item. startDelivery: no delivery loop runs, start one.
+    /// keepReading: post the next receive now; otherwise pop() releases it.
+    func push(_ item: Item) -> (startDelivery: Bool, keepReading: Bool) {
+        lock.withLock {
+            items.append(item)
+            let start = !delivering
+            delivering = true
+            guard case .message(_, let cost) = item else { return (start, false) }
+            bytes += cost
+            readingHeld = bytes >= maximumBytes
+            return (start, !readingHeld)
+        }
+    }
+
+    /// The next item, or nil when the queue is empty (the loop ends).
+    /// resumeReading: a receive held back by a full queue may be posted now.
+    func pop() -> (item: Item, resumeReading: Bool)? {
+        lock.withLock {
+            guard !items.isEmpty else { delivering = false; return nil }
+            let item = items.removeFirst()
+            if case .message(_, let cost) = item { bytes -= cost }
+            let resume = readingHeld && bytes < maximumBytes
+            if resume { readingHeld = false }
+            return (item, resume)
+        }
+    }
+}
+
 final class URLSessionLightweightWebSocketClient: NSObject, LightweightWebSocketClient, URLSessionWebSocketDelegate, @unchecked Sendable {
     private let delegateBox = WeakLightweightWebSocketDelegateBox()
 
@@ -290,6 +336,7 @@ final class URLSessionLightweightWebSocketClient: NSObject, LightweightWebSocket
     private let delegateQueue = OperationQueue()
     private let state = URLSessionLightweightWebSocketState()
     private let callbacks = BridgeOwnedTasks()
+    private let inbox = URLSessionLightweightWebSocketInbox()
     private let invalidated = LightweightInvalidation()
     private let closeLock = NSLock()
     private var connectStarted = false
@@ -407,13 +454,14 @@ final class URLSessionLightweightWebSocketClient: NSObject, LightweightWebSocket
         }) else { _ = requestDisconnect(); return }
         _ = task
     }
+    // The end of the socket is handled after the messages read before it.
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         guard state.matches(session: session, task: webSocketTask) else { return }
-        _ = requestDisconnect(notify: true)
+        enqueue(.end(nil))
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, state.matches(session: session, task: task) else { return }
-        _ = requestDisconnect(error: error, notify: true)
+        enqueue(.end(error))
     }
     func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
         invalidated.complete()
@@ -448,30 +496,59 @@ final class URLSessionLightweightWebSocketClient: NSObject, LightweightWebSocket
         await completion.finishTimeout()
     }
 
+    // A receive stays posted while the delegate handles earlier messages, so pongs
+    // and the close frame are read (HD-0530). Messages still reach the delegate one
+    // at a time, in order; reading pauses only while the inbox is full.
     private func receiveNextMessage() {
         guard !callbacks.isClosed, let task = state.activeTask() else { return }
         task.receive { [self] result in
-            let cost: Int
             switch result {
-            case .failure: cost = 0
-            case .success(.string(let text)): cost = text.utf8.count
-            case .success(.data(let data)): cost = data.count
-            @unknown default: cost = Int.max
-            }
-            guard cost <= 1024 * 1024,
-                  self.callbacks.submit(bytes: cost, { [self] in
-                guard !callbacks.isClosed, state.activeTask() === task else { return }
-                switch result {
-                case .failure(let error): _ = requestDisconnect(error: error, notify: true)
-                case .success(let message):
-                    switch message {
-                    case .string(let text): await delegate?.client(self, didReceive: text)
-                    case .data(let data): await delegate?.client(self, didReceive: data)
-                    @unknown default: _ = requestDisconnect(error: LightweightBridgeTransportError.connectionClosed, notify: true)
-                    }
-                    receiveNextMessage()
+            case .failure(let error):
+                enqueue(.end(error))
+            case .success(let message):
+                let cost: Int
+                switch message {
+                case .string(let text): cost = text.utf8.count
+                case .data(let data): cost = data.count
+                @unknown default: cost = Int.max
                 }
-            }) != nil else { _ = self.requestDisconnect(error: LightweightBridgeTransportError.connectionClosed, notify: true); return }
+                guard cost <= 1024 * 1024 else {
+                    _ = requestDisconnect(error: LightweightBridgeTransportError.connectionClosed, notify: true)
+                    return
+                }
+                if enqueue(.message(message, bytes: cost)) { receiveNextMessage() }
+            }
+        }
+    }
+
+    /// Queues an item and starts the delivery loop if none runs. Returns keepReading.
+    @discardableResult
+    private func enqueue(_ item: URLSessionLightweightWebSocketInbox.Item) -> Bool {
+        let next = inbox.push(item)
+        if next.startDelivery, callbacks.submit({ [self] in await deliverInbox() }) == nil {
+            if case .end(let error) = item { _ = requestDisconnect(error: error, notify: true) }
+            else { _ = requestDisconnect(error: LightweightBridgeTransportError.connectionClosed, notify: true) }
+            return false
+        }
+        return next.keepReading
+    }
+
+    private func deliverInbox() async {
+        while let next = inbox.pop() {
+            guard !callbacks.isClosed else { return }
+            guard case .message(let message, _) = next.item, state.activeTask() != nil else {
+                // An end is handled even before didOpen: a failed connect must not wait for the connect timeout.
+                if case .end(let error) = next.item { _ = requestDisconnect(error: error, notify: true) }
+                return
+            }
+            if next.resumeReading { receiveNextMessage() }
+            switch message {
+            case .string(let text): await delegate?.client(self, didReceive: text)
+            case .data(let data): await delegate?.client(self, didReceive: data)
+            @unknown default:
+                _ = requestDisconnect(error: LightweightBridgeTransportError.connectionClosed, notify: true)
+                return
+            }
         }
     }
 }
