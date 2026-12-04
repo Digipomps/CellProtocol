@@ -1488,13 +1488,13 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
 
     private static var proposeInputSchema: ValueType {
         ExploreContract.objectSchema(properties: GroupEntitySchema.object {
-            $0[ActionField.kind] = ExploreContract.schema(type: "string", description: "role.issue, role.revoke or policy.amend.")
+            $0[ActionField.kind] = ExploreContract.schema(type: "string", description: "role.issue, role.revoke, policy.amend, membership.admit or membership.revoke.")
             $0[ActionField.proposer] = ExploreContract.schema(type: "data", description: "The proposer's public descriptor, as JSON bytes.")
-            $0[ActionField.subject] = ExploreContract.schema(type: "data", description: "role.issue: the recipient's public descriptor, as JSON bytes.")
+            $0[ActionField.subject] = ExploreContract.schema(type: "data", description: "role.issue and membership.admit: the recipient's public descriptor, as JSON bytes.")
             $0[ActionField.role] = ExploreContract.schema(type: "string", description: "role.issue.")
             $0[ActionField.cohort] = ExploreContract.schema(type: "string", description: "role.issue, optional.")
-            $0[ActionField.validUntil] = ExploreContract.schema(type: "string", description: "role.issue: ISO 8601.")
-            $0[ActionField.credentialIDs] = ExploreContract.schema(type: "list", description: "role.revoke.")
+            $0[ActionField.validUntil] = ExploreContract.schema(type: "string", description: "role.issue and membership.admit: ISO 8601.")
+            $0[ActionField.credentialIDs] = ExploreContract.schema(type: "list", description: "role.revoke and membership.revoke.")
             $0[ActionField.policyJSON] = ExploreContract.schema(type: "data", description: "policy.amend: the next policy, as JSON bytes.")
         }, requiredKeys: [ActionField.kind, ActionField.proposer])
     }
@@ -1526,6 +1526,21 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             throw OrganizationVaultCellError.invalidPayload("\(field)_missing")
         }
         return trimmed
+    }
+
+    /// The credential ids of a revocation, none empty.
+    private static func credentialIDs(_ object: Object) throws -> [String] {
+        guard case .list(let values)? = object[ActionField.credentialIDs], values.isEmpty == false else {
+            throw OrganizationVaultCellError.invalidPayload("credentialIDs_missing")
+        }
+        var ids: [String] = []
+        for value in values {
+            guard case .string(let id) = value, id.isEmpty == false else {
+                throw OrganizationVaultCellError.invalidPayload("credentialIDs_invalid")
+            }
+            ids.append(id)
+        }
+        return ids
     }
 
     /// Builds the proposal and the payload it is a proposal for. The vault
@@ -1581,16 +1596,7 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
             proposal = built.proposal
             payloadJSON = try Self.jsonData(built.credential)
         case OrganizationActionClass.roleRevoke:
-            guard case .list(let values)? = object[ActionField.credentialIDs], values.isEmpty == false else {
-                throw OrganizationVaultCellError.invalidPayload("credentialIDs_missing")
-            }
-            var ids: [String] = []
-            for value in values {
-                guard case .string(let id) = value, id.isEmpty == false else {
-                    throw OrganizationVaultCellError.invalidPayload("credentialIDs_invalid")
-                }
-                ids.append(id)
-            }
+            let ids = try Self.credentialIDs(object)
             // A list that revokes nothing new would spend a sequence number
             // on no change.
             let alreadyRevoked = Set(await vault.statusList?.revokedCredentialIDs ?? [])
@@ -1598,6 +1604,34 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
                 throw OrganizationVaultCellError.invalidPayload("nothing_to_revoke")
             }
             let built = try await vault.proposeRevocation(credentialIDs: ids, proposer: proposer, now: now)
+            proposal = built.proposal
+            payloadJSON = try Self.jsonData(built.list)
+        case OrganizationActionClass.membershipAdmit:
+            // A membership credential with the policy's member role, admitted
+            // by a moderator (or the owners) who judged the request. The
+            // role is the vault's to set: none is taken from the payload.
+            let subject = try Self.descriptor(object, ActionField.subject)
+            let validUntil = try Self.text(object, ActionField.validUntil)
+            guard GroupDefinition.date(validUntil) != nil else {
+                throw OrganizationVaultCellError.invalidPayload("validUntil_invalid")
+            }
+            let built = try await vault.proposeMembership(
+                subject: subject,
+                admittedVia: .moderator,
+                validUntil: validUntil,
+                proposer: proposer,
+                now: now
+            )
+            proposal = built.proposal
+            payloadJSON = try Self.jsonData(built.credential)
+        case OrganizationActionClass.membershipRevoke:
+            let ids = try Self.credentialIDs(object)
+            let alreadyRevoked = Set(await vault.statusList?.revokedCredentialIDs ?? [])
+            guard ids.contains(where: { alreadyRevoked.contains($0) == false }) else {
+                throw OrganizationVaultCellError.invalidPayload("nothing_to_revoke")
+            }
+            // Membership credentials only: the vault refuses any other.
+            let built = try await vault.proposeMembershipRevocation(credentialIDs: ids, proposer: proposer, now: now)
             proposal = built.proposal
             payloadJSON = try Self.jsonData(built.list)
         case OrganizationActionClass.policyAmend:
@@ -1708,6 +1742,22 @@ public final class OrganizationVaultCell: GeneralCell, MeddleOperationAuthorizat
                 resultJSON = try Self.jsonData(signed)
                 // The node mirrors the new list before the caller hears of
                 // it, not at the next heartbeat.
+                guard await offerStatusList(of: vault) else {
+                    write { $0.phase = .refused(.statusListInvalid) }
+                    throw OrganizationVaultCellError.notReady(.statusListInvalid)
+                }
+            case OrganizationActionClass.membershipAdmit:
+                guard let credential = try? JSONDecoder().decode(VCClaim.self, from: payloadJSON) else {
+                    throw undecodable
+                }
+                let signed = try await vault.admitMember(credential: credential, bundle: bundle, now: now)
+                resultJSON = try Self.jsonData(signed)
+            case OrganizationActionClass.membershipRevoke:
+                guard let list = try? JSONDecoder().decode(OrganizationRoleStatusList.self, from: payloadJSON) else {
+                    throw undecodable
+                }
+                let signed = try await vault.revokeMembership(list: list, bundle: bundle, now: now)
+                resultJSON = try Self.jsonData(signed)
                 guard await offerStatusList(of: vault) else {
                     write { $0.phase = .refused(.statusListInvalid) }
                     throw OrganizationVaultCellError.notReady(.statusListInvalid)
