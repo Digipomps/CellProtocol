@@ -365,8 +365,11 @@ Sist kontrollert mot koden: 2026-12-04 (gren `claude/cellbase-group-entity`). Fo
   for eiere. Det finnes ingen flate for medlemskapscellen ennå (krever G1-GUI).
 - **Rollesjekk uten nettverk.** En rollesjekk leser bare nodens speil av statuslisten. Er speilet eldre
   enn 600 sekunder, er svaret `unknown`, ikke «ingen rolle». Gjennom TrustedIssuers heter grunnen
-  `revocation_status_unknown`. En tjeneste med egne avslagskoder oversetter selv; kvotetjenesten for
-  studenter bruker `role_status_unknown`. Se `Docs/GroupEntity_Consumer_Role_Check.md`.
+  `revocation_status_unknown`. En tjeneste med egne avslagskoder oversetter selv. Kvotetjenesten for
+  studenter er spesifisert til å svare `role_status_unknown` (CellProtocolDocuments,
+  `Deliverables/PDD_informasjonssystemer-gruppeentitet_2026-11-17/FORMAALSSPEC.md`, testen
+  `test.ge.status-offline`, etter Mistral-kvote-PDD-en); tjenesten er ikke bygget ennå. Se
+  `Docs/GroupEntity_Consumer_Role_Check.md`.
 
 ## Bevis overfor andre: fullmakts-VC
 
