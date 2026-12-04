@@ -536,7 +536,8 @@ public final class GroupEntityHost: @unchecked Sendable {
                         await withdrawResolve(named: name)
                         return try refused(.groupBindingMismatch)
                     }
-                    return GroupCellRegistration(entry: entry, cell: cell, refusal: nil)
+                    await registerMembershipCell(definition, owner: owner)
+                    return GroupCellRegistration(entry: self.entry(for: anchor) ?? entry, cell: cell, refusal: nil)
                 }
                 refusal = .cellRestoreRejected
             case .missing:
@@ -569,7 +570,8 @@ public final class GroupEntityHost: @unchecked Sendable {
             } catch {
                 return try refused(.groupBindingMismatch)
             }
-            return GroupCellRegistration(entry: entry, cell: cell, refusal: nil)
+            await registerMembershipCell(definition, owner: owner)
+            return GroupCellRegistration(entry: self.entry(for: anchor) ?? entry, cell: cell, refusal: nil)
         }
     }
 
@@ -635,7 +637,8 @@ public final class GroupEntityHost: @unchecked Sendable {
     /// Adds a persistent, strict resolve for `name` with `owner` as its
     /// owner, once. A name the resolver already holds is a conflict.
     func addResolve<T: Emit & OwnerInstantiable>(
-        named name: String, identityDomain: String, owner: Identity, type: T.Type
+        named name: String, identityDomain: String, owner: Identity, type: T.Type,
+        persistency: Persistancy = .persistant
     ) async throws {
         if locked({ resolvesAdded.contains(name) }) {
             return
@@ -644,7 +647,7 @@ public final class GroupEntityHost: @unchecked Sendable {
             try await resolver.addCellResolve(
                 name: name,
                 cellScope: .scaffoldUnique,
-                persistency: .persistant,
+                persistency: persistency,
                 identityDomain: identityDomain,
                 owner: owner,
                 ownerPolicy: .strict,

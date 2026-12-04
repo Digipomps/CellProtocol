@@ -292,21 +292,35 @@ extension GroupEntityCell {
     }
 
     /// The requester as the group holds it: the stored descriptor of the
-    /// owner with the requester's key. Its label may differ from the one the
-    /// requester's identity carries now.
-    func storedOwner(_ requester: Identity, view: VaultView) throws -> IdentityPublicKeyDescriptor {
+    /// member with the requester's key who holds a role a rule deciding
+    /// `actionClass` requires, in the policy in force. Its label may differ
+    /// from the one the requester's identity carries now. Who may propose
+    /// or decide follows the rules, never a role's name; the vault decides
+    /// again on its own.
+    /// Purpose access-in-agreement (iteration 6).
+    func storedMember(
+        _ requester: Identity, actingOn actionClass: String, view: VaultView
+    ) throws -> IdentityPublicKeyDescriptor {
         guard let presented = Self.presented(requester),
-              let stored = ownerDescriptor(presented, view: view) else {
+              phase(view) == .ready, let ledger = view.ledger,
+              let member = ledger.policy.member(presented, actingOn: actionClass) else {
             throw GroupEntityCellError.refused("requester_unknown")
         }
-        return stored
+        return member.identity
     }
 
-    /// Asks the vault to build the proposal, with the requester as proposer,
-    /// and keeps it as waiting. The summary is the vault's own.
-    func createProposal(_ payload: Object, requester: Identity, view: VaultView) async throws -> ValueType {
-        let (ledger, bound) = try ready(view)
-        let proposer = try storedOwner(requester, view: view)
+    /// The action classes `proposal.create` takes.
+    static let ownerProposalKinds: Set<String> = [
+        OrganizationActionClass.roleIssue, OrganizationActionClass.roleRevoke, OrganizationActionClass.policyAmend,
+    ]
+
+    /// The first part of a request to the vault's `propose`: the kind, and
+    /// the proposer as the group holds them. Refused when the requester may
+    /// not act on `kind`, and when too many proposals wait.
+    func proposalRequest(
+        kind: String, requester: Identity, view: VaultView
+    ) throws -> (request: Object, proposer: IdentityPublicKeyDescriptor) {
+        let proposer = try storedMember(requester, actingOn: kind, view: view)
         guard let proposerJSON = try? Self.jsonData(proposer) else {
             throw GroupEntityCellError.refused("requester_unknown")
         }
@@ -314,12 +328,26 @@ extension GroupEntityCell {
             throw GroupEntityCellError.refused("too_many_pending")
         }
         typealias Action = OrganizationVaultCell.ActionField
-        let kind = try Self.text(payload, ProposalField.kind)
-        var recipient: IdentityPublicKeyDescriptor?
-        var request = GroupEntitySchema.object {
+        let request = GroupEntitySchema.object {
             $0[Action.kind] = .string(kind)
             $0[Action.proposer] = .data(proposerJSON)
         }
+        return (request, proposer)
+    }
+
+    /// Asks the vault to build the proposal, with the requester as proposer,
+    /// and keeps it as waiting. The summary is the vault's own.
+    func createProposal(_ payload: Object, requester: Identity, view: VaultView) async throws -> ValueType {
+        let (ledger, bound) = try ready(view)
+        typealias Action = OrganizationVaultCell.ActionField
+        let kind = try Self.text(payload, ProposalField.kind)
+        guard Self.ownerProposalKinds.contains(kind) else {
+            throw GroupEntityCellError.invalidPayload("kind_unsupported")
+        }
+        let started = try proposalRequest(kind: kind, requester: requester, view: view)
+        var request = started.request
+        let proposer = started.proposer
+        var recipient: IdentityPublicKeyDescriptor?
         switch kind {
         case OrganizationActionClass.roleIssue:
             let role = try Self.text(payload, ProposalField.role)
@@ -347,7 +375,21 @@ extension GroupEntityCell {
         default:
             throw GroupEntityCellError.invalidPayload("kind_unsupported")
         }
+        return try await proposeThroughVault(
+            request, proposer: proposer, recipient: recipient, requester: requester, ledger: ledger, bound: bound)
+    }
 
+    /// Has the vault build the proposal `request` asks for, checks it is the
+    /// one asked for, and keeps it as waiting.
+    func proposeThroughVault(
+        _ request: Object,
+        proposer: IdentityPublicKeyDescriptor,
+        recipient: IdentityPublicKeyDescriptor?,
+        requester: Identity,
+        ledger: Ledger,
+        bound: Bound
+    ) async throws -> ValueType {
+        typealias Action = OrganizationVaultCell.ActionField
         let answer: ValueType?
         do {
             let (vault, owner) = try await vault(bound)
@@ -364,6 +406,7 @@ extension GroupEntityCell {
               case .data(let payloadJSON)? = built[Action.payloadJSON],
               let proposal = try? JSONDecoder().decode(OrganizationActionProposal.self, from: proposalJSON),
               proposal.proposer == proposer,
+              case .string(let kind)? = request[Action.kind], proposal.actionClass == kind,
               proposal.organizationAnchorID == bound.definition.anchor.id else {
             throw GroupEntityCellError.notReady(.vaultUnreachable)
         }
@@ -848,7 +891,7 @@ extension GroupEntityCell {
         guard record.status == .pending else {
             throw GroupEntityCellError.refused(record.status == .expired ? "proposal_expired" : "proposal_not_pending")
         }
-        let approver = try storedOwner(requester, view: view)
+        let approver = try storedMember(requester, actingOn: record.proposal.actionClass, view: view)
         guard record.approvals.contains(where: { $0.approver.uuid == approver.uuid }) == false else {
             throw GroupEntityCellError.refused("already_decided")
         }
@@ -1122,9 +1165,9 @@ extension GroupEntityCell {
             return nil
         }
         switch actionClass {
-        case OrganizationActionClass.roleIssue:
+        case OrganizationActionClass.roleIssue, OrganizationActionClass.membershipAdmit:
             return (try? JSONDecoder().decode(VCClaim.self, from: resultJSON))?.id
-        case OrganizationActionClass.roleRevoke:
+        case OrganizationActionClass.roleRevoke, OrganizationActionClass.membershipRevoke:
             return (try? JSONDecoder().decode(OrganizationRoleStatusList.self, from: resultJSON)).map { String($0.sequence) }
         case OrganizationActionClass.policyAmend:
             return (try? JSONDecoder().decode(GovernancePolicy.self, from: resultJSON)).map { String($0.version) }
@@ -1253,7 +1296,8 @@ extension GroupEntityCell {
         // The holder is told, by whatever the host delivers with. What the
         // delivery answers changes nothing here: the holder can always fetch
         // the credential through `credentials.mine`.
-        if record.proposal.actionClass == OrganizationActionClass.roleIssue,
+        if record.proposal.actionClass == OrganizationActionClass.roleIssue
+            || record.proposal.actionClass == OrganizationActionClass.membershipAdmit,
            let credential = Self.issuedCredential(answer),
            let recipient = record.recipient {
             _ = await bound.adapters.delivery.notify(GroupCredentialNotice(

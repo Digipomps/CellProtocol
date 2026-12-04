@@ -36,6 +36,7 @@ enum GroupTableRefusal: String, Error, Equatable, Sendable, CaseIterable {
     /// The group already has another cell in this place.
     case groupCellFixed = "group_cell_fixed"
     case vaultCellFixed = "vault_cell_fixed"
+    case membershipCellFixed = "membership_cell_fixed"
 
     /// The code a group, or its host, answers with.
     var refusal: GroupEntityRefusal {
@@ -49,7 +50,7 @@ enum GroupTableRefusal: String, Error, Equatable, Sendable, CaseIterable {
             return .displayNameTaken
         case .notRegistered:
             return .notRegistered
-        case .cellTaken, .groupCellFixed:
+        case .cellTaken, .groupCellFixed, .membershipCellFixed:
             return .groupBindingMismatch
         case .vaultCellFixed:
             return .vaultBindingMismatch
@@ -150,6 +151,11 @@ struct GroupTableEntry: Sendable {
         /// them. Once set, a cell stays.
         var groupCellUUID: String?
         var vaultCellUUID: String?
+        /// The group's membership cell, set when the host registers it
+        /// beside a group cell it has bound. It holds nothing of its own and
+        /// is in no ledger: each start registers it again. Once set in a
+        /// table, it stays.
+        var membershipCellUUID: String?
         /// Why the group does not serve. One group's refusal is its own.
         var refusal: GroupEntityRefusal?
         /// The stop the node ledger holds. A resume through the operator
@@ -384,6 +390,9 @@ final class GroupResolverTable: @unchecked Sendable {
             if let held = entry.state.vaultCellUUID, next.vaultCellUUID != held {
                 throw GroupTableRefusal.vaultCellFixed
             }
+            if let held = entry.state.membershipCellUUID, next.membershipCellUUID != held {
+                throw GroupTableRefusal.membershipCellFixed
+            }
             // What closes does not open again, and a configured stop stays.
             if entry.state.genesisRecorded {
                 next.genesisRecorded = true
@@ -399,12 +408,13 @@ final class GroupResolverTable: @unchecked Sendable {
                 next.configuredStop = nil
             }
             #endif
-            let cells = [next.groupCellUUID, next.vaultCellUUID].compactMap { $0 }
+            let cells = [next.groupCellUUID, next.vaultCellUUID, next.membershipCellUUID].compactMap { $0 }
             guard cells.allSatisfy({ $0.isEmpty == false }), Set(cells).count == cells.count else {
                 throw GroupTableRefusal.cellTaken
             }
             for (otherFingerprint, other) in entries where otherFingerprint != fingerprint {
-                let theirs = [other.state.groupCellUUID, other.state.vaultCellUUID].compactMap { $0 }
+                let theirs = [other.state.groupCellUUID, other.state.vaultCellUUID, other.state.membershipCellUUID]
+                    .compactMap { $0 }
                 guard Set(theirs).isDisjoint(with: cells) else {
                     throw GroupTableRefusal.cellTaken
                 }

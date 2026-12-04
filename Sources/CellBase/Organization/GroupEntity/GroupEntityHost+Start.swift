@@ -543,6 +543,51 @@ extension GroupEntityHost {
             return
         }
         await vault.startIfBound()
+        await registerMembershipCell(definition, owner: owner)
+    }
+
+    /// Registers the group's membership cell beside a group cell the host
+    /// has bound, with the same owner identity (design decision 2). The
+    /// cell holds nothing of its own, so it is not stored and not in the
+    /// node ledger: every start registers it again. A name another cell
+    /// holds, or any step that fails, leaves the group without one: nobody
+    /// then reaches its keys, and the group cell serves as before.
+    /// Purpose access-in-agreement (iteration 6).
+    func registerMembershipCell(_ definition: GroupDefinition, owner: Identity) async {
+        let anchor = definition.anchor
+        guard let entry = entry(for: anchor), entry.state.refusal == nil,
+              entry.state.groupCellUUID != nil, entry.state.membershipCellUUID == nil else {
+            return
+        }
+        let name = definition.names.membership
+        func skip(_ why: String) async {
+            CellBase.diagnosticLog(
+                "GroupEntityHost: no membership cell for \(anchor.id): \(why)",
+                domain: .lifecycle
+            )
+        }
+        guard resolver.groupTable.holdsCellName(name) == false,
+              await resolver.resolveOwnerPolicy(named: name) == nil else {
+            return await skip("name_taken")
+        }
+        do {
+            try await addResolve(
+                named: name, identityDomain: anchor.ownerContext, owner: owner, type: GroupMembershipCell.self,
+                persistency: .ephemeral)
+        } catch {
+            return await skip("resolve_refused")
+        }
+        guard let made = try? await resolver.cellAtEndpoint(endpoint: Self.endpoint(name), requester: owner),
+              let cell = made as? GroupMembershipCell else {
+            await withdrawResolve(named: name)
+            return await skip("cell_unavailable")
+        }
+        do {
+            try update(anchor) { $0.membershipCellUUID = cell.uuid }
+        } catch {
+            await withdrawResolve(named: name)
+            return await skip("binding_refused")
+        }
     }
 
     /// Builds the group cell of a registered group and stores it, verified,
