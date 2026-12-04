@@ -333,6 +333,41 @@ Sist kontrollert mot koden: 2026-11-30 (branch `claude/medlemsbevis-gruppe`). Fo
   `org.bundle.membership-admit.moderator`, `org.bundle.role-issue.moderator`, `org.status.membership-revoked`,
   `org.membership.access-matrix.json` og `org.membership.pseudonym-vectors.json`.
 
+## Iterasjon 6: rolle som node (bygd 2026-12-04)
+
+Sist kontrollert mot koden: 2026-12-04 (gren `claude/cellbase-group-entity`). Formål og plan:
+`CellProtocolDocuments/Deliverables/PDD_informasjonssystemer-gruppeentitet_2026-11-17/`
+(`PLAN-TILLEGG_ITERASJON6.md`, `ROLLE-SOM-NODE.md`). Dette avsnittet går foran ordene `member`,
+`moderator` og `OrganizationRole.moderator` i avsnittet over: de finnes ikke lenger som faste roller.
+
+- **Id-er uten mening.** En rolle er en id på nøyaktig 12 tegn fra `[a-z0-9-]` (`GroupIdentifier`).
+  Det samme gjelder regel-id-er, `amendmentRuleID` og mal-id-er. Alt annet avvises likt i Swift, Python
+  og Go. Handlingsklasser (`role.issue`, `policy.amend`, `membership.admit` og de andre), meldingskoder
+  og `admittedVia`-verdier beholder lesbare koder.
+- **Eier og medlem i policyen.** `GovernancePolicy.ownerRoleID` sier hvilken rolle som eier gruppa, og
+  `memberRoleID` hvilken rolle et medlemsbevis har. Begge er med i policy-hashen og endres bare med
+  `policy.amend`. Ingen kode finner eier eller medlem ved et ord. En moderatorrolle settes med
+  `moderatorRoleID` i malen (`OwnershipAgreement`), og kan ikke være eierrollen.
+- **Rollenavn.** Hva en rolle heter, står i gruppas rollekatalog per språk (`GroupRoleCatalogue`,
+  `labels`), unikt per språk. Eierne styrer katalogen. Navn på handlinger og maler følger med CellBase
+  (`fixtures/interop/v1/group-labels.v1.json`). Et navn avgjør aldri noe: ingenting som gir eller nekter
+  tilgang, leser et navn.
+- **Det som signeres, er språknøytralt.** `payloadSummary` er en meldingskode med id-er
+  (`summary.role-issue`, `summary.role-revoke`, `summary.policy-amend` og flere), aldri en setning.
+  Navnene settes inn når sammendraget vises (`GroupLabels`), på språket i gruppas definisjon
+  (`locale`), med et kort fingeravtrykk (`Ref. xxxx·xx`). Finnes det ikke noe navn, vises en nøytral
+  plassholder med fingeravtrykk av id-en, aldri id-en som navn. Språk per godkjenner er ikke laget.
+- **Medlemskapscellen.** Moderatorer tar opp og fjerner medlemmer i en egen celle per gruppe
+  (`GroupMembershipCell`), med egen Agreement-mal. Nøklene er `admit.propose`, `revoke.propose`,
+  `proposal.challenge`, `proposal.approve`, `proposal.reject` og `proposals.mine`. Vilkåret slipper inn
+  et medlem av policyen som gjelder, med en rolle som en regel for `membership.*` nevner. Cellen holder
+  ingen egen tilstand; forslagene går til gruppecellen og gruppas hvelv. Gruppecellen er fortsatt bare
+  for eiere. Det finnes ingen flate for medlemskapscellen ennå (krever G1-GUI).
+- **Rollesjekk uten nettverk.** En rollesjekk leser bare nodens speil av statuslisten. Er speilet eldre
+  enn 600 sekunder, er svaret `unknown`, ikke «ingen rolle». Gjennom TrustedIssuers heter grunnen
+  `revocation_status_unknown`. En tjeneste med egne avslagskoder oversetter selv; kvotetjenesten for
+  studenter bruker `role_status_unknown`. Se `Docs/GroupEntity_Consumer_Role_Check.md`.
+
 ## Bevis overfor andre: fullmakts-VC
 
 Når en person handler på vegne av selskapet, presenterer hen en VP med to
