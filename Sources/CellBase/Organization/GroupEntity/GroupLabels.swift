@@ -313,6 +313,9 @@ public struct GroupSummaryContext: Sendable {
     /// The role catalogue the role labels come from. For a catalogue
     /// proposal, the proposed catalogue.
     public var catalogue: GroupRoleCatalogue
+    /// For a catalogue proposal: the catalogue in force, so that a role
+    /// that keeps its id and changes its label is said to change.
+    public var previousCatalogue: GroupRoleCatalogue?
     /// The policy in force, for the names of roles by their place in it.
     public var policy: GovernancePolicy?
     /// For an amendment: the proposed policy.
@@ -331,10 +334,12 @@ public struct GroupSummaryContext: Sendable {
         nextPolicy: GovernancePolicy? = nil,
         names: [String: String] = [:],
         credentials: [String: GroupSummaryCredential] = [:],
-        timeZoneID: String = "UTC"
+        timeZoneID: String = "UTC",
+        previousCatalogue: GroupRoleCatalogue? = nil
     ) {
         self.locale = locale
         self.catalogue = catalogue
+        self.previousCatalogue = previousCatalogue
         self.policy = policy
         self.nextPolicy = nextPolicy
         self.names = names
@@ -431,6 +436,24 @@ extension GroupLabels {
                 "version": summary.text("version") ?? "?",
                 "roles": summary.list("roles").map { role($0, context.policy) }.joined(separator: separator),
             ])
+            // A role that keeps its id and changes its label in this
+            // language is said, old and new, so a relabelling never reads
+            // as no change.
+            if case .closed(let before)? = context.previousCatalogue {
+                for id in summary.list("roles") {
+                    guard let old = before.first(where: { $0.id == id }), context.catalogue.role(id) != nil else {
+                        continue
+                    }
+                    let from = roleName(id, catalogue: .closed([old]), locale: locale)
+                    let to = roleName(id, catalogue: context.catalogue, locale: locale)
+                    guard from.text != to.text else { continue }
+                    if let gap = from.gap { gaps.append(gap) }
+                    if let gap = to.gap { gaps.append(gap) }
+                    say("summary.catalogue-relabel", [
+                        "from": from.text, "to": to.text, "fingerprint": Self.fingerprint(id),
+                    ])
+                }
+            }
         case .catalogueOpen?:
             say("summary.catalogue-open", ["version": summary!.text("version") ?? "?"])
         case nil:

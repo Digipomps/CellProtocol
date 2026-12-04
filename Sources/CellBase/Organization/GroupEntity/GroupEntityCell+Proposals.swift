@@ -858,6 +858,7 @@ extension GroupEntityCell {
         ExploreContract.objectSchema(properties: GroupEntitySchema.object {
             $0[ProposalField.proposalID] = ExploreContract.schema(type: "string")
             $0[ProposalField.decision] = ExploreContract.schema(type: "string", description: "approve or reject.")
+            $0[ProposalField.locale] = ExploreContract.schema(type: "string", description: "Optional. The approver's language tag; the shown summary is in it. Default: the group's language.")
             $0[purposeField] = ExploreContract.schema(type: "string", description: "Optional. One of the group's purposes.")
         }, requiredKeys: [ProposalField.proposalID, ProposalField.decision])
     }
@@ -871,6 +872,7 @@ extension GroupEntityCell {
             $0[ProposalField.challenge] = ExploreContract.schema(type: "data", description: "What the fresh authentication must answer.")
             $0[ProposalField.expiresAt] = ExploreContract.schema(type: "string", description: "ISO 8601. At most two minutes ahead.")
             $0[ProposalField.approverJSON] = ExploreContract.schema(type: "data", description: "The requester's descriptor as the group holds it. The approval names this approver.")
+            $0[ProposalField.shownSummary] = ExploreContract.schema(type: "object", description: "The proposal's signed summary as this group shows it, in the requested language, named with everything the group names it with (the policy in force and the proposed one, the catalogue in force and the proposed one, the credentials): locale, code, text, display, fingerprint, gaps.")
         }, requiredKeys: [
             ProposalField.proposalID, ProposalField.proposalHash, ProposalField.decision, ProposalField.nonce,
             ProposalField.challenge, ProposalField.expiresAt, ProposalField.approverJSON,
@@ -880,10 +882,17 @@ extension GroupEntityCell {
     /// Issues the nonce for one answer: this proposal, this decision, this
     /// approver. A second call replaces the first nonce.
     func issueChallenge(_ payload: Object, requester: Identity, view: VaultView) async throws -> ValueType {
-        let (_, bound) = try ready(view)
+        let (ledger, bound) = try ready(view)
         let proposalID = try Self.text(payload, ProposalField.proposalID)
         guard let decision = OrganizationApprovalDecision(rawValue: try Self.text(payload, ProposalField.decision)) else {
             throw GroupEntityCellError.invalidPayload("decision_unknown")
+        }
+        var locale = bound.definition.displayLocale
+        if let value = payload[ProposalField.locale], value != .null {
+            guard case .string(let tag) = value, GroupLabelLocale.isValid(tag) else {
+                throw GroupEntityCellError.invalidPayload("locale_invalid")
+            }
+            locale = tag
         }
         guard let record = read({ $0.log.records }).first(where: { $0.proposal.proposalID == proposalID }) else {
             throw GroupEntityCellError.refused("proposal_unknown")
@@ -909,6 +918,10 @@ extension GroupEntityCell {
         } catch let refusal as GroupApprovalNonceRefusal {
             throw GroupEntityCellError.refused(refusal.rawValue)
         }
+        // What the approver reads before answering: the group's own
+        // rendering, with the same context as its state and log use.
+        let shown = summaryText(record.proposal.payloadSummary, payloadJSON: record.payloadJSON,
+                                proposal: record.proposal, ledger: ledger, bound: bound, locale: locale)
         return .object(GroupEntitySchema.object {
             $0[ProposalField.proposalID] = .string(proposalID)
             $0[ProposalField.proposalHash] = .string(proposalHash.base64EncodedString())
@@ -917,6 +930,14 @@ extension GroupEntityCell {
             $0[ProposalField.challenge] = .data(issued.challenge)
             $0[ProposalField.expiresAt] = .string(IdentityLinkProtocolService.iso8601(issued.expiresAt))
             $0[ProposalField.approverJSON] = .data(approverJSON)
+            $0[ProposalField.shownSummary] = .object(GroupEntitySchema.object {
+                $0["locale"] = .string(locale)
+                $0["code"] = shown.code.map(ValueType.string) ?? .null
+                $0["text"] = .string(shown.text)
+                $0["display"] = .string(shown.display)
+                $0["fingerprint"] = .string(shown.fingerprint)
+                $0["gaps"] = Self.gapsValue(shown.gaps)
+            })
         })
     }
 

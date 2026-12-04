@@ -210,7 +210,7 @@ public struct GovernancePolicyAmendment: Codable, Equatable, Sendable {
     /// - `granted`, `withdrawn`: `"<roleID> <uuid>"` for each role a member
     ///   gains or loses, owners and moderators included, sorted;
     /// - `membersChanged`: uuids of members whose terms (validity, key
-    ///   description) change while their roles do not, sorted;
+    ///   description) change, whether or not their roles change too, sorted;
     /// - `membershipRule`: `added`, `removed` or `changed`, for the rules
     ///   that name a `membership.*` class;
     /// - `actions`: every action class whose rules change, sorted;
@@ -239,7 +239,11 @@ public struct GovernancePolicyAmendment: Codable, Equatable, Sendable {
             current.members.map { ($0.identity.uuid, $0) }, uniquingKeysWith: { first, _ in first })
         var changed: [String] = []
         for member in next.members {
-            guard let old = currentMembers[member.identity.uuid], Set(old.roles) == Set(member.roles) else { continue }
+            // Whether or not the roles change too: a new key or new terms
+            // for a member who stays is named on its own, never hidden
+            // behind a grant or a withdrawal.
+            guard var old = currentMembers[member.identity.uuid] else { continue }
+            if Set(old.roles) != Set(member.roles) { old.roles = member.roles }
             if old != member { changed.append(member.identity.uuid) }
         }
         put("membersChanged", changed)
