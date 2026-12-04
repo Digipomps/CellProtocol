@@ -28,6 +28,10 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case requiresThree = "requires.three"
     case requiresCount = "requires.count"
     case requiresAll = "requires.all"
+    /// `requires.all` on a proposal's rule line when the group has one owner
+    /// and that owner is the one reading it. A group that words
+    /// `requires.all` and not this says its own `requires.all`.
+    case requiresAllOnlyYou = "requires.all-only-you"
     case requiresUnknown = "requires.unknown"
     /// Moderators a clause needs: one, and any other number.
     case requiresModeratorOne = "requires.moderator-one"
@@ -62,6 +66,10 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// `{rule}` is the name of the proposal's action class, from the labels
     /// CellBase ships; a rule id is never shown.
     case proposalRule = "proposal.rule"
+    /// The rule line of a proposal nobody has approved yet. A group that
+    /// words `proposal.rule` and not this says its own `proposal.rule`, with
+    /// `{approved}` 0.
+    case proposalRuleNoneApproved = "proposal.rule.none-approved"
 
     case journalCreated = "journal.created"
     case journalApproved = "journal.approved"
@@ -151,6 +159,7 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .identityShort: return ["suffix"]
         case .proposalTitlePolicyAmendVersion: return ["version"]
         case .proposalRule: return ["rule", "requires", "approved"]
+        case .proposalRuleNoneApproved: return ["rule", "requires"]
         case .journalCreated, .journalExpired, .journalFailed: return ["summary"]
         case .journalApproved, .journalRejected: return ["actor", "summary"]
         case .recipientResolved: return ["label", "suffix"]
@@ -168,12 +177,26 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// as it likes, but it does not leave out what the sentence is there to
     /// say: who gets which role, which rule decides, how many. Everything
     /// the code has, except the group's own name in the two previews and the
-    /// two surface titles.
+    /// two surface titles, and the name of the action class on a proposal's
+    /// rule line, which stands under the proposal's title (approved v2
+    /// skeleton: «Krever alle eiere, det er bare deg nå.»).
     public var requiredPlaceholders: Set<String> {
         switch self {
         case .newRolePreview, .newRolePreviewCohort, .ownerTitle, .newRoleTitle:
             return placeholders.subtracting(["group"])
+        case .proposalRule, .proposalRuleNoneApproved:
+            return placeholders.subtracting(["rule"])
         default: return placeholders
+        }
+    }
+
+    /// The code whose words a group's table uses for this one when it words
+    /// that and not this.
+    public var unwordedFallsBackTo: GroupMessageCode? {
+        switch self {
+        case .requiresAllOnlyYou: return .requiresAll
+        case .proposalRuleNoneApproved: return .proposalRule
+        default: return nil
         }
     }
 
@@ -194,6 +217,7 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .requiresThree: return "three owners"
         case .requiresCount: return "{count} owners"
         case .requiresAll: return "all owners"
+        case .requiresAllOnlyYou: return "all owners, which is only you now"
         case .requiresUnknown: return "unknown"
         case .requiresModeratorOne: return "one moderator"
         case .requiresModeratorCount: return "{count} moderators"
@@ -217,6 +241,7 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .proposalTitleCatalogue: return "Change role catalogue"
         case .proposalExpires: return "Expires {date}."
         case .proposalRule: return "{rule}: needs {requires}. {approved} approved."
+        case .proposalRuleNoneApproved: return "{rule}: needs {requires}. Nobody has approved yet."
         case .journalCreated: return "Proposal: {summary}"
         case .journalApproved: return "Approved by {actor}: {summary}"
         case .journalRejected: return "Rejected by {actor}: {summary}"
@@ -331,13 +356,20 @@ public struct GroupMessageTable: Equatable, Sendable, Codable {
     }
 
     /// The pattern for `code`, with its `{placeholders}` still in it. The
-    /// date field's hint the group does not word is its own date pattern.
+    /// date field's hint the group does not word is its own date pattern. A
+    /// narrower code the group does not word, when it words the code it
+    /// narrows, is said with the group's own words for that code, so a group
+    /// worded before the narrower code existed is never shown English in the
+    /// middle of its own language.
     public func pattern(for code: GroupMessageCode) -> String {
         if let own = sentences[code] {
             return own
         }
         if code == .newRoleValidUntilPlaceholder {
             return pattern(for: .dateFormat).lowercased()
+        }
+        if let wider = code.unwordedFallsBackTo, sentences[wider] != nil {
+            return pattern(for: wider)
         }
         return code.neutralEnglish
     }

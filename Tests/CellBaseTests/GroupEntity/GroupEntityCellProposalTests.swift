@@ -82,7 +82,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(waiting.first?[Proposal.proposalHash], .string(created.proposalHash.base64EncodedString()))
         XCTAssertEqual(
             waiting.first?["rule"],
-            .string("Gi eller trekke rolle: krever én eier. 0 har godkjent. Utløper 09.12.2026.")
+            .string("Krever én eier. Ingen har godkjent ennå. Utløper 09.12.2026.")
         )
         XCTAssertEqual(waiting.first?["decidedByRequester"], .bool(false))
 
@@ -330,7 +330,7 @@ extension GroupEntityCellTests {
         var state = try await groupState(group, as: petter)
         let row = try XCTUnwrap(rows(state[GroupState.proposals]).first)
         XCTAssertEqual(row["title"], .string("Endre policy (v2)"))
-        XCTAssertEqual(row["rule"], .string("Endre policy eller eiere: krever alle eiere. 1 har godkjent. Utløper 09.12.2026."))
+        XCTAssertEqual(row["rule"], .string("Krever alle eiere. 1 har godkjent. Utløper 09.12.2026."))
         XCTAssertEqual(row["decidedByRequester"], .bool(false))
 
         // The other owner rejects. That is final, and nothing reached the

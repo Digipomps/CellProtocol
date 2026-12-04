@@ -89,6 +89,42 @@ final class GroupMessageTableTests: XCTestCase {
         }
     }
 
+    /// A group worded before `requires.all-only-you` and
+    /// `proposal.rule.none-approved` existed keeps its own words for them:
+    /// `requires.all` and `proposal.rule`, never English in the middle of
+    /// its language. A group that words neither gets CellBase's English.
+    func testANarrowerCodeNotWordedSaysTheGroupsWiderOne() throws {
+        let older = try GroupMessageTable(validating: [
+            "requires.all": "alle eiere",
+            "proposal.rule": "{rule}: krever {requires}. {approved} har godkjent.",
+        ])
+        XCTAssertEqual(older.sentence(.requiresAllOnlyYou), "alle eiere")
+        XCTAssertEqual(
+            older.sentence(.proposalRuleNoneApproved, ["rule": "Gi eller trekke rolle", "requires": "én eier", "approved": "0"]),
+            "Gi eller trekke rolle: krever én eier. 0 har godkjent.")
+        XCTAssertEqual(GroupMessageCode.requiresAllOnlyYou.unwordedFallsBackTo, .requiresAll)
+        XCTAssertEqual(GroupMessageCode.proposalRuleNoneApproved.unwordedFallsBackTo, .proposalRule)
+        XCTAssertEqual(
+            GroupMessageCode.allCases.filter { $0.unwordedFallsBackTo != nil },
+            [.requiresAllOnlyYou, .proposalRuleNoneApproved])
+
+        let neutral = GroupMessageTable.neutralEnglish
+        XCTAssertEqual(neutral.sentence(.requiresAllOnlyYou), "all owners, which is only you now")
+        XCTAssertEqual(
+            neutral.sentence(.proposalRuleNoneApproved, ["rule": "Change policy or owners", "requires": "all owners"]),
+            "Change policy or owners: needs all owners. Nobody has approved yet.")
+
+        let worded = try GroupMessageTable(validating: [
+            "requires.all": "alle eiere",
+            "requires.all-only-you": "alle eiere, det er bare deg nå",
+            "proposal.rule": "Krever {requires}. {approved} har godkjent.",
+            "proposal.rule.none-approved": "Krever {requires}. Ingen har godkjent ennå.",
+        ])
+        XCTAssertEqual(
+            worded.sentence(.proposalRuleNoneApproved, ["requires": worded.sentence(.requiresAllOnlyYou)]),
+            "Krever alle eiere, det er bare deg nå. Ingen har godkjent ennå.")
+    }
+
     func testAGroupWordsItsOwnSentences() throws {
         let table = try GroupMessageTable(validating: [
             "requires.all": "alle eiere",
@@ -168,6 +204,16 @@ final class GroupMessageTableTests: XCTestCase {
             .missingPlaceholder(.newRolePreviewCohort), "no cohort")
         XCTAssertEqual(refusal(["new-role.rule": "You approve with a passkey."]), .missingPlaceholder(.newRoleRule))
         XCTAssertEqual(refusal(["proposal.rule": "Rule {rule} needs {requires}."]), .missingPlaceholder(.proposalRule))
+        XCTAssertEqual(refusal(["proposal.rule": "{rule}: {approved} approved."]), .missingPlaceholder(.proposalRule))
+        XCTAssertNil(refusal(["proposal.rule": "Needs {requires}. {approved} approved."]))
+        XCTAssertEqual(
+            refusal(["proposal.rule.none-approved": "{rule}: nobody has approved yet."]),
+            .missingPlaceholder(.proposalRuleNoneApproved))
+        XCTAssertEqual(
+            refusal(["proposal.rule.none-approved": "Needs {requires}. {approved} approved."]),
+            .unknownPlaceholder(.proposalRuleNoneApproved), "nobody is not a count")
+        XCTAssertNil(refusal(["proposal.rule.none-approved": "Needs {requires}. Nobody has approved yet."]))
+        XCTAssertEqual(refusal(["requires.all-only-you": "all {count}"]), .unknownPlaceholder(.requiresAllOnlyYou))
         XCTAssertEqual(refusal(["journal.approved": "Approved: {summary}"]), .missingPlaceholder(.journalApproved))
         XCTAssertEqual(refusal(["policy.label": "Policy since {date}"]), .missingPlaceholder(.policyLabel))
         // The group's own name is the one thing a preview may leave out.
@@ -176,7 +222,12 @@ final class GroupMessageTableTests: XCTestCase {
         for code in GroupMessageCode.allCases {
             XCTAssertTrue(code.requiredPlaceholders.isSubset(of: code.placeholders), code.rawValue)
             let optional = code.placeholders.subtracting(code.requiredPlaceholders)
-            XCTAssertTrue(optional.isEmpty || optional == ["group"], code.rawValue)
+            // The name of the action class may be left off a proposal's rule
+            // line: the proposal's title stands over it (approved v2 image).
+            let ruleLine: Set<GroupMessageCode> = [.proposalRule, .proposalRuleNoneApproved]
+            XCTAssertTrue(
+                optional.isEmpty || optional == ["group"] || (ruleLine.contains(code) && optional == ["rule"]),
+                code.rawValue)
         }
         XCTAssertEqual(GroupMessageTableError.missingPlaceholder(.requiresCount).reasonCode, "missing_placeholder")
 

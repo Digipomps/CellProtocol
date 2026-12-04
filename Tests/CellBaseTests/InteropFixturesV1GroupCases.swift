@@ -246,6 +246,10 @@ extension InteropFixturesV1Tests {
                     // Not worded by the group: its own date pattern, lower case.
                     entry["unwordedIsLowercased"] = GroupMessageCode.dateFormat.rawValue
                 }
+                if let wider = code.unwordedFallsBackTo {
+                    // Not worded by a group that words `wider`: its words for that.
+                    entry["unwordedFallsBackTo"] = wider.rawValue
+                }
                 return (code.rawValue, entry)
             }),
             "textRules": [
