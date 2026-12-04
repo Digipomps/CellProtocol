@@ -400,6 +400,42 @@ final class OrganizationVaultCellSigningTests: GroupVaultCellTestCase {
         XCTAssertEqual(signed.journalSequence, 2)
     }
 
+    /// test.ge.vault-negative, the expired proposal on its own: a bundle the
+    /// owners approved in time is refused at the vault one second after the
+    /// proposal's `expiresAt`, signs nothing, stores nothing and journals
+    /// nothing. Up to and at `expiresAt` the same bytes sign.
+    func testAnApprovedProposalIsRefusedAtTheVaultOnceItHasExpired() async throws {
+        let group = try await makeGroup()
+        let (cell, owner, founder) = (group.cell, group.owner, group.founder)
+        let student = try await identity("student:ada")
+        let proposed = try await propose(try rolePayload(subject: student, proposer: founder), in: cell, as: owner)
+        let approved = try await bundleJSON(proposed.proposal, approvedBy: [founder])
+        let expiresAt = try XCTUnwrap(ISO8601DateFormatter().date(from: proposed.proposal.expiresAt))
+        XCTAssertGreaterThan(expiresAt, clock.now, "the proposal is open when it is made")
+        let storedBefore = try XCTUnwrap(cell.persistedSnapshotData)
+        let countBefore = try await journalCount(group)
+
+        for late in [1.0, 60, 86_400] {
+            clock.now = expiresAt.addingTimeInterval(late)
+            await assertVaultRefuses(.refused(.proposalExpired), "\(Int(late)) s after expiresAt") {
+                try await self.sign(bundleJSON: approved, payloadJSON: proposed.payloadJSON, in: cell, as: owner)
+            }
+        }
+        let countAfter = try await journalCount(group)
+        XCTAssertEqual(countAfter, countBefore, "an expired proposal is not journalled")
+        XCTAssertEqual(cell.persistedSnapshotData, storedBefore)
+        let storedData = try await storedSnapshotData(uuid: cell.uuid)
+        XCTAssertEqual(storedData, storedBefore)
+        await assertPhase(cell, .ready)
+
+        // At the instant it expires the proposal is still open, and the
+        // refusals above used up nothing: the same bytes sign once.
+        clock.now = expiresAt
+        let signed = try await sign(bundleJSON: approved, payloadJSON: proposed.payloadJSON, in: cell, as: owner)
+        XCTAssertEqual(signed.journalSequence, 2)
+        clock.now = FixtureGroup.duringGenesis
+    }
+
     // MARK: Store failure
 
     func testStoreFailureStopsSigningAndRebuildsFromLastStoredSnapshot() async throws {
