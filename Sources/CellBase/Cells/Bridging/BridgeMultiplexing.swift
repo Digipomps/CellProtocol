@@ -1008,6 +1008,11 @@ public final class BridgeMultiplexServerSession: BridgeDelegateProtocol, @unchec
         var hasInFlightWork: Bool {
             lock.withLock { !tasks.isEmpty } || ((delegate as? BridgeBase)?.hasOutstandingOwnedWork ?? false)
         }
+        /// After retire(): admitted work, or a BridgeBase whose terminal
+        /// retirement (started, not joined, by retire()) has not finished.
+        var retirementIsRunning: Bool {
+            hasInFlightWork || !((delegate as? BridgeBase)?.isFullyRetired ?? true)
+        }
         private var hookPending: [Task<Void, Error>]?
         /// Main's closer contract: revoke the destination, cancel admitted work
         /// and await only the delegate's own retirement hook. For a BridgeBase
@@ -1272,14 +1277,19 @@ public final class BridgeMultiplexServerSession: BridgeDelegateProtocol, @unchec
     }
 
     /// A delegate whose open did not publish (session closed, open cancelled or
-    /// the open failed after the factory returned). Its retirement is tracked
-    /// like a closed channel's, and the record is registered before the open's
-    /// pending completion fires, so closeAndJoin, which waits for that
-    /// completion first, also joins this retirement (HD-0530, loopback D245).
+    /// the open failed after the factory returned). The record is registered
+    /// before the open's pending completion fires, so closeAndJoin, which waits
+    /// for that completion first, also joins this retirement (HD-0530, loopback
+    /// D245). Only a retirement that is still running stays tracked: when
+    /// retire() already finished it (a delegate's own hook, no admitted work),
+    /// the record is forgotten before the open returns, so nothing the session
+    /// holds keeps the delegate alive after a late open has returned.
     private func retireUnpublished(_ record: ChannelRecord) async {
-        stateLock.withLock { retiringChannels[ObjectIdentifier(record)] = record }
+        let key = ObjectIdentifier(record)
+        stateLock.withLock { retiringChannels[key] = record }
         await record.retire()
-        trackRetirement(record)
+        if record.retirementIsRunning { trackRetirement(record) }
+        else { _ = stateLock.withLock { retiringChannels.removeValue(forKey: key) } }
     }
 
     /// Started by the channel's own transport (its delegate). Never joins: the
