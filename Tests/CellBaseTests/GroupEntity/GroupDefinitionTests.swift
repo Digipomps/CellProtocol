@@ -639,7 +639,7 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             definition.messages.sentence(.newRolePreviewCohort, [
                 "group": definition.displayName, "who": "Ada", "role": "student", "cohort": "H2026", "date": "30.06.2027",
             ]),
-            "Informasjonssystemer (Ifi, UiO) bekrefter at Ada er student i kullet H2026, gyldig til 30.06.2027. Beviset kan trekkes tilbake."
+            "Informasjonssystemer (Ifi, UiO) bekrefter at Ada har rollen «student» i kullet H2026, gyldig til 30.06.2027. Beviset kan trekkes tilbake."
         )
 
         // Every sentence the approved surface shows comes out of the table
@@ -651,6 +651,7 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.requiresThree), "tre eiere"),
             (said.sentence(.requiresCount, ["count": "4"]), "4 eiere"),
             (said.sentence(.requiresAll), "alle eiere"),
+            (said.sentence(.requiresAllOnlyYou), "alle eiere, det er bare deg nå"),
             (said.sentence(.requiresUnknown), "ukjent"),
             (said.sentence(.policyLabel, ["version": "1", "date": "01.12.2026"]), "Policy v1 · siden 01.12.2026"),
             (said.sentence(.ownerSince, ["date": "01.12"]), "eier siden 01.12"),
@@ -670,7 +671,9 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.proposalTitlePolicyAmend), "Endre policy"),
             (said.sentence(.proposalTitlePolicyAmendVersion, ["version": "2"]), "Endre policy (v2)"),
             (said.sentence(.proposalExpires, ["date": "08.12.2026"]), "Utløper 08.12.2026."),
-            (said.sentence(.proposalRule, ["rule": "Gi eller trekke rolle", "requires": "én eier", "approved": "0"]), "Gi eller trekke rolle: krever én eier. 0 har godkjent."),
+            (said.sentence(.proposalRule, ["rule": "Gi eller trekke rolle", "requires": "én eier", "approved": "1"]), "Krever én eier. 1 har godkjent."),
+            (said.sentence(.proposalRuleNoneApproved, ["rule": "Endre policy eller eiere", "requires": said.sentence(.requiresAllOnlyYou)]),
+             "Krever alle eiere, det er bare deg nå. Ingen har godkjent ennå."),
             (said.sentence(.journalCreated, ["summary": "S"]), "Forslag: S"),
             (said.sentence(.journalApproved, ["actor": "kjetil", "summary": "S"]), "Godkjent av kjetil: S"),
             (said.sentence(.journalRejected, ["actor": "kjetil", "summary": "S"]), "Avvist av kjetil: S"),
@@ -679,7 +682,7 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.recipientNotFound), "Fant ingen mottaker for denne referansen."),
             (said.sentence(.recipientResolved, ["label": "Ada", "suffix": "A11C"]), "Ada (identitet …A11C)"),
             (said.sentence(.newRolePreview, ["group": "G", "who": "Ada", "role": "student", "date": "30.06.2027"]),
-             "G bekrefter at Ada er student, gyldig til 30.06.2027. Beviset kan trekkes tilbake."),
+             "G bekrefter at Ada har rollen «student», gyldig til 30.06.2027. Beviset kan trekkes tilbake."),
             (said.sentence(.newRoleRule, ["rule": "Gi eller trekke rolle", "requires": "én eier"]),
              "Gi eller trekke rolle: én eier er nok. Du godkjenner med passkey, og hvelvet signerer."),
             (said.sentence(.dateFormat), "dd.MM.yyyy"),

@@ -207,18 +207,28 @@ extension GroupEntityCell {
     /// requirement's code when there is one, otherwise `requires.either` or
     /// `requires.both`. `templates` is where the template the policy names
     /// is looked up; only a test passes another list.
+    ///
+    /// `reader` is who reads it. When the group has one owner and that is
+    /// the reader, `requires.all` is said as `requires.all-only-you`.
     static func requirementText(
         for actionClass: String,
         in policy: GovernancePolicy,
         _ messages: GroupMessageTable,
+        reader: Identity? = nil,
         templates: [OwnershipAgreement] = OwnershipAgreement.templates
     ) -> (text: String, code: GroupMessageCode) {
+        let readerIsTheOnlyOwner = reader.map { reader in
+            policy.owners.count == 1 && policy.owners[0].uuid == reader.uuid
+        } ?? false
         var options: [(text: String, code: GroupMessageCode)] = []
         for rule in rules(for: actionClass, in: policy) {
             for clause in rule.anyOf {
                 var said: (text: String, code: GroupMessageCode)?
                 for count in clause.requirements {
-                    let found = requirement(count, actionClass: actionClass, in: policy, templates: templates)
+                    var found = requirement(count, actionClass: actionClass, in: policy, templates: templates)
+                    if found.code == .requiresAll, readerIsTheOnlyOwner {
+                        found.code = .requiresAllOnlyYou
+                    }
                     let text = messages.sentence(found.code, found.count.map { ["count": String($0)] } ?? [:])
                     said = said.map { (messages.sentence(.requiresBoth, ["first": $0.text, "second": text]), .requiresBoth) }
                         ?? (text, found.code)
@@ -488,15 +498,16 @@ extension GroupEntityCell {
             ])
             var ruleCode = GroupMessageCode.proposalExpires
             if Self.rules(for: proposal.actionClass, in: ledger.policy).isEmpty == false {
-                let requires = Self.requirementText(for: proposal.actionClass, in: ledger.policy, messages)
+                let requires = Self.requirementText(
+                    for: proposal.actionClass, in: ledger.policy, messages, reader: requester)
                 let name = GroupLabels.shipped.actionName(proposal.actionClass, locale: bound.definition.displayLocale)
                 if let gap = name.gap { gaps.append(gap) }
-                ruleText = messages.sentence(.proposalRule, [
+                ruleCode = approved == 0 ? .proposalRuleNoneApproved : .proposalRule
+                ruleText = messages.sentence(ruleCode, [
                     "rule": name.text,
                     "requires": requires.text,
                     "approved": String(approved),
                 ]) + " " + ruleText
-                ruleCode = .proposalRule
             }
             let hash = (try? proposal.proposalHash())?.base64EncodedString()
             let summary = summaryText(proposal.payloadSummary, payloadJSON: record.payloadJSON, proposal: proposal,

@@ -232,7 +232,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(rows(draft[DraftField.cohorts]).map { $0["id"] }, [.string("MasterHAVEN26")])
         XCTAssertEqual(draft[DraftField.validUntil], .string("30.06.2027"))
         XCTAssertEqual(draft[DraftField.preview], .string(
-            "Informasjonssystemer (Ifi, UiO) bekrefter at \(olaShown) er Student i kullet MasterHAVEN26, "
+            "Informasjonssystemer (Ifi, UiO) bekrefter at \(olaShown) har rollen «Student» i kullet MasterHAVEN26, "
                 + "gyldig til 30.06.2027. Beviset kan trekkes tilbake."
         ))
         XCTAssertEqual(draft[DraftField.rule], .string(
@@ -555,6 +555,83 @@ extension GroupEntityCellTests {
         XCTAssertTrue(group.currentLog.isIntact())
         let awaited1 = try await storedLog(of: group)
         XCTAssertEqual(awaited1, group.currentLog)
+    }
+
+    // MARK: The approved v2 texts
+
+    /// The rule line of the proposal in the approved v2 image
+    /// `gruppe-forslag-*-v2.png` (PDD state `gruppe-forslag`,
+    /// `gruppe-tilstander.v2.json`): Kjetil is the only owner and has
+    /// proposed Petter Nielsen as a second owner. The image's expiry date is
+    /// its own; the cell says the proposal's.
+    static let v2ProposalRule = "Krever alle eiere, det er bare deg nå. Ingen har godkjent ennå. Utløper 25.11.2026."
+
+    func testTheProposalRuleLineIsTheApprovedV2Text() async throws {
+        let stage = try await makeGroupStage()
+        let (group, kjetil) = (stage.group, stage.founder)
+        let petter = await identity("owner:petter", displayName: "Petter Nielsen")
+        let addOwner = try created(
+            try await group.set(
+                keypath: GroupEntityContract.ownerPropose,
+                value: .object([Proposal.subject: descriptorObject(try descriptor(petter))]),
+                requester: kjetil
+            )
+        )
+        XCTAssertEqual(addOwner.expiresAt, "2026-12-09T12:00:00Z")
+        var state = try await groupState(group, as: kjetil)
+        var row = try XCTUnwrap(rows(state[GroupState.proposals]).first)
+        XCTAssertEqual(
+            row["rule"],
+            .string(Self.v2ProposalRule.replacingOccurrences(of: "25.11.2026", with: "09.12.2026"))
+        )
+        XCTAssertEqual(row["ruleCode"], .string(GroupMessageCode.proposalRuleNoneApproved.rawValue))
+        // «Only you» is said on the reader's own proposal line, not in the
+        // agreement, which v2 shows as «alle eiere».
+        XCTAssertEqual(rows(state[GroupState.agreement]).map { $0["requires"] }, [
+            .string("én eier"), .string("alle eiere"),
+        ])
+
+        // With two owners it is not only Kjetil, and once one has approved
+        // the count is said.
+        let signed = try await decide(addOwner, in: group, as: kjetil)
+        XCTAssertEqual(signed[Proposal.status], .string("signed"))
+        let sara = await identity("owner:sara", displayName: "Sara Nilsen")
+        let third = try created(
+            try await group.set(
+                keypath: GroupEntityContract.ownerPropose,
+                value: .object([Proposal.subject: descriptorObject(try descriptor(sara))]),
+                requester: kjetil
+            )
+        )
+        let pending = try await decide(third, in: group, as: kjetil)
+        XCTAssertEqual(pending[Proposal.status], .string("pending"))
+        state = try await groupState(group, as: kjetil)
+        row = try XCTUnwrap(rows(state[GroupState.proposals]).first)
+        XCTAssertEqual(row["rule"], .string("Krever alle eiere. 1 har godkjent. Utløper 09.12.2026."))
+        XCTAssertEqual(row["ruleCode"], .string(GroupMessageCode.proposalRule.rawValue))
+    }
+
+    func testTheProposalRuleLineInNeutralEnglish() async throws {
+        let stage = try await makeGroupStage(definition: { parties in
+            var draft = try self.makeDraft(parties)
+            draft.locale = "en-US"
+            return try GroupDefinition(validating: draft)
+        })
+        let (group, kjetil) = (stage.group, stage.founder)
+        let petter = await identity("owner:petter", displayName: "Petter Nielsen")
+        _ = try created(
+            try await group.set(
+                keypath: GroupEntityContract.ownerPropose,
+                value: .object([Proposal.subject: descriptorObject(try descriptor(petter))]),
+                requester: kjetil
+            )
+        )
+        let state = try await groupState(group, as: kjetil)
+        let row = try XCTUnwrap(rows(state[GroupState.proposals]).first)
+        XCTAssertEqual(
+            row["rule"],
+            .string("Change policy or owners: needs all owners, which is only you now. Nobody has approved yet. Expires 2026-12-09.")
+        )
     }
 
     // MARK: The state fixture
