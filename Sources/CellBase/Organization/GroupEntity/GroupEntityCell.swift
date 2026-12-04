@@ -176,6 +176,7 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let id = "id"
         static let credentialJSON = "credentialJSON"
         static let revoked = "revoked"
+        static let state = "state"
     }
 
     static let genesisCreatedTopic = "group.genesis.created"
@@ -218,6 +219,7 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         static let validUntil = "validUntil"
         static let preview = "preview"
         static let previewCode = "previewCode"
+        static let previewFingerprint = "previewFingerprint"
         static let rule = "rule"
         static let ruleCode = "ruleCode"
     }
@@ -242,6 +244,11 @@ public final class GroupEntityCell: GeneralCell, VerifiablePersistedState {
         /// What the host's resolver said about `recipient` when it was set.
         /// Shown to the owner; the proposal resolves again.
         var recipientResolved = ""
+        /// The recipient's name as the host's resolver gave it, and their
+        /// key's DID, when it found them. The preview names them by it, and
+        /// says the fingerprint of the summary the vault will make.
+        var recipientLabel = ""
+        var recipientDID: String?
         var role: String?
         var cohort: String?
         var validUntil = ""

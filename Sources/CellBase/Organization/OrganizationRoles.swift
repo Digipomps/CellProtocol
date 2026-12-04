@@ -108,14 +108,28 @@ public enum OrganizationRoleCredential {
     /// well-formed one.
     public static func summary(of claim: VCClaim, displayName: String) -> String {
         let subject = claim.credentialSubject
+        return summary(
+            holder: subject["id"].flatMap(stringValue) ?? "?",
+            role: subject[Field.role].flatMap(stringValue) ?? "?",
+            validUntil: subject[Field.validUntil].flatMap(stringValue) ?? "?",
+            cohort: subject[Field.cohort].flatMap(stringValue),
+            admittedVia: subject[Field.admittedVia].flatMap(stringValue),
+            displayName: displayName)
+    }
+
+    /// The summary of a credential with these fields, so it is known before
+    /// the credential is built: what `summary(of:displayName:)` gives.
+    public static func summary(
+        holder: String, role: String, validUntil: String, cohort: String?, admittedVia: String?, displayName: String
+    ) -> String {
         var args: [String: OrganizationSummary.Argument] = [
             "group": .text(displayName),
-            "holder": .text(subject["id"].flatMap(stringValue) ?? "?"),
-            "role": .text(subject[Field.role].flatMap(stringValue) ?? "?"),
-            "validUntil": .text(subject[Field.validUntil].flatMap(stringValue) ?? "?"),
+            "holder": .text(holder),
+            "role": .text(role),
+            "validUntil": .text(validUntil),
         ]
-        if let cohort = subject[Field.cohort].flatMap(stringValue) { args["cohort"] = .text(cohort) }
-        if let via = subject[Field.admittedVia].flatMap(stringValue) { args["admittedVia"] = .text(via) }
+        if let cohort { args["cohort"] = .text(cohort) }
+        if let admittedVia { args["admittedVia"] = .text(admittedVia) }
         return OrganizationSummary(code: .roleIssue, args: args).encoded()
     }
 

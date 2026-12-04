@@ -494,6 +494,8 @@ extension GroupEntityCell {
             $0[DraftField.validUntil] = ExploreContract.schema(type: "string", description: "As typed: the group's date pattern or ISO 8601.")
             $0[DraftField.preview] = ExploreContract.schema(type: "string")
             $0[DraftField.previewCode] = GroupEntitySchema.nullable("string")
+            $0[DraftField.previewFingerprint] = GroupEntitySchema.nullable(
+                "string", description: "The fingerprint of the summary the vault will make for this role, or null.")
             $0[DraftField.rule] = ExploreContract.schema(type: "string")
             $0[DraftField.ruleCode] = GroupEntitySchema.nullable("string")
         }, requiredKeys: [DraftField.recipient, DraftField.roles, DraftField.cohorts, DraftField.validUntil])
@@ -603,7 +605,10 @@ extension GroupEntityCell {
             description: "Sets who the new role is for in the requester's own draft: an invitation code or identity id."
         ) { _, text, requester, bound, draft in
             draft.recipient = text
-            draft.recipientResolved = await Self.resolvedRecipientText(text, requester: requester, bound: bound)
+            let resolved = await Self.resolvedRecipient(text, requester: requester, bound: bound)
+            draft.recipientResolved = resolved.text
+            draft.recipientLabel = resolved.label
+            draft.recipientDID = resolved.did
         }
         await registerDraftField(
             owner: owner,
@@ -708,19 +713,27 @@ extension GroupEntityCell {
         }
     }
 
-    /// What the owner is told about the reference they typed.
-    static func resolvedRecipientText(_ reference: String, requester: Identity, bound: Bound) async -> String {
+    /// What the owner is told about the reference they typed, and, when
+    /// the host's resolver found the recipient, their name and their key's
+    /// DID. Whether they accepted the invitation is said only when the
+    /// resolver knows.
+    static func resolvedRecipient(
+        _ reference: String, requester: Identity, bound: Bound
+    ) async -> (text: String, label: String, did: String?) {
         let recipients = bound.adapters.recipients
         guard reference.isEmpty == false, recipients.isAvailable else {
-            return ""
+            return ("", "", nil)
         }
         guard let resolved = await recipients.resolve(reference: reference, requester: requester) else {
-            return bound.messages.sentence(.recipientNotFound)
+            return (bound.messages.sentence(.recipientNotFound), "", nil)
         }
-        return bound.messages.sentence(.recipientResolved, [
+        let accepted = await recipients.invitationAccepted(reference: reference, requester: requester)
+        let text = bound.messages.sentence(accepted == true ? .recipientResolvedAccepted : .recipientResolved, [
             "label": resolved.label,
             "suffix": String(resolved.descriptor.uuid.suffix(4)),
         ])
+        let did = try? IdentityLinkProtocolService.identity(from: resolved.descriptor).did()
+        return (text, resolved.label, did)
     }
 
     /// "Valid until" as the vault takes it. ISO 8601 is passed on as typed;
@@ -811,8 +824,13 @@ extension GroupEntityCell {
 
         var preview = ""
         var previewCode: GroupMessageCode?
+        var previewFingerprint: String?
         if draft.recipient.isEmpty == false, let role = draft.role, let until = Self.validUntilISO(draft.validUntil, bound: bound) {
-            let who = draft.recipientResolved.isEmpty ? draft.recipient : draft.recipientResolved
+            // The recipient by name when the resolver found them; the line
+            // above the preview says which identity that is.
+            let who = draft.recipientLabel.isEmpty
+                ? (draft.recipientResolved.isEmpty ? draft.recipient : draft.recipientResolved)
+                : draft.recipientLabel
             var values = [
                 "group": bound.definition.displayName,
                 "who": who,
@@ -826,6 +844,18 @@ extension GroupEntityCell {
                 previewCode = .newRolePreview
             }
             preview = messages.sentence(previewCode ?? .newRolePreview, values)
+            // The summary the vault will make for this role is known before
+            // it is proposed: it is built from the credential's fields alone.
+            // Its fingerprint is the one the approver is shown.
+            if let did = draft.recipientDID {
+                let summary = OrganizationRoleCredential.summary(
+                    holder: did, role: role, validUntil: until, cohort: draft.cohort, admittedVia: nil,
+                    displayName: bound.definition.displayName)
+                let fingerprint = GroupLabels.fingerprint(summary)
+                var gaps: [GroupLabelGap] = []
+                preview += " " + labels.sentence("summary.reference", ["fingerprint": fingerprint], locale: locale, gaps: &gaps)
+                previewFingerprint = fingerprint
+            }
         }
         var rule = ""
         var ruleCode: GroupMessageCode?
@@ -847,6 +877,7 @@ extension GroupEntityCell {
             $0[DraftField.validUntil] = .string(draft.validUntil)
             $0[DraftField.preview] = .string(preview)
             $0[DraftField.previewCode] = previewCode.map { .string($0.rawValue) } ?? .null
+            $0[DraftField.previewFingerprint] = previewFingerprint.map(ValueType.string) ?? .null
             $0[DraftField.rule] = .string(rule)
             $0[DraftField.ruleCode] = ruleCode.map { .string($0.rawValue) } ?? .null
         })

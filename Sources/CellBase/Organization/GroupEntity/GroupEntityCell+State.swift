@@ -53,20 +53,13 @@ extension GroupEntityCell {
         catalogue: GroupRoleCatalogue? = nil,
         nextPolicy: GovernancePolicy? = nil,
         previousCatalogue: GroupRoleCatalogue? = nil,
-        locale: String? = nil
+        locale: String? = nil,
+        journal: Bool = false
     ) -> GroupSummaryContext {
         var names: [String: String] = [:]
         var credentials: [String: GroupSummaryCredential] = [:]
         if let ledger {
-            for policy in [ledger.policy, nextPolicy].compactMap({ $0 }) {
-                for member in policy.members {
-                    let name = Self.displayName(of: member.identity, bound.messages)
-                    names[member.identity.uuid] = names[member.identity.uuid] ?? name
-                    if let did = try? IdentityLinkProtocolService.identity(from: member.identity).did() {
-                        names[did] = names[did] ?? name
-                    }
-                }
-            }
+            names = knownNames(ledger, nextPolicy: nextPolicy)
             for credential in ledger.credentials {
                 let subject = credential.credentialSubject
                 if case .string(let role)? = subject[OrganizationRoleCredential.Field.role],
@@ -83,8 +76,101 @@ extension GroupEntityCell {
             names: names,
             credentials: credentials,
             timeZoneID: bound.definition.timeZoneID,
-            previousCatalogue: previousCatalogue
+            previousCatalogue: previousCatalogue,
+            now: IdentityLinkProtocolService.iso8601(bound.context.now),
+            journal: journal
         )
+    }
+
+    /// The names the group has for identities, by uuid and by DID: its
+    /// owners and members as the policy in force (and `nextPolicy`) names
+    /// them, then each role's recipient as the owner who proposed the role
+    /// was told it (the host's directory, or the descriptor the owner gave).
+    /// No name is made up: an identity the group has no name for is not in
+    /// it, and is shown by the last four characters of its id.
+    func knownNames(_ ledger: Ledger, nextPolicy: GovernancePolicy? = nil) -> [String: String] {
+        var names: [String: String] = [:]
+        func add(_ descriptor: IdentityPublicKeyDescriptor) {
+            guard let name = descriptor.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  name.isEmpty == false else {
+                return
+            }
+            if names[descriptor.uuid] == nil {
+                names[descriptor.uuid] = name
+            }
+            if let did = try? IdentityLinkProtocolService.identity(from: descriptor).did(), names[did] == nil {
+                names[did] = name
+            }
+        }
+        for policy in [ledger.policy, nextPolicy].compactMap({ $0 }) {
+            policy.members.forEach { add($0.identity) }
+        }
+        for record in read({ $0.log.records }) {
+            if let recipient = record.recipient {
+                add(recipient)
+            }
+        }
+        return names
+    }
+
+    /// When the policy in force came into force: version 1 when the group
+    /// was sealed (its `validFrom`, the time the vault records genesis at),
+    /// a later version when the vault signed the amendment that made it. A
+    /// policy's own `validFrom` is the time it was proposed, which can be
+    /// days before it was approved.
+    static func policyInForceSince(_ ledger: Ledger) -> String {
+        ledger.journal.last {
+            $0.actionClass == OrganizationActionClass.policyAmend && $0.payloadHash == ledger.policyHash
+        }?.recordedAt ?? ledger.policy.validFrom
+    }
+
+    /// When an owner became one: when the vault signed the last amendment
+    /// whose signed summary grants them the owner role; an owner no
+    /// amendment granted it to (a founder) since the group was sealed.
+    static func ownerSince(_ member: OrganizationMember, _ ledger: Ledger) -> String {
+        let granted = "\(ledger.policy.ownerRoleID.rawValue) \(member.identity.uuid)"
+        let row = ledger.journal.last { row in
+            row.actionClass == OrganizationActionClass.policyAmend
+                && (OrganizationSummary.decode(row.payloadSummary)?.list("granted").contains(granted) ?? false)
+        }
+        return row?.recordedAt ?? member.validFrom
+    }
+
+    /// What the vault's journal says about each credential: the entry that
+    /// signed it and, for a revoked one, the entry that revoked it.
+    struct CredentialHistory {
+        var issued: [String: JournalRow] = [:]
+        var revoked: [String: JournalRow] = [:]
+
+        init(_ ledger: Ledger) {
+            var byHash: [Data: JournalRow] = [:]
+            for row in ledger.journal {
+                if byHash[row.payloadHash] == nil {
+                    byHash[row.payloadHash] = row
+                }
+                if row.actionClass == OrganizationActionClass.roleRevoke,
+                   let summary = OrganizationSummary.decode(row.payloadSummary) {
+                    for id in summary.list("credentials") where revoked[id] == nil {
+                        revoked[id] = row
+                    }
+                }
+            }
+            for credential in ledger.credentials {
+                if let hash = try? OrganizationRoleCredential.payloadHash(of: credential), let row = byHash[hash] {
+                    issued[credential.id] = row
+                }
+            }
+        }
+
+        /// Oldest first, in the order the vault signed them; one the
+        /// journal does not have keeps its place after those.
+        func ordered(_ credentials: [VCClaim]) -> [VCClaim] {
+            credentials.enumerated().sorted { first, second in
+                let a = issued[first.element.id]?.sequence ?? Int.max
+                let b = issued[second.element.id]?.sequence ?? Int.max
+                return a == b ? first.offset < second.offset : a < b
+            }.map(\.element)
+        }
     }
 
     static func gapsValue(_ gaps: [GroupLabelGap]) -> ValueType {
@@ -113,7 +199,8 @@ extension GroupEntityCell {
         proposal: OrganizationActionProposal?,
         ledger: Ledger,
         bound: Bound,
-        locale: String? = nil
+        locale: String? = nil,
+        journal: Bool = false
     ) -> GroupSummaryText {
         var catalogue: GroupRoleCatalogue?
         var previous: GroupRoleCatalogue?
@@ -132,7 +219,8 @@ extension GroupEntityCell {
         }
         return GroupLabels.shipped.render(
             payloadSummary, context: labelContext(
-                ledger, bound, catalogue: catalogue, nextPolicy: next, previousCatalogue: previous, locale: locale))
+                ledger, bound, catalogue: catalogue, nextPolicy: next, previousCatalogue: previous, locale: locale,
+                journal: journal))
     }
 
     // MARK: Sentences
@@ -318,7 +406,7 @@ extension GroupEntityCell {
         object[StateField.genesisOpen] = .bool(view.genesisOpen)
         object[StateField.policyLabel] = .string(messages.sentence(.policyLabel, [
             "version": String(policy.version),
-            "date": Self.formatted(policy.validFrom, .dateFormat, bound),
+            "date": Self.formatted(Self.policyInForceSince(ledger), .dateFormat, bound),
         ]))
         object[StateField.policyLabelCode] = .string(GroupMessageCode.policyLabel.rawValue)
 
@@ -328,7 +416,7 @@ extension GroupEntityCell {
                 $0["id"] = .string(member.identity.uuid)
                 $0["name"] = .string(Self.displayName(of: member.identity, messages))
                 $0["since"] = .string(messages.sentence(.ownerSince, [
-                    "date": Self.formatted(member.validFrom, .dayMonthFormat, bound),
+                    "date": Self.formatted(Self.ownerSince(member, ledger), .dayMonthFormat, bound),
                 ]))
                 $0["sinceCode"] = .string(GroupMessageCode.ownerSince.rawValue)
             }))
@@ -390,7 +478,9 @@ extension GroupEntityCell {
         return .object(object)
     }
 
-    /// One row per issued credential, from the vault's ledger.
+    /// One row per issued credential, from the vault's ledger, oldest
+    /// first. The holder is named as the group knows them, or by the last
+    /// four characters of their DID; a revoked role says when and by whom.
     func roleRows(
         _ ledger: Ledger,
         _ bound: Bound,
@@ -399,17 +489,20 @@ extension GroupEntityCell {
         let messages = bound.messages
         let catalogue = currentCatalogue(bound)
         let locale = bound.definition.displayLocale
-        let names = Dictionary(
-            ledger.policy.members.map { ($0.identity.uuid, Self.displayName(of: $0.identity, messages)) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let names = knownNames(ledger)
+        let history = CredentialHistory(ledger)
         let separator = messages.sentence(.detailSeparator)
+        func people(_ uuids: [String]) -> String {
+            uuids.map { names[$0] ?? Self.shortIdentity($0, messages) }
+                .joined(separator: messages.sentence(.nameSeparator))
+        }
         var rows = ValueTypeList()
         var active = 0
         var revokedCount = 0
-        for credential in ledger.credentials {
+        for credential in history.ordered(ledger.credentials) {
             let subject = credential.credentialSubject
             let isRevoked = ledger.revoked.contains(credential.id)
+            let revocation = isRevoked ? history.revoked[credential.id] : nil
             if isRevoked {
                 revokedCount += 1
             } else {
@@ -429,25 +522,33 @@ extension GroupEntityCell {
                 detail.append(messages.sentence(.roleValidUntil, ["date": Self.formatted(until, .dateFormat, bound)]))
             }
             // Who approved it is in the journal entry that carries the hash
-            // of this credential.
-            if let hash = try? OrganizationRoleCredential.payloadHash(of: credential),
-               let entry = ledger.journal.first(where: { $0.payloadHash == hash }) {
-                let approvers = entry.approverUUIDs.map { names[$0] ?? Self.shortIdentity($0, messages) }
-                if approvers.isEmpty == false {
-                    detail.append(messages.sentence(.roleGivenBy, [
-                        "names": approvers.joined(separator: messages.sentence(.nameSeparator)),
-                    ]))
-                }
+            // of this credential; who revoked it, in the one that revoked it.
+            if let revocation, revocation.approverUUIDs.isEmpty == false {
+                detail.append(messages.sentence(.roleRevokedBy, ["names": people(revocation.approverUUIDs)]))
+            } else if let issued = history.issued[credential.id], issued.approverUUIDs.isEmpty == false {
+                detail.append(messages.sentence(.roleGivenBy, ["names": people(issued.approverUUIDs)]))
             }
             var holder = messages.sentence(.holderUnknown)
             if case .string(let id)? = subject["id"] {
-                holder = id
+                holder = names[id] ?? Self.shortIdentity(id, messages)
             }
-            let status: GroupMessageCode = isRevoked ? .roleStatusRevoked : .roleStatusActive
+            var status: GroupMessageCode = .roleStatusActive
+            var statusText = messages.sentence(.roleStatusActive)
+            if isRevoked {
+                if let revocation {
+                    status = .roleStatusRevokedOn
+                    statusText = messages.sentence(status, [
+                        "date": Self.formatted(revocation.recordedAt, .dayMonthFormat, bound),
+                    ])
+                } else {
+                    status = .roleStatusRevoked
+                    statusText = messages.sentence(status)
+                }
+            }
             rows.append(.object(GroupEntitySchema.object {
                 $0["id"] = .string(credential.id)
                 $0["holder"] = .string(holder)
-                $0["status"] = .string(messages.sentence(status))
+                $0["status"] = .string(statusText)
                 $0["statusCode"] = .string(status.rawValue)
                 $0["detail"] = .string(detail.joined(separator: separator))
                 $0["revocable"] = .bool(isRevoked == false)
@@ -484,6 +585,51 @@ extension GroupEntityCell {
         }
     }
 
+    /// The title of a proposal as an owner reads it. A policy change that
+    /// only adds owners, only removes owners or only switches the ownership
+    /// agreement is titled by what it does, from what the vault's summary
+    /// says changes: who decides may change with it, because that follows
+    /// from how many owners there are and what the agreement asks.
+    func proposalTitle(
+        _ record: GroupProposalRecord, ledger: Ledger, bound: Bound, gaps: inout [GroupLabelGap]
+    ) -> (GroupMessageCode, [String: String]) {
+        let titled = Self.title(of: record, anchorID: bound.definition.anchor.id)
+        guard titled.0 == .proposalTitlePolicyAmendVersion,
+              let next = try? JSONDecoder().decode(GovernancePolicy.self, from: record.payloadJSON),
+              let summary = OrganizationSummary.decode(record.proposal.payloadSummary),
+              Set(summary.args.keys).isSubset(of: ["from", "to", "granted", "withdrawn", "actions", "template"]) else {
+            return titled
+        }
+        let owner = ledger.policy.ownerRoleID.rawValue + " "
+        let granted = summary.list("granted")
+        let withdrawn = summary.list("withdrawn")
+        let template = summary.text("template")
+        let messages = bound.messages
+        func names(_ pairs: [String], in policy: GovernancePolicy) -> String {
+            pairs.map { pair -> String in
+                let uuid = String(pair.dropFirst(owner.count))
+                return policy.members.first { $0.identity.uuid == uuid }.map { Self.displayName(of: $0.identity, messages) }
+                    ?? Self.shortIdentity(uuid, messages)
+            }.joined(separator: messages.sentence(.nameSeparator))
+        }
+        var values = titled.1
+        if template == nil, granted.isEmpty == false, withdrawn.isEmpty, granted.allSatisfy({ $0.hasPrefix(owner) }) {
+            values["names"] = names(granted, in: next)
+            return (.proposalTitleOwnerAdd, values)
+        }
+        if template == nil, withdrawn.isEmpty == false, granted.isEmpty, withdrawn.allSatisfy({ $0.hasPrefix(owner) }) {
+            values["names"] = names(withdrawn, in: ledger.policy)
+            return (.proposalTitleOwnerRemove, values)
+        }
+        if let template, granted.isEmpty, withdrawn.isEmpty {
+            let name = GroupLabels.shipped.templateName(template, locale: bound.definition.displayLocale)
+            if let gap = name.gap { gaps.append(gap) }
+            values["template"] = name.text
+            return (.proposalTitleAgreement, values)
+        }
+        return titled
+    }
+
     /// The proposals that wait for a decision.
     func proposalRows(ledger: Ledger, requester: Identity, bound: Bound, gaps: inout [GroupLabelGap]) -> ValueTypeList {
         let messages = bound.messages
@@ -491,7 +637,7 @@ extension GroupEntityCell {
         var rows = ValueTypeList()
         for record in read({ $0.log.records }) where record.status == .pending {
             let proposal = record.proposal
-            let (titleCode, titleValues) = Self.title(of: record, anchorID: anchorID)
+            let (titleCode, titleValues) = proposalTitle(record, ledger: ledger, bound: bound, gaps: &gaps)
             let approved = record.approvals.filter { $0.decision == .approve }.count
             var ruleText = messages.sentence(.proposalExpires, [
                 "date": Self.formatted(proposal.expiresAt, .dateFormat, bound),
@@ -513,11 +659,14 @@ extension GroupEntityCell {
             let summary = summaryText(proposal.payloadSummary, payloadJSON: record.payloadJSON, proposal: proposal,
                                       ledger: ledger, bound: bound)
             gaps.append(contentsOf: summary.gaps)
+            // Said as the vault's summary, in the language it is shown in.
+            let intro = GroupLabels.shipped.sentence(
+                "summary.intro", locale: bound.definition.displayLocale, gaps: &gaps)
             rows.append(.object(GroupEntitySchema.object {
                 $0["id"] = .string(proposal.proposalID)
                 $0["title"] = .string(messages.sentence(titleCode, titleValues))
                 $0["titleCode"] = .string(titleCode.rawValue)
-                $0["summary"] = .string(summary.display)
+                $0["summary"] = .string(intro + " " + summary.display)
                 $0["summaryCode"] = summary.code.map(ValueType.string) ?? .null
                 $0["summaryFingerprint"] = .string(summary.fingerprint)
                 $0["rule"] = .string(ruleText)
@@ -530,50 +679,103 @@ extension GroupEntityCell {
         return rows
     }
 
-    /// What has happened in the group, oldest first: what the vault signed,
-    /// from its journal, and what the owners proposed and decided, from the
-    /// group's own log.
+    /// What has happened in the group, oldest first, one line per
+    /// decision: the group's creation, each decision the vault signed with
+    /// who approved it, each proposal still waiting, and each one that ended
+    /// without a signature.
     func journalRows(ledger: Ledger, bound: Bound, gaps: inout [GroupLabelGap]) -> ValueTypeList {
         let messages = bound.messages
-        let names = Dictionary(
-            ledger.policy.members.map { ($0.identity.uuid, Self.displayName(of: $0.identity, messages)) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let labels = GroupLabels.shipped
+        let locale = bound.definition.displayLocale
+        let catalogue = currentCatalogue(bound)
+        let names = knownNames(ledger)
+        let nameSeparator = messages.sentence(.nameSeparator)
         let log = read { $0.log }
-        var entries: [(at: Date, order: Int, when: String, what: String, code: GroupMessageCode?)] = []
-        for entry in ledger.journal {
-            // The vault's journal holds what was signed; the policy it was
-            // signed under names the roles as well as the policy in force.
-            let summary = summaryText(entry.payloadSummary, payloadJSON: nil, proposal: nil, ledger: ledger, bound: bound)
-            gaps.append(contentsOf: summary.gaps)
-            entries.append((
-                GroupDefinition.date(entry.recordedAt) ?? .distantPast,
-                entries.count,
-                entry.recordedAt,
-                summary.text,
-                nil
-            ))
+        func person(_ id: String) -> String { names[id] ?? Self.shortIdentity(id, messages) }
+        func people(_ ids: [String]) -> String { ids.map(person).joined(separator: nameSeparator) }
+        func role(_ id: String) -> String {
+            let found = labels.roleName(id, catalogue: catalogue, policy: ledger.policy, locale: locale)
+            if let gap = found.gap { gaps.append(gap) }
+            return found.text
         }
-        for event in log.events {
-            var summary = ""
-            if let record = log.records.first(where: { $0.proposal.proposalID == event.proposalID }) {
-                let text = summaryText(record.proposal.payloadSummary, payloadJSON: record.payloadJSON,
-                                       proposal: record.proposal, ledger: ledger, bound: bound)
-                gaps.append(contentsOf: text.gaps)
-                summary = text.text
+        var entries: [(at: Date, order: Int, when: String, what: String, code: GroupMessageCode)] = []
+        func add(_ when: String, _ code: GroupMessageCode, _ values: [String: String]) {
+            entries.append((GroupDefinition.date(when) ?? .distantPast, entries.count, when, messages.sentence(code, values), code))
+        }
+        func shown(_ row: JournalRow) -> String {
+            let record = log.records.first { (try? $0.proposal.proposalHash()) == row.proposalHash }
+            let text = summaryText(row.payloadSummary, payloadJSON: record?.payloadJSON, proposal: record?.proposal,
+                                   ledger: ledger, bound: bound, journal: true)
+            gaps.append(contentsOf: text.gaps)
+            return text.text
+        }
+        let credentials = Dictionary(ledger.credentials.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for row in ledger.journal {
+            let summary = OrganizationSummary.decode(row.payloadSummary)
+            let approvers = people(row.approverUUIDs)
+            switch summary.flatMap({ OrganizationSummary.Code(rawValue: $0.code) }) {
+            case .statusListGenesis?:
+                // The vault signs the empty status list when the group is
+                // created: the group's first line, with its first owners.
+                let founders = bound.definition.founders.map { names[$0.uuid] ?? Self.displayName(of: $0, messages) }
+                if founders.count == 1 {
+                    // `names` too, for a group that words only `journal.genesis`.
+                    add(row.recordedAt, .journalGenesisOneOwner, ["version": "1", "name": founders[0], "names": founders[0]])
+                } else {
+                    add(row.recordedAt, .journalGenesis, ["version": "1", "names": founders.joined(separator: nameSeparator)])
+                }
+            case .roleIssue?:
+                add(row.recordedAt, .journalRoleIssued, [
+                    "role": role(summary?.text("role") ?? "?"),
+                    "holder": person(summary?.text("holder") ?? "?"),
+                    "names": approvers,
+                ])
+            case .roleRevoke?:
+                let ids = summary?.list("credentials") ?? []
+                let known = ids.compactMap { credentials[$0] }
+                guard known.count == ids.count, ids.isEmpty == false else {
+                    add(row.recordedAt, .journalSigned, ["summary": shown(row), "names": approvers])
+                    continue
+                }
+                for credential in known {
+                    let subject = credential.credentialSubject
+                    var roleID = "?"
+                    var holder = "?"
+                    if case .string(let id)? = subject[OrganizationRoleCredential.Field.role] { roleID = id }
+                    if case .string(let id)? = subject["id"] { holder = id }
+                    add(row.recordedAt, .journalRoleRevoked, ["role": role(roleID), "holder": person(holder), "names": approvers])
+                }
+            case .policyAmend?:
+                add(row.recordedAt, .journalPolicyAmended, [
+                    "version": summary?.text("to") ?? "?", "changes": shown(row), "names": approvers,
+                ])
+            default:
+                add(row.recordedAt, .journalSigned, ["summary": shown(row), "names": approvers])
             }
-            let actor = names[event.actorUUID] ?? Self.shortIdentity(event.actorUUID, messages)
-            let code: GroupMessageCode
-            switch event.kind {
-            case GroupProposalEventKind.created: code = .journalCreated
-            case GroupProposalEventKind.approved: code = .journalApproved
-            case GroupProposalEventKind.rejected: code = .journalRejected
-            case GroupProposalEventKind.expired: code = .journalExpired
-            case GroupProposalEventKind.failed: code = .journalFailed
-            default: continue   // signed and genesis are in the vault's journal
+        }
+        // What waits, and what ended without a signature, by its title.
+        for record in log.records {
+            let (titleCode, titleValues) = proposalTitle(record, ledger: ledger, bound: bound, gaps: &gaps)
+            let title = messages.sentence(titleCode, titleValues)
+            let id = record.proposal.proposalID
+            func event(_ kind: String) -> GroupProposalEvent? {
+                log.events.last { $0.proposalID == id && $0.kind == kind }
             }
-            let what = messages.sentence(code, ["actor": actor, "summary": summary])
-            entries.append((GroupDefinition.date(event.at) ?? .distantPast, entries.count, event.at, what, code))
+            switch record.status {
+            case .pending:
+                add(event(GroupProposalEventKind.created)?.at ?? record.proposal.createdAt, .journalCreated, ["summary": title])
+            case .rejected:
+                let rejected = event(GroupProposalEventKind.rejected)
+                add(rejected?.at ?? record.proposal.createdAt, .journalRejected, [
+                    "actor": rejected.map { person($0.actorUUID) } ?? messages.sentence(.holderUnknown), "summary": title,
+                ])
+            case .expired:
+                add(event(GroupProposalEventKind.expired)?.at ?? record.proposal.expiresAt, .journalExpired, ["summary": title])
+            case .failed:
+                add(event(GroupProposalEventKind.failed)?.at ?? record.proposal.createdAt, .journalFailed, ["summary": title])
+            case .signed:
+                continue   // the vault's journal has it
+            }
         }
         entries.sort { ($0.at, $0.order) < ($1.at, $1.order) }
         var rows = ValueTypeList()
@@ -581,7 +783,7 @@ extension GroupEntityCell {
             rows.append(.object(GroupEntitySchema.object {
                 $0["when"] = .string(Self.formatted(entry.when, .dayMonthTimeFormat, bound))
                 $0["what"] = .string(entry.what)
-                $0["whatCode"] = entry.code.map { .string($0.rawValue) } ?? .null
+                $0["whatCode"] = .string(entry.code.rawValue)
             }))
         }
         return rows
@@ -652,7 +854,10 @@ extension GroupEntityCell {
             $0[CredentialField.credentials] = ExploreContract.schema(
                 type: "list",
                 description: "One per credential the group issued to the requester's key: id, credentialJSON, revoked.")
-        }, requiredKeys: [CredentialField.credentials])
+            $0[CredentialField.state] = ExploreContract.schema(
+                type: "object",
+                description: "The same credentials as the holder reads them: hasRevoked, revokedNote, and roles (title, status, issuer, validity, each with its code).")
+        }, requiredKeys: [CredentialField.credentials, CredentialField.state])
     }
 
     /// The credentials whose subject is the requester's own key. Nothing
@@ -669,16 +874,18 @@ extension GroupEntityCell {
         let view = await startedView()
         let phase = self.phase(view)
         let owner = isOwner(presented, view: view)
-        guard phase == .ready, let ledger = view.ledger else {
+        guard phase == .ready, let ledger = view.ledger, let bound = view.bound else {
             throw owner ? Self.notReady(phase) : GroupEntityCellError.notReady(nil)
         }
         guard let did = try? IdentityLinkProtocolService.identity(from: presented).did() else {
             throw GroupEntityCellError.refused("requester_unknown")
         }
         var rows = ValueTypeList()
+        var mine: [VCClaim] = []
         for credential in ledger.credentials {
             guard case .string(let subject)? = credential.credentialSubject["id"], subject == did,
                   let json = try? Self.jsonData(credential) else { continue }
+            mine.append(credential)
             rows.append(.object(GroupEntitySchema.object {
                 $0[CredentialField.id] = .string(credential.id)
                 $0[CredentialField.credentialJSON] = .data(json)
@@ -688,7 +895,106 @@ extension GroupEntityCell {
         guard owner || rows.isEmpty == false else {
             throw GroupEntityCellError.notReady(nil)
         }
-        return .object([CredentialField.credentials: .list(rows)])
+        return .object([
+            CredentialField.credentials: .list(rows),
+            CredentialField.state: holderState(mine, ledger: ledger, bound: bound),
+        ])
+    }
+
+    /// The holder's own roles as the holder reads them ("Mine roller"):
+    /// oldest first, each with its label, whether it is valid or when it was
+    /// revoked, who in the group approved it or revoked it, and how long it
+    /// is or was valid. Only `credentials`, which are the requester's own,
+    /// and the names of who approved are read. Which of the holder's cells
+    /// rely on a role is the holder's to know, not the group's, and is not
+    /// said.
+    func holderState(_ credentials: [VCClaim], ledger: Ledger, bound: Bound) -> ValueType {
+        let messages = bound.messages
+        let labels = GroupLabels.shipped
+        let locale = bound.definition.displayLocale
+        let catalogue = currentCatalogue(bound)
+        let names = knownNames(ledger)
+        let history = CredentialHistory(ledger)
+        let group = bound.definition.displayName
+        var gaps: [GroupLabelGap] = []
+        func people(_ uuids: [String]) -> String {
+            guard uuids.isEmpty == false else { return messages.sentence(.holderUnknown) }
+            return uuids.map { names[$0] ?? Self.shortIdentity($0, messages) }
+                .joined(separator: messages.sentence(.nameSeparator))
+        }
+        var rows = ValueTypeList()
+        var note = ""
+        var noteCode: GroupMessageCode?
+        var latestRevocation: Date?
+        var anyRevoked = false
+        for credential in history.ordered(credentials) {
+            let subject = credential.credentialSubject
+            var roleID = "?"
+            if case .string(let id)? = subject[OrganizationRoleCredential.Field.role] { roleID = id }
+            let title = labels.roleName(roleID, catalogue: catalogue, policy: ledger.policy, locale: locale)
+            if let gap = title.gap { gaps.append(gap) }
+            let isRevoked = ledger.revoked.contains(credential.id)
+            let revocation = isRevoked ? history.revoked[credential.id] : nil
+            anyRevoked = anyRevoked || isRevoked
+            var cohort: String?
+            if case .string(let text)? = subject[OrganizationRoleCredential.Field.cohort] { cohort = text }
+            var until = "?"
+            if case .string(let text)? = subject[OrganizationRoleCredential.Field.validUntil] {
+                until = Self.formatted(text, .dateFormat, bound)
+            }
+            let status: GroupMessageCode
+            var statusValues: [String: String] = [:]
+            let issuer: GroupMessageCode
+            let issuerNames: String
+            let validity: GroupMessageCode
+            if isRevoked {
+                if let revocation {
+                    status = .roleStatusRevokedOn
+                    statusValues["date"] = Self.formatted(revocation.recordedAt, .dayMonthFormat, bound)
+                    issuer = .myRoleIssuerRevoked
+                    issuerNames = people(revocation.approverUUIDs)
+                    if let at = GroupDefinition.date(revocation.recordedAt), latestRevocation.map({ at >= $0 }) ?? true {
+                        latestRevocation = at
+                        noteCode = .myRoleRevokedNote
+                        note = messages.sentence(.myRoleRevokedNote, [
+                            "group": group, "role": title.text,
+                            "date": Self.formatted(revocation.recordedAt, .dateFormat, bound),
+                        ])
+                    }
+                } else {
+                    status = .roleStatusRevoked
+                    issuer = .myRoleIssuer
+                    issuerNames = people(history.issued[credential.id]?.approverUUIDs ?? [])
+                }
+                validity = cohort == nil ? .myRoleValidityRevoked : .myRoleValidityRevokedCohort
+            } else {
+                status = .myRoleStatusValid
+                issuer = .myRoleIssuer
+                issuerNames = people(history.issued[credential.id]?.approverUUIDs ?? [])
+                validity = cohort == nil ? .myRoleValidity : .myRoleValidityCohort
+            }
+            var validityValues = ["date": until]
+            if let cohort { validityValues["cohort"] = cohort }
+            rows.append(.object(GroupEntitySchema.object {
+                $0["id"] = .string(credential.id)
+                $0["title"] = .string(title.text)
+                $0["status"] = .string(messages.sentence(status, statusValues))
+                $0["statusCode"] = .string(status.rawValue)
+                $0["issuer"] = .string(messages.sentence(issuer, ["group": group, "names": issuerNames]))
+                $0["issuerCode"] = .string(issuer.rawValue)
+                $0["validity"] = .string(messages.sentence(validity, validityValues))
+                $0["validityCode"] = .string(validity.rawValue)
+                $0["revoked"] = .bool(isRevoked)
+            }))
+        }
+        return .object(GroupEntitySchema.object {
+            $0["hasRevoked"] = .bool(anyRevoked)
+            $0["revokedNote"] = .string(note)
+            $0["revokedNoteCode"] = noteCode.map { .string($0.rawValue) } ?? .null
+            $0["roles"] = .list(rows)
+            $0[StateField.locale] = .string(locale)
+            $0[StateField.labelGaps] = Self.gapsValue(gaps)
+        })
     }
 
     // MARK: status.list

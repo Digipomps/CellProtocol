@@ -85,10 +85,19 @@ public protocol GroupRecipientResolving: Sendable {
         reference: String,
         requester: Identity
     ) async -> (descriptor: IdentityPublicKeyDescriptor, label: String)?
+
+    /// Whether the recipient `reference` names has accepted the invitation
+    /// it names, as the host's directory knows it: nil when it does not know
+    /// (an identity id, or a directory that keeps no invitations). Asked
+    /// only after `resolve` found the recipient; it shows the owner a fact
+    /// and decides nothing.
+    func invitationAccepted(reference: String, requester: Identity) async -> Bool?
 }
 
 public extension GroupRecipientResolving {
     var isAvailable: Bool { true }
+
+    func invitationAccepted(reference: String, requester: Identity) async -> Bool? { nil }
 }
 
 /// The recipient directory of a host that has none. Nobody is found.

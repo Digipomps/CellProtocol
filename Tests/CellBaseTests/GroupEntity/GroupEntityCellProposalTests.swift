@@ -78,7 +78,9 @@ extension GroupEntityCellTests {
         XCTAssertEqual(waiting.count, 1)
         XCTAssertEqual(waiting.first?["id"], .string(created.proposalID))
         XCTAssertEqual(waiting.first?["title"], .string("Gi rolle"))
-        XCTAssertEqual(waiting.first?["summary"], .string(created.summary))
+        // Said as the vault's summary, then the summary as the challenge
+        // shows it.
+        XCTAssertEqual(waiting.first?["summary"], .string("Sammendraget hvelvet har laget, vist på norsk: " + created.summary))
         XCTAssertEqual(waiting.first?[Proposal.proposalHash], .string(created.proposalHash.base64EncodedString()))
         XCTAssertEqual(
             waiting.first?["rule"],
@@ -177,11 +179,14 @@ extension GroupEntityCellTests {
             if case .string(let what)? = row["what"] { return what }
             return nil
         }
-        XCTAssertEqual(told.count, 4, "two signatures from the vault's journal, a proposal and an approval from the log")
-        // The journal says the summary without its reference.
-        let said = Self.withoutReference(created.summary)
-        XCTAssertTrue(told.contains("Forslag: \(said)"), "\(told)")
-        XCTAssertTrue(told.contains("Godkjent av kjetil: \(said)"), "\(told)")
+        // One line per decision: the group's creation and the role, with
+        // who approved it. The proposal and its approval are that decision.
+        XCTAssertEqual(told, [
+            "Gruppa opprettet med policy v1 (kjetil eneste eier)",
+            "Rollen «Student» gitt til Ada, godkjent av kjetil",
+        ])
+        let codes = rows(state[GroupState.journal]).map { $0["whatCode"] }
+        XCTAssertEqual(codes, [.string("journal.genesis-one-owner"), .string("journal.role-issued")])
 
         // The feed carried one event per transition, with the id and nothing
         // else.
@@ -329,7 +334,8 @@ extension GroupEntityCellTests {
         XCTAssertEqual(approved[Proposal.resultRef], .null)
         var state = try await groupState(group, as: petter)
         let row = try XCTUnwrap(rows(state[GroupState.proposals]).first)
-        XCTAssertEqual(row["title"], .string("Endre policy (v2)"))
+        XCTAssertEqual(row["title"], .string("Legg til sara som eier (policy v2)"))
+        XCTAssertEqual(row["titleCode"], .string("proposal.title.owner-add"))
         XCTAssertEqual(row["rule"], .string("Krever alle eiere. 1 har godkjent. Utløper 09.12.2026."))
         XCTAssertEqual(row["decidedByRequester"], .bool(false))
 
@@ -367,8 +373,12 @@ extension GroupEntityCellTests {
         state = try await groupState(group, as: kjetil)
         XCTAssertEqual(state[GroupState.hasProposals], .bool(false))
         let told = rows(state[GroupState.journal]).map { $0["what"] }
-        XCTAssertTrue(told.contains(.string("Avvist av petter: \(Self.withoutReference(first.summary))")))
-        XCTAssertTrue(told.contains(.string("Godkjent av kjetil: \(Self.withoutReference(first.summary))")))
+        // The decision is the rejection; the approval before it led to none.
+        XCTAssertTrue(told.contains(.string("Avvist av petter: Legg til sara som eier (policy v2)")), "\(told)")
+        XCTAssertFalse(told.contains { value -> Bool in
+            if case .string(let what)? = value { return what.contains("Godkjent av kjetil") }
+            return false
+        }, "\(told)")
 
         // Proposed again and approved by both, the vault adopts policy v2,
         // and the journal gets its one entry for it.
@@ -852,7 +862,13 @@ extension GroupEntityCellTests {
         XCTAssertEqual(state[GroupState.rolesCount], .string("0 aktive, 1 trukket"))
         let role = try XCTUnwrap(rows(state[GroupState.roles]).first)
         XCTAssertEqual(role["id"], .string(credentialID))
-        XCTAssertEqual(role["status"], .string("trukket"))
+        // When it was revoked, and by whom, from the vault's journal.
+        let afterRevocation = try await vaultLedger(stage.vault, as: stage.cellOwner)
+        let revokedOn = try Self.dayMonth(try XCTUnwrap(rows(afterRevocation[Ledger.journal]).last?["recordedAt"]))
+        XCTAssertEqual(role["status"], .string("trukket \(revokedOn)"))
+        XCTAssertEqual(role["statusCode"], .string("role.status.revoked-on"))
+        guard case .string(let detail)? = role["detail"] else { return XCTFail("no detail") }
+        XCTAssertTrue(detail.hasSuffix("trukket av \(founder.displayName)"), detail)
         XCTAssertEqual(role["revocable"], .bool(false))
         // A role that is revoked cannot be proposed revoked again.
         await assertGroupError(.refused("nothing_to_revoke"), "revoking a revoked role") {
@@ -990,5 +1006,17 @@ extension GroupEntityCellTests {
         XCTAssertEqual(journal, .integer(1))
         let awaited7 = try await storedLog(of: restarted.group).records.map(\.status)
         XCTAssertEqual(awaited7, [.signed], "the log is left as it was")
+    }
+
+    /// A journal time as the group shows a day: dd.MM in Oslo.
+    static func dayMonth(_ value: ValueType) throws -> String {
+        guard case .string(let iso) = value, let date = GroupDefinition.date(iso) else {
+            throw GroupEntityTestFailure(what: "not a time: \(value)")
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Europe/Oslo")
+        formatter.dateFormat = "dd.MM"
+        return formatter.string(from: date)
     }
 }

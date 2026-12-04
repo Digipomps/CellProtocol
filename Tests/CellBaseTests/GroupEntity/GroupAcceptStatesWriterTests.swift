@@ -18,7 +18,9 @@ import CellBaseTestSupport
 // Files in <dir> (default /home/user/cpwt/ge-gate/accept-states):
 //   gruppe-tilstander.faktisk.json    gruppe-forslag, gruppe-eier-fylt as { group: { state } }
 //   gi-rolle-tilstander.faktisk.json  gi-rolle as { group: { state } } (state.newRole is the draft)
-//   credentials-mine.faktisk.json     what credentials.mine answers a holder (no surface binds to it)
+//   credentials-mine.faktisk.json     what credentials.mine answers a holder
+//   min-rolle-tilstander.faktisk.json min-rolle-gyldig (Sara), min-rolle-trukket (Testkonto 3) as
+//                                     { myRole: { state } }, state being credentials.mine's state
 //   skeleton-owner.faktisk.json, skeleton-new-role.faktisk.json  the cell's own skeletons
 //   scenario.faktisk.json             the test clock at each step
 //
@@ -88,7 +90,8 @@ final class GroupAcceptStatesWriterTests: GroupEntityCellTestCase {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
         let ola = await identity("student:ola", displayName: "Ola Student")
-        recipientResolver = StubRecipientResolver(table: ["K7QX-2M": try descriptor(ola)])
+        // The invitation K7QX-2M is Ola's, and Ola has accepted it.
+        recipientResolver = StubRecipientResolver(table: ["K7QX-2M": try descriptor(ola)], accepted: ["K7QX-2M": true])
         let stage = try await makeGroupStage(founderNames: ["Kjetil"])
         steps.append(["at": IdentityLinkProtocolService.iso8601(clock.now), "step": "group created, Kjetil the only owner"])
         let (group, kjetil) = (stage.group, stage.founder)
@@ -144,11 +147,18 @@ final class GroupAcceptStatesWriterTests: GroupEntityCellTestCase {
         XCTAssertEqual(revoked[Proposal.status], .string("signed"))
         let eierFylt = try await surfaceState(group, as: kjetil)
 
-        // What a holder can read of their own roles. No surface binds to it.
+        // What a holder can read of their own roles, and the state of
+        // "Mine roller" it carries.
         var mine: [String: Any] = [:]
-        for (name, holder) in [("Sara Nilsen", sara), ("Testkonto 3", test3)] {
+        var myRole: [String: Any] = [:]
+        for (name, surface, holder) in [("Sara Nilsen", "min-rolle-gyldig", sara), ("Testkonto 3", "min-rolle-trukket", test3)] {
             do {
-                mine[name] = try plain(try await group.get(keypath: GroupEntityContract.credentialsMine, requester: holder))
+                let answer = try await group.get(keypath: GroupEntityContract.credentialsMine, requester: holder)
+                mine[name] = try plain(answer)
+                guard case .object(let object) = answer, let state = object["state"] else {
+                    throw GroupEntityTestFailure(what: "credentials.mine has no state: \(answer)")
+                }
+                myRole[surface] = ["myRole": ["state": try plain(state)]]
             } catch {
                 mine[name] = ["error": String(describing: error)]
             }
@@ -157,6 +167,7 @@ final class GroupAcceptStatesWriterTests: GroupEntityCellTestCase {
         try write(["gruppe-forslag": forslag, "gruppe-eier-fylt": eierFylt], "gruppe-tilstander.faktisk.json")
         try write(["gi-rolle": giRolle], "gi-rolle-tilstander.faktisk.json")
         try write(mine, "credentials-mine.faktisk.json")
+        try write(myRole, "min-rolle-tilstander.faktisk.json")
         try write(steps, "scenario.faktisk.json")
         try GroupSurfaceConfiguration.skeletonData(.owner, for: stage.definition)
             .write(to: outputDirectory.appendingPathComponent("skeleton-owner.faktisk.json"), options: .atomic)
