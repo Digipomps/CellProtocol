@@ -463,6 +463,20 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
         XCTAssertEqual(rows(ownersOwn[Proposal.records]).count, 0)
         let log = try await storedLog(of: stage.group)
         XCTAssertEqual(log.records.map(\.proposal.proposalID), [created.proposalID])
+        // The owners see it as an admission, by its own title, and the
+        // journal line says what it is about: never as a policy change.
+        let messages = stage.definition.messages
+        let ownerState = try await groupState(stage.group, as: stage.founder)
+        let row = try XCTUnwrap(rows(ownerState[GroupState.proposals]).first { $0["id"] == .string(created.proposalID) })
+        XCTAssertEqual(row["title"], .string(messages.sentence(.proposalTitleMembershipAdmit)))
+        XCTAssertEqual(row["titleCode"], .string(GroupMessageCode.proposalTitleMembershipAdmit.rawValue))
+        guard case .string(let line)? = rows(ownerState[GroupState.journal]).last?["what"] else {
+            return XCTFail("no journal line for the admission")
+        }
+        XCTAssertFalse(line.contains(messages.sentence(.proposalTitlePolicyAmend)), line)
+        XCTAssertFalse(line.contains(messages.sentence(.proposalTitleMembershipAdmit)), line)
+        XCTAssertTrue(line.hasPrefix(messages.sentence(.journalCreated, ["summary": ""])), line)
+        XCTAssertGreaterThan(line.count, messages.sentence(.journalCreated, ["summary": ""]).count + 10, line)
 
         // One moderator is enough under the membership rule, and the
         // group's vault signs.

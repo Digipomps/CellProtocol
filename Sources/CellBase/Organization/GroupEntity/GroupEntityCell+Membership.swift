@@ -182,7 +182,7 @@ extension GroupEntityCell {
             guard let hash = try? record.proposal.proposalHash() else { continue }
             let summary = summaryText(
                 record.proposal.payloadSummary, payloadJSON: record.payloadJSON, proposal: record.proposal,
-                ledger: ledger, bound: bound)
+                ledger: ledger, bound: bound, own: record.recipient)
             rows.append(.object(GroupEntitySchema.object {
                 $0[ProposalField.proposalID] = .string(record.proposal.proposalID)
                 $0[ProposalField.proposalHash] = .string(hash.base64EncodedString())
