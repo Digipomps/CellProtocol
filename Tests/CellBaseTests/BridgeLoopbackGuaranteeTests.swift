@@ -312,6 +312,56 @@ final class BridgeLoopbackGuaranteeTests: XCTestCase {
         XCTAssertEqual(done.count, 2)
     }
 
+    /// Forwards to a channel transport and holds close() until released.
+    private final class HeldCloseTransport: BridgeTransportProtocol, @unchecked Sendable {
+        let inner: BridgeTransportProtocol
+        let release = Latch(), entered = Flag()
+        init(_ inner: BridgeTransportProtocol) { self.inner = inner }
+        var channelSession: BridgeChannelSession? { inner.channelSession }
+        static func new() -> BridgeTransportProtocol { HeldWire() }
+        func setDelegate(_ delegate: BridgeDelegateProtocol) { inner.setDelegate(delegate) }
+        func setup(_ endpointURL: URL, identity: Identity) async throws { try await inner.setup(endpointURL, identity: identity) }
+        func sendData(_ data: Data) async throws { try await inner.sendData(data) }
+        func close() async { entered.add(); await release.wait(); await inner.close() }
+        func identityVault(for identity: Identity?) async -> IdentityVaultProtocol { await inner.identityVault(for: identity) }
+    }
+
+    // G6 (HD-0530): a channel factory that returns after the session closed
+    // is retired, and closeAndJoin joins that retirement before it returns.
+    func testG6CloseAndJoinJoinsLateFactoryRetirement() async throws {
+        let owner = await owner(), wire = HeldWire()
+        wire.holdCommand = .dropFlow
+        wire.channelSession = try await authenticatedSessionFixture(principal: owner)
+        let entered = Latch(), releaseFactory = Latch()
+        let lock = NSLock(); var held: [(BridgeBase, HeldCloseTransport)] = []
+        let session = BridgeMultiplexServerSession(physicalTransport: wire) { _, principal, transport in
+            let bridge = BridgeBase(owner: principal), holding = HeldCloseTransport(transport)
+            try await bridge.setTransport(holding, connection: .inbound(publisherUuid: "Target"))
+            lock.withLock { held.append((bridge, holding)) }
+            entered.open()
+            await releaseFactory.wait()
+            return bridge
+        }
+        let open = BridgeCommand(cmd: Command.openChannel.rawValue, identity: owner.publicIdentitySnapshot(), payload: nil,
+                                 cid: 1, protocolVersion: 2, channelID: "late", targetEndpoint: "cell://localhost/Target")
+        let opening = Task { try? await session.consumeCommand(command: open) }
+        await entered.wait()
+        let done = Flag()
+        let closing = Task { await session.closeAndJoin(); done.add() }
+        releaseFactory.open()
+        await opening.value
+        let (bridge, holding) = try XCTUnwrap(lock.withLock { held.first })
+        await until { holding.entered.count == 1 }
+        XCTAssertEqual(holding.entered.count, 1, "the late delegate is retired")
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(done.count, 0, "closeAndJoin waits for the late delegate's retirement")
+        XCTAssertFalse(bridge.isFullyRetired)
+        holding.release.open()
+        await closing.value
+        XCTAssertTrue(bridge.isFullyRetired, "closeAndJoin returns only after the late delegate is fully retired")
+        XCTAssertEqual(wire.count(.channelOpened, "late"), 0, "a late delegate is never published")
+    }
+
     // G2 (inbound): a feed value refused by the channel quota is terminal for
     // the bridge; retirement closes the physical transport once and finishes
     // after the held drain returns, without an external join. A value whose
