@@ -1468,9 +1468,19 @@ public final class BridgeMultiplexServerSession: BridgeDelegateProtocol, @unchec
                 compactOutboundStreamInsertionOrderIfNeeded()
             }
             // A factory may have installed a delegate before failing: retire it
-            // before the reservation is released (loopback D245).
-            if let result { await retireUnpublished(result) }
-            else { channelTransport.beginRetiringDelegate() }
+            // before the reservation is released (loopback D245). A rejected
+            // open joins that retirement, so the delegate is fully retired when
+            // the open returns (HD-0530: only started before, which raced
+            // D245MultiplexLifetimeTests.rejectedFactoryAndOpenedSendRetire-
+            // InstalledDelegate). A late open (session closed meanwhile) does
+            // not reach this branch; closeAndJoin joins it instead.
+            if let result {
+                await retireUnpublished(result)
+                await result.retirementTask().value
+                _ = stateLock.withLock { retiringChannels.removeValue(forKey: ObjectIdentifier(result)) }
+            } else {
+                await channelTransport.retireDelegateAndJoin()
+            }
             guard stateLock.withLock({ !closed && !cancelledPendingChannelIDs.contains(channelID) }),
                   !Task.isCancelled, (try? channelSession?.check()) != nil else { return }
             try await reject(command)
@@ -1709,6 +1719,14 @@ public final class BridgeMultiplexServerSession: BridgeDelegateProtocol, @unchec
         /// Starts terminal retirement of an installed BridgeBase delegate.
         func beginRetiringDelegate() {
             (delegate as? BridgeBase)?.beginRetirement()
+        }
+
+        /// Retires an installed BridgeBase delegate and waits until it is fully
+        /// retired (a rejected open, HD-0530).
+        func retireDelegateAndJoin() async {
+            guard let bridge = delegate as? BridgeBase else { return }
+            bridge.beginRetirement()
+            await bridge.finishRetirement()
         }
 
         /// Called by the channel's own delegate (BridgeBase's finalizer included),
