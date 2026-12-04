@@ -273,17 +273,57 @@ public struct GroupLabels: Sendable {
         return GroupLabel(text: text, gap: GroupLabelGap(kind: .role, id: roleID, locale: locale, shownLocale: nil))
     }
 
-    /// An identity as named in `names`, or by the last four characters of
-    /// its id. With `withSuffix`, a named identity is said with the last four
-    /// characters of its id too, so an approver knows which identity it is.
+    /// An identity as named in `names`, or by its suffix. With `withSuffix`,
+    /// a named identity is said with its suffix too, so an approver knows
+    /// which identity it is.
+    ///
+    /// The suffix is always the last four characters of the identity's
+    /// did:key, whichever id a summary keys it by: `keys` maps a uuid to the
+    /// DID of the key the group has for it. One identity has one suffix on
+    /// the form, in the summary the approver signs, in role rows and in the
+    /// journal, and it is taken from the key, not from a field anybody types.
     func identityName(
-        _ id: String, names: [String: String], locale: String, withSuffix: Bool = false, gaps: inout [GroupLabelGap]
+        _ id: String, names: [String: String], keys: [String: String] = [:], locale: String,
+        withSuffix: Bool = false, gaps: inout [GroupLabelGap]
     ) -> String {
-        let suffix = String(id.suffix(4))
-        if let name = names[id], name.isEmpty == false {
+        let key = keys[id] ?? id
+        let suffix = Self.identitySuffix(key)
+        if let name = names[id] ?? names[key], name.isEmpty == false {
             return withSuffix ? sentence("identity.named", ["name": name, "suffix": suffix], locale: locale, gaps: &gaps) : name
         }
         return sentence("identity.short", ["suffix": suffix], locale: locale, gaps: &gaps)
+    }
+
+    /// The suffix an identity is shown by: the last four characters of
+    /// `id`, which is its did:key wherever the group has its key.
+    public static func identitySuffix(_ id: String) -> String {
+        String(id.suffix(4))
+    }
+
+    /// The did:key of a descriptor's key, or nil for a key that has none.
+    public static func did(of descriptor: IdentityPublicKeyDescriptor) -> String? {
+        try? IdentityLinkProtocolService.identity(from: descriptor).did()
+    }
+
+    /// The suffix a descriptor's identity is shown by: from its did:key,
+    /// and from its uuid only for a key that has no DID.
+    public static func identitySuffix(of descriptor: IdentityPublicKeyDescriptor) -> String {
+        identitySuffix(did(of: descriptor) ?? descriptor.uuid)
+    }
+
+    /// uuid to did:key for every member of `policies`: what a summary that
+    /// names people by uuid is shown with, so they get the suffix of their
+    /// key, as in a role summary that names them by DID.
+    public static func identityKeys(_ policies: [GovernancePolicy?]) -> [String: String] {
+        var keys: [String: String] = [:]
+        for policy in policies.compactMap({ $0 }) {
+            for member in policy.members where keys[member.identity.uuid] == nil {
+                if let did = did(of: member.identity) {
+                    keys[member.identity.uuid] = did
+                }
+            }
+        }
+        return keys
     }
 
     /// An ISO 8601 time as a date in the label pattern of `locale`, in
@@ -396,8 +436,10 @@ extension GroupLabels {
             if let gap = found.gap { gaps.append(gap) }
             return found.text
         }
+        let keys = Self.identityKeys([context.policy, context.nextPolicy])
         func name(_ id: String) -> String {
-            identityName(id, names: context.names, locale: locale, withSuffix: context.journal == false, gaps: &gaps)
+            identityName(id, names: context.names, keys: keys, locale: locale, withSuffix: context.journal == false,
+                         gaps: &gaps)
         }
         func say(_ key: String, _ values: [String: String]) {
             parts.append(sentence(key, values, locale: locale, gaps: &gaps))
@@ -518,15 +560,25 @@ extension GroupLabels {
             }
             return out
         }
-        // Who gets a role is said first, with the day the proposed policy
-        // gives it from when all of them get it from the same day, and that
-        // day as today when it is the day the summary is shown.
+        // Who gets a role is said first, with the day they get it from when
+        // all of them get it from the same day, and that day as today when
+        // it is the day the summary is shown. A member's `validFrom` is when
+        // the change was proposed; nobody gets a role before the vault signs
+        // it, so a day already past is said as the day the summary is shown
+        // (the later of `validFrom` and `now`).
         let today = context.now.map(date)
+        let shownAt = context.now.flatMap(GroupDefinition.date)
+        func from(_ validFrom: String) -> String {
+            if let shownAt, let at = GroupDefinition.date(validFrom), at < shownAt, let now = context.now {
+                return date(now)
+            }
+            return date(validFrom)
+        }
         for (roleID, ids) in byRole(summary.list("granted")) {
             var values = ["names": ids.map(name).joined(separator: separator), "role": role(roleID, after)]
             var key = "summary.policy.role-granted"
             let days = Set(ids.map { id in
-                context.nextPolicy?.members.first { $0.identity.uuid == id }.map { date($0.validFrom) }
+                context.nextPolicy?.members.first { $0.identity.uuid == id }.map { from($0.validFrom) }
             })
             if context.journal == false, days.count == 1, let day = days.first ?? nil {
                 if day == today {
