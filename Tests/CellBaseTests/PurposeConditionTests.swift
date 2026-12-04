@@ -52,7 +52,7 @@ final class PurposeConditionTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(Agreement.self, from: JSONSerialization.data(withJSONObject: object)))
     }
 
-    func testFixtureFileMatchesTheRule() throws {
+    func testConditionValidityMatchesTheWireFixtureCases() throws {
         let fixtures: [(PurposeCondition, Bool)] = [
             (PurposeCondition(allowedPurposeRefs: [contact]), true),
             (PurposeCondition(allowedPurposeRefs: []), false),
