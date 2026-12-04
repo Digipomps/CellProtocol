@@ -47,6 +47,8 @@ public class EntityAnchorCell: GeneralCell {
     private var persistenceFailureReason: String?
     private var legacySideFiles = Set<String>()
     private let authorityCommitGate = EntityAuthorityCommitGate()
+    /// Serialises genesis: parallel first writes must not both seal or mutate storage at once.
+    private let genesisGate = EntityAuthorityCommitGate()
    
     // Should  support set/get keypath and persistance of json
     
@@ -912,7 +914,11 @@ public class EntityAnchorCell: GeneralCell {
         // saveKeypathStorage, which takes the gate itself. Only a proven owner
         // seals; anyone else falls through to the ownership guard below.
         if loadGenesisSeal() == nil, await requesterProvesOwnership(requester) {
-            _ = try await performGenesis(requester: requester, trigger: .firstPersist, ownershipAlreadyProven: true)
+            do {
+                _ = try await performGenesis(requester: requester, trigger: .firstPersist, ownershipAlreadyProven: true)
+            } catch EntityGenesisError.alreadySealed {
+                // A parallel first write sealed it while this one waited. Sealed is what was needed.
+            }
         }
         await authorityCommitGate.acquire()
         do {
@@ -1233,6 +1239,26 @@ public class EntityAnchorCell: GeneralCell {
     /// Must be called OUTSIDE `authorityCommitGate`: it writes through
     /// `saveKeypathStorage`, which takes that gate itself.
     private func performGenesis(
+        requester: Identity,
+        trigger: EntityGenesisTrigger,
+        ownershipAlreadyProven: Bool
+    ) async throws -> EntityGenesisResult {
+        // Check-then-seal and the storage writes run one at a time. Without this,
+        // parallel first writes raced on `storage` (ThreadSanitizer, 2026-12-04) and
+        // could corrupt the heap; on Linux that crashed in flow delivery.
+        await genesisGate.acquire()
+        do {
+            let result = try await performGenesisExclusive(
+                requester: requester, trigger: trigger, ownershipAlreadyProven: ownershipAlreadyProven)
+            await genesisGate.release()
+            return result
+        } catch {
+            await genesisGate.release()
+            throw error
+        }
+    }
+
+    private func performGenesisExclusive(
         requester: Identity,
         trigger: EntityGenesisTrigger,
         ownershipAlreadyProven: Bool
