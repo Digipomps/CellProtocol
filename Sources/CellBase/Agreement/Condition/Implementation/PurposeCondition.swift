@@ -210,7 +210,7 @@ enum PurposeRefSyntax {
         let parts = segment.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.isEmpty == false else { return false }
         return parts.allSatisfy { part in
-            part.isEmpty == false && part.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) }
+            part.isEmpty == false && part.unicodeScalars.allSatisfy { (97...122).contains($0.value) || (48...57).contains($0.value) }
         }
     }
 }

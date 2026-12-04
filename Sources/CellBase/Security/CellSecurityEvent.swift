@@ -323,7 +323,7 @@ public extension CellSecurityEvent {
         switch decision.path {
         case .deniedIdentityReferenceMismatch, .deniedOwnerProofFailed:
             return .high
-        case .deniedNoGrant:
+        case .deniedNoGrant, .deniedPurpose:
             return .medium
         case .debugBypass, .ownerProof, .signedContract, .cellSpecific:
             return .info
