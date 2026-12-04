@@ -1148,6 +1148,12 @@
       "type" : "GroupContract"
     },
     {
+      "file" : "group.membership-contract.json",
+      "flow" : "group",
+      "id" : "group.membership-contract",
+      "type" : "GroupMembershipContract"
+    },
+    {
       "file" : "group.summary-text.role-issue.nb.json",
       "flow" : "group",
       "id" : "group.summary-text.role-issue.nb",

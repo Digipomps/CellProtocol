@@ -147,6 +147,7 @@ What `canonicalBase64` holds, and what its SHA-256 is, depends on `type`:
 | `GroupProposalEvent` | one event of a group's own log | `"haven.group.proposal-event.v1\n"` + the canonical event | the event hash |
 | `GroupDisplayName` | `{"displayName":..}` | the folded name as UTF-8 | not used |
 | `GroupContract` | keys, grants, refusal codes, sentence codes and placeholders of the two cells, and the node directory's keys and template | the same | not used |
+| `GroupMembershipContract` | the membership cell's keys, its template's one condition, the group cell's condition, policies, presented descriptors and verdicts | the same | not used; `expect.verdict` is `valid` |
 | `GroupRoleAgreementTemplate` | an Agreement template whose one condition is `{"type":"groupRole","condition":{..}}` | the template decoded and encoded again, sorted keys | not used; `expect.verdict` is `valid` |
 | `GroupRoleAgreementTemplateRefused` | the same template with one field of the condition changed | the input, unchanged | not used; `expect.verdict` is a fault code or `undecodable` |
 | `GroupSummaryText` | a signed summary with what it is shown with: `payloadSummary`, `locale`, `catalogue`, `policy` and `nextPolicy` (optional), `names` (identity to name), `credentials` (id to `roleID` and `holder`), `timeZoneID` | `{"code","display","fingerprint","gaps","text"}`, sorted keys; `code` is null for a summary that is not a code; each gap is `{"id","kind","locale","shownLocale"}`, `shownLocale` null when a placeholder was shown | not used; `related.fingerprint` is the summary's fingerprint |
@@ -377,6 +378,34 @@ The verdict is the first fault, else `valid`. A runtime that evaluates the
 condition meets it only when the presented role is good on the group's
 mirrored status list and the node's TrustedIssuers trusts the issuer for
 `trustContextID`.
+
+### The membership cell (`group.membership-contract`)
+
+Iteration 6, `access-in-agreement`. A group's moderators admit and remove
+members through a cell of their own (label `membership`, cell name the group
+cell's name followed by `-membership`). Its template grants `proposals.mine`
+(`r---`) and `admit.propose`, `revoke.propose`, `proposal.challenge`,
+`proposal.approve` and `proposal.reject` (`-w--`), and nothing else; its one
+condition is a `lookup` on `target.admission.admitted`, as the group cell's.
+The group cell's keys and template are unchanged (`group.contract`).
+
+What the membership cell's `admission.admitted` answers is a function of the
+policy in force and the presented descriptor only. Under `verdicts`, for
+each `policy` (under `policies`, the policy object and its hash) and each
+`presented` descriptor (under `presented`):
+
+- `membershipAdmitted` is true exactly when the policy names a
+  `memberRoleID`, and a member whose descriptor has the same `uuid`,
+  `publicKey`, `algorithm` and `curveType` as the presented one (the display
+  name plays no part) holds a role that a requirement of a clause of a rule
+  requires, where the rule's `actionClasses` names `membership.admit` or
+  `membership.revoke` itself. A wildcard (`*`) rule names neither.
+- `groupAdmitted` is the group cell's condition in a ready group: a member
+  with the same key holding `ownerRoleID`.
+
+A runtime that serves the cells asks the condition again at every call. The
+signing rule in the vault decides whether the group acts; the condition only
+decides who reaches the cell's keys.
 
 ## Regenerating
 
