@@ -17,14 +17,17 @@ something because a group gave them a role. Everything here is public API in
   `GroupDefinition.issuerDID()` gives it from the definition alone, and
   `GroupRegistrationReport.Group.issuerDID` names it for every group a start
   registered and did not refuse;
-- the role the operation needs, and optionally the group's credential type;
+- the role the operation needs, as the group's role id (see section 5), and
+  optionally the group's credential type;
 - for an Agreement condition, the TrustedIssuers context the node owner
   lists the group for.
 
 ```swift
 let group = GroupTrustedIssuer(anchor: try GroupAnchor(validating: anchorID), issuerDID: issuerDID)
+// The role id from the group's role catalogue, never its label.
+let staffRoleID = "k4m9q2x7w1ab"
 let requirement = GroupRoleRequirement(
-    anchor: group.anchor, issuerDID: group.issuerDID, role: "staff", credentialType: groupCredentialType)
+    anchor: group.anchor, issuerDID: group.issuerDID, role: staffRoleID, credentialType: groupCredentialType)
 ```
 
 Nothing is taken from the presented credential for these values.
@@ -83,9 +86,26 @@ of these holds; each failure has its own decision:
 | `roleMismatch` | `credentialSubject.role` is not the required role |
 | `expired` | the signed `validUntil` has passed |
 | `notYetValid` | issued later than now (beyond a 300 s clock allowance) |
-| `unknown` | no mirrored list for the issuer, or older than 600 s |
+| `unknown` | no mirrored list for the issuer, or older than 600 s (see "Unknown status" below) |
 | `revoked` | the mirrored list revokes it |
 | `notTrustedByNode` | only from `GroupRoleCondition` (`status` and `performIfValid`): the node owner's TrustedIssuers does not trust the issuer for the condition's context |
+
+### Unknown status, and no call to the group
+
+The check reads only the node's `CredentialStatusRegistry`. It makes no call
+to the group or to anything else: the only way to the group is the mirror's
+own fetch, on its own timer. `GroupStatusMirrorTests.testARoleCheckMakesNoCallToTheGroup`
+counts the fetches: one refresh, then 100 checks (50 fresh, 50 stale), and
+the count stays at 1.
+
+When the mirror is older than the window, or the node has never had a list,
+the decision is `unknown`. It is its own decision: never `revoked`, never a
+missing role. Through an Agreement condition the same case reaches
+TrustedIssuers as the reason `revocation_status_unknown`
+(`fixtures/interop/v1/org.access-matrix.json`, scenario `status-unknown`).
+A service with its own refusal codes maps `unknown` to its own code; the
+student quota service, for example, answers `role_status_unknown`. CellBase
+does not have a code by that name.
 
 ### Right before the write
 
@@ -137,7 +157,7 @@ is read, and the TrustedIssuers context the node owner lists the group for:
 ```swift
 let condition = GroupRoleCondition(
     name: "house.staff", anchor: group.anchor, issuerDID: group.issuerDID,
-    role: "staff", credentialType: groupCredentialType,
+    role: staffRoleID, credentialType: groupCredentialType,
     credentialKeypath: "identity.credentials.house_staff",
     trustContextID: "house.staff")
 try template.addCondition(condition)
@@ -212,3 +232,29 @@ but whether the group is ready is public there (a ready group has a list),
 and so is the number of revocations by sequence and opaque ids.
 `credentials.mine` gives a stranger who holds nothing one answer in every
 phase, so it tells nothing beyond that.
+
+## 5. Roles are ids (iteration 6)
+
+- A role is an id that means nothing: exactly 12 characters from
+  `[a-z0-9-]` (`GroupIdentifier`). Rule ids, `amendmentRuleID` and template
+  ids follow the same rule. Python and Go check the same constant.
+- What a role is called is in the group's role catalogue, per language
+  (`GroupRoleCatalogue`, `labels`), which the owners govern. A consumer
+  compares ids and never a label: a label never grants or refuses anything.
+- `GovernancePolicy.ownerRoleID` names the role whose holders own the group;
+  `memberRoleID` names the role a membership credential carries. Both are in
+  the policy hash and change only with `policy.amend`. No code finds an owner
+  or a member by a word.
+- Moderators admit and remove members in the group's membership cell
+  (`GroupMembershipCell`, keys `admit.propose`, `revoke.propose`,
+  `proposal.challenge`, `proposal.approve`, `proposal.reject`,
+  `proposals.mine`). Its Agreement condition admits a member of the policy in
+  force who holds a role a `membership.*` rule names. The group cell stays the
+  owners' cell. There is no surface for the membership cell yet.
+- What an approver signs over (`payloadSummary`) is a code with ids
+  (`summary.role-issue`, `summary.role-revoke`, ...), never a sentence. Names
+  are put in only when it is shown (`GroupLabels`, data in
+  `fixtures/interop/v1/group-labels.v1.json`), in the language of the
+  group's definition (`locale`); a language per approver is not built.
+  When no language has a label, a neutral placeholder with a short
+  fingerprint of the id is shown; an id is never shown as a name.
