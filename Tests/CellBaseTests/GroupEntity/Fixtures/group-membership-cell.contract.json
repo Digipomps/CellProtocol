@@ -1,0 +1,136 @@
+{
+  "acceptedPurposes": [
+    "$purposePrefixaccess-in-agreement"
+  ],
+  "accessKinds": {
+    "agreement": "Requires a signed Agreement from the cell's template, and that the requester is, at every call, a member of the policy in force with a role a rule for membership.* names. The cell's own owner identity does not get in with owner proof. The signing rule in the vault decides whether the group acts.",
+    "open": "Answered before an Agreement exists, after proof of key control."
+  },
+  "actionClasses": [
+    "membership.admit",
+    "membership.revoke"
+  ],
+  "agreementTemplate": {
+    "admission": "automaticWhenConditionsMet",
+    "conditions": [
+      {
+        "expectedValue": true,
+        "keypath": "target.admission.admitted"
+      }
+    ],
+    "grants": [
+      {
+        "keypath": "admit.propose",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "proposal.approve",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "proposal.challenge",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "proposal.reject",
+        "permission": "-w--"
+      },
+      {
+        "keypath": "proposals.mine",
+        "permission": "r---"
+      },
+      {
+        "keypath": "revoke.propose",
+        "permission": "-w--"
+      }
+    ]
+  },
+  "binding": "The cell finds its group at every access in the table of its own resolver, by the fingerprint of its proven owner key, and only as the cell the host recorded as the group's membership cell. Before every call it holds the cell at the group cell's name to the UUID and the owner the host recorded; the group cell checks the caller the same way. The host registers it beside the group cell at every start, with the same owner identity.",
+  "cell": {
+    "endpoint": "cell:///$membershipCellName",
+    "module": "CellBase (CellProtocol)",
+    "name": "$membershipCellName",
+    "ownerIdentityDomain": "$ownerContext",
+    "persistancy": "ephemeral",
+    "scope": "scaffoldUnique",
+    "sourceFile": "Sources/CellBase/Organization/GroupEntity/GroupMembershipCell.swift",
+    "type": "GroupMembershipCell"
+  },
+  "fixtures": {
+    "format": "{cell, key, method, requester, payload, expect, reasonCode, given}; see README.md",
+    "negative": "contract/negative/",
+    "positive": "contract/positive/"
+  },
+  "flowTopics": [],
+  "get": [
+    {
+      "access": "open",
+      "keypath": "admission.admitted",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "bool"
+    },
+    {
+      "access": "agreement",
+      "keypath": "proposals.mine",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
+    }
+  ],
+  "lastVerifiedAgainstCode": "GroupMembershipCellContractFixtureTests.testContractFileMatchesTheCell",
+  "referenceLabel": "membership",
+  "referenceLabelExample": "membership.proposals.mine → GroupMembershipCell.get(\"proposals.mine\")",
+  "responsibility": "The cell a group's moderators admit and remove members through: proposals of membership.admit and membership.revoke, each decision with fresh authentication over a nonce, and the requester's own proposals that wait. It keeps nothing: the group cell keeps the proposals in the group's one log and the group's vault signs when the policy's rule is met. The group cell stays the owners' cell.",
+  "set": [
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "admit.propose",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "proposal.approve",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "proposal.challenge",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "proposal.reject",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "expects": "object",
+      "keypath": "revoke.propose",
+      "permissions": [
+        "-w--"
+      ],
+      "returns": "object"
+    }
+  ],
+  "status": "Built in CellBase (CellProtocol). No surface uses it yet: a surface for moderators is new appearance and waits for its own image approval (G1-GUI). The cell's name, its owner and its purposes are group data: `$membershipCellName` is the group cell name of the group's definition followed by `-membership`, `$ownerContext` its owner identity context and `$purposePrefix` its purpose prefix.",
+  "version": 1
+}

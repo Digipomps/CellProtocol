@@ -1,0 +1,12 @@
+{
+  "cell": "membership",
+  "key": "admit.propose",
+  "method": "set",
+  "requester": "moderator",
+  "payload": {
+    "subject": "$descriptor:student"
+  },
+  "expect": "refused",
+  "reasonCode": "validUntil_missing",
+  "given": "ready"
+}

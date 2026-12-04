@@ -597,8 +597,138 @@ extension InteropFixturesV1Tests {
             description: "Keys, grants, refusal codes, sentence codes and their placeholders for the group cell and the vault cell, and the node directory's keys, who may call each and its Agreement template under each creation policy. A group's cell names are not part of it: they come from each group's definition. The directory's name is fixed.",
             encoded: contract, canonical: contract, verdict: "valid"))
 
+        // The membership cell: its keys, its template and its condition.
+        let membership = try groupJSON(try groupMembershipContractObject())
+        cases.append(groupCase("group.membership-contract", type: "GroupMembershipContract",
+            description: "The membership cell moderators admit and remove members through: its keys, the grants and the one condition of its Agreement template, and the condition's verdicts. The condition admits a member of the policy in force holding a role a rule naming membership.admit or membership.revoke requires, matched on uuid, key, algorithm and curve, in a policy that names its member role; a wildcard rule names neither. `groupAdmitted` is the group cell's condition in a ready group: a member holding the owner role. Its contract is group.contract, unchanged.",
+            encoded: membership, canonical: membership, verdict: "valid"))
+
         cases.append(contentsOf: try groupLabelCases(definition: definition))
         return cases
+    }
+
+    // MARK: The membership cell (iteration 6, access-in-agreement)
+
+    struct MembershipConditionRow {
+        var policy: String
+        var presented: String
+        /// The membership cell's condition, as stated here.
+        var membership: Bool
+        /// The group cell's condition in a ready group, as stated here.
+        var group: Bool
+    }
+
+    /// Policies, descriptors and the verdicts both cells' conditions must
+    /// reach. The verdicts are stated, not computed: GroupMembershipCellTests
+    /// holds the code to them.
+    static func membershipConditionInputs() throws -> (
+        policies: [String: GovernancePolicy],
+        presented: [String: IdentityPublicKeyDescriptor],
+        rows: [MembershipConditionRow]
+    ) {
+        let since = "2026-10-01T00:00:00Z"
+        let anchorID = "entity:interop-membership"
+        let ownersOnly = try GovernancePolicy.ownerGroup(
+            policyID: anchorID, owners: [alice.descriptor], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, validFrom: since)
+        let moderated = try GovernancePolicy.ownerGroup(
+            policyID: anchorID, owners: [alice.descriptor], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
+            validFrom: since, moderators: [carol.descriptor])
+        let noModerators = try GovernancePolicy.ownerGroup(
+            policyID: anchorID, owners: [alice.descriptor], agreement: .rolesOneGovernanceAll,
+            ownerRoleID: TestRole.owner, moderatorRoleID: TestRole.moderator, memberRoleID: TestRole.member,
+            validFrom: since, admitsMembers: true)
+        // Every rule a wildcard: no rule names membership.*, so nobody is
+        // let into the membership cell, owners included.
+        var wildcard = ownersOnly
+        wildcard.rules = wildcard.rules.map { rule in
+            var changed = rule
+            changed.actionClasses = [GovernancePolicyEvaluator.wildcardActionClass]
+            return changed
+        }
+        let moderator = carol.descriptor
+        func variant(uuid: String? = nil, label: String? = nil, key: IdentityPublicKeyDescriptor? = nil) -> IdentityPublicKeyDescriptor {
+            IdentityPublicKeyDescriptor(
+                uuid: uuid ?? moderator.uuid, displayName: label ?? moderator.displayName,
+                publicKey: (key ?? moderator).publicKey, algorithm: (key ?? moderator).algorithm,
+                curveType: (key ?? moderator).curveType)
+        }
+        let presented: [String: IdentityPublicKeyDescriptor] = [
+            "owner": alice.descriptor,
+            "moderator": moderator,
+            "stranger": mallory.descriptor,
+            // The moderator's key under another uuid, and the moderator's
+            // uuid with another key: neither is the moderator.
+            "moderator-other-uuid": variant(uuid: bob.uuid),
+            "moderator-other-key": variant(key: mallory.descriptor),
+            // A label is no key: the moderator under another name is still
+            // the moderator.
+            "moderator-relabelled": variant(label: "Carol the Moderator"),
+        ]
+        let rows = [
+            MembershipConditionRow(policy: "owners-only", presented: "owner", membership: false, group: true),
+            MembershipConditionRow(policy: "owners-only", presented: "moderator", membership: false, group: false),
+            MembershipConditionRow(policy: "owners-only", presented: "stranger", membership: false, group: false),
+            MembershipConditionRow(policy: "moderated", presented: "owner", membership: true, group: true),
+            MembershipConditionRow(policy: "moderated", presented: "moderator", membership: true, group: false),
+            MembershipConditionRow(policy: "moderated", presented: "stranger", membership: false, group: false),
+            MembershipConditionRow(policy: "moderated", presented: "moderator-other-uuid", membership: false, group: false),
+            MembershipConditionRow(policy: "moderated", presented: "moderator-other-key", membership: false, group: false),
+            MembershipConditionRow(policy: "moderated", presented: "moderator-relabelled", membership: true, group: false),
+            MembershipConditionRow(policy: "no-moderators", presented: "owner", membership: true, group: true),
+            MembershipConditionRow(policy: "no-moderators", presented: "moderator", membership: false, group: false),
+            MembershipConditionRow(policy: "wildcard", presented: "owner", membership: false, group: true),
+        ]
+        return (
+            ["owners-only": ownersOnly, "moderated": moderated, "no-moderators": noModerators, "wildcard": wildcard],
+            presented, rows)
+    }
+
+    /// The membership cell's keys, template and condition verdicts. Nothing
+    /// here names a group.
+    static func groupMembershipContractObject() throws -> [String: Any] {
+        let inputs = try membershipConditionInputs()
+        var policies: [String: Any] = [:]
+        for (name, policy) in inputs.policies {
+            policies[name] = [
+                "policy": try JSONSerialization.jsonObject(with: try policy.canonicalPayloadData()),
+                "policyHashBase64": try policy.policyHash().base64EncodedString(),
+            ] as [String: Any]
+        }
+        var presented: [String: Any] = [:]
+        for (name, descriptor) in inputs.presented {
+            presented[name] = try descriptorObject(descriptor)
+        }
+        let condition = GroupMembershipCell.admissionCondition
+        let expected = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: try JSONEncoder().encode(condition)) as? [String: Any])["expectedValue"]
+        return [
+            "membership": [
+                "label": GroupMembershipContract.label,
+                "open": GroupMembershipContract.openKeys,
+                "read": GroupMembershipContract.readKeys,
+                "write": GroupMembershipContract.writeKeys,
+                "readPermission": "r---",
+                "writePermission": "-w--",
+                "purposeNames": GroupMembershipContract.purposeNames,
+                "actionClasses": GroupMembershipContract.actionClasses,
+                "cellNameSuffix": GroupNames.membershipSuffix,
+                "template": [
+                    "admission": "automaticWhenConditionsMet",
+                    "conditions": [["keypath": condition.keypath, "expectedValue": expected as Any]],
+                ] as [String: Any],
+            ] as [String: Any],
+            "group": [
+                "label": GroupEntityContract.label,
+                "conditions": [["keypath": GroupEntityCell.admissionCondition.keypath, "expectedValue": expected as Any]],
+            ] as [String: Any],
+            "policies": policies,
+            "presented": presented,
+            "verdicts": inputs.rows.map { row -> [String: Any] in
+                ["policy": row.policy, "presented": row.presented, "membershipAdmitted": row.membership, "groupAdmitted": row.group]
+            },
+        ]
     }
 
     // MARK: Labels (iteration 6, localized-labels)
@@ -782,6 +912,10 @@ extension InteropFixturesV1Tests {
         case "GroupContract":
             // Not from the file: what the code says now.
             return try groupJSON(groupContractObject())
+        case "GroupMembershipContract":
+            // Not from the file: what the code says now. The stated
+            // verdicts are held to the code in GroupMembershipCellTests.
+            return try groupJSON(try groupMembershipContractObject())
         default:
             throw NSError(domain: "InteropFixturesV1", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown type \(type)"])
         }

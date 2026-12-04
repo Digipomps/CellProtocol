@@ -1,0 +1,13 @@
+{
+  "cell": "membership",
+  "key": "proposal.approve",
+  "method": "set",
+  "requester": "moderator",
+  "payload": {
+    "proposalID": "$proposalID",
+    "approvalJSON": "$approvalJSON"
+  },
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

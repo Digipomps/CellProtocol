@@ -22,6 +22,45 @@ import CellBaseTestSupport
 //   changed identities (G10)                 testAChangedCellOwnerOrCustodianFailsStartAndLeavesStorageUntouched
 final class GroupHostRestartTests: GroupHostStartTestCase {
 
+    /// purpose://candidate.informasjonssystemer-gruppeentitet.access-in-agreement
+    /// The membership cell holds nothing and is in no ledger: a restart
+    /// registers it again, and what a moderator proposed waits in the
+    /// group's log and is decided through the new one.
+    func testTheMembershipCellIsRegisteredAgainAndItsProposalsSurviveARestart() async throws {
+        let stage = try await startStage()
+        let moderator = await identity("moderator:mia", displayName: "Mia Moderator")
+        try await amendThroughTheVault(stage, to: try await moderatedPolicy(stage, moderators: [moderator]))
+        let cell = try await membershipCell(stage)
+        let awaited12 = await admitToMembership(moderator, to: cell)
+        XCTAssertEqual(awaited12, .signed)
+        let student = await identity("student:ada", displayName: "Ada Student")
+        let created = try await proposeAdmission(student, in: cell, as: moderator)
+
+        let (restarted, report) = try await restartStage(stage)
+        XCTAssertEqual(report.status(of: stage.definition.anchor), .ready)
+        let again = try await membershipCell(restarted)
+        XCTAssertFalse(again === cell)
+        XCTAssertEqual(again.storedOwnerIdentity.uuid, restarted.group.storedOwnerIdentity.uuid)
+        // The old Agreement was the old cell's: the moderator asks again and
+        // the condition lets them in again.
+        let awaited13 = await admitToMembership(moderator, to: again)
+        XCTAssertEqual(awaited13, .signed)
+        guard case .object(let mine) = try await again.get(
+            keypath: GroupMembershipContract.proposalsMine, requester: moderator) else {
+            return XCTFail("proposals.mine is not an object")
+        }
+        XCTAssertEqual(rows(mine[Proposal.records]).map { $0[Proposal.proposalID] }, [.string(created.proposalID)])
+        activeGroup = restarted.group
+        let decided = try await decideInMembership(created, in: again, as: moderator)
+        XCTAssertEqual(decided[Proposal.status], .string("signed"))
+        // Nobody else gets in after the restart either.
+        let stranger = await identity("stranger", displayName: "En fremmed")
+        let awaited14 = await admitToMembership(stranger, to: again)
+        XCTAssertNotEqual(awaited14, .signed)
+        let awaited15 = await admitToMembership(restarted.cellOwner, to: again)
+        XCTAssertNotEqual(awaited15, .signed)
+    }
+
     func testIssuedRoleStatusSequenceAndNonceSurviveARestart() async throws {
         let stage = try await startStage()
         let ada = try await identity("student:ada")

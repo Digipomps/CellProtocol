@@ -1,0 +1,10 @@
+{
+  "cell": "membership",
+  "key": "proposals.mine",
+  "method": "get",
+  "requester": "moderator",
+  "payload": null,
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

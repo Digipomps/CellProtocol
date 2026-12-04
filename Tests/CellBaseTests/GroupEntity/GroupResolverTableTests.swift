@@ -471,6 +471,7 @@ final class GroupResolverTableTests: GroupEntityPureTestCase {
             .cellTaken: ("cell_taken", .groupBindingMismatch),
             .groupCellFixed: ("group_cell_fixed", .groupBindingMismatch),
             .vaultCellFixed: ("vault_cell_fixed", .vaultBindingMismatch),
+            .membershipCellFixed: ("membership_cell_fixed", .groupBindingMismatch),
         ]
         XCTAssertEqual(Set(expected.keys), Set(GroupTableRefusal.allCases))
         for (refusal, (code, group)) in expected {

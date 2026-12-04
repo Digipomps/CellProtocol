@@ -1,0 +1,14 @@
+{
+  "cell": "membership",
+  "key": "admit.propose",
+  "method": "set",
+  "requester": "moderator",
+  "payload": {
+    "subject": "$descriptor:student",
+    "validUntil": "2027-06-30T00:00:00Z",
+    "purposeRef": "purpose://prompt.unknown"
+  },
+  "expect": "refused",
+  "reasonCode": "purpose_unknown",
+  "given": "ready"
+}

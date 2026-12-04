@@ -1,0 +1,10 @@
+{
+  "cell": "membership",
+  "key": "revoke.propose",
+  "method": "set",
+  "requester": "moderator",
+  "payload": {},
+  "expect": "refused",
+  "reasonCode": "credentialIDs_missing",
+  "given": "ready"
+}

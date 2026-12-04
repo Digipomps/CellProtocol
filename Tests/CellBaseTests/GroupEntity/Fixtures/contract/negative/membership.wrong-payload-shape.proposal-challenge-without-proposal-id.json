@@ -1,0 +1,12 @@
+{
+  "cell": "membership",
+  "key": "proposal.challenge",
+  "method": "set",
+  "requester": "moderator",
+  "payload": {
+    "decision": "approve"
+  },
+  "expect": "refused",
+  "reasonCode": "proposalID_missing",
+  "given": "ready"
+}

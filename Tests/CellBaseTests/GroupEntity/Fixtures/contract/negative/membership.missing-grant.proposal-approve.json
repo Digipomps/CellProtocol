@@ -1,0 +1,13 @@
+{
+  "cell": "membership",
+  "key": "proposal.approve",
+  "method": "set",
+  "requester": "narrowModerator",
+  "payload": {
+    "proposalID": "$ownerProposalID",
+    "approvalJSON": "$data:x"
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}

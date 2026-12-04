@@ -1,0 +1,10 @@
+{
+  "cell": "membership",
+  "key": "admission.admitted",
+  "method": "get",
+  "requester": "moderator",
+  "payload": null,
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

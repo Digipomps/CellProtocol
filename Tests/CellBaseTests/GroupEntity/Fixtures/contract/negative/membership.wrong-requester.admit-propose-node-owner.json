@@ -1,0 +1,13 @@
+{
+  "cell": "membership",
+  "key": "admit.propose",
+  "method": "set",
+  "requester": "nodeOwner",
+  "payload": {
+    "subject": "$descriptor:student",
+    "validUntil": "2027-06-30T00:00:00Z"
+  },
+  "expect": "refused",
+  "reasonCode": "agreement_or_proof_required",
+  "given": "ready"
+}
