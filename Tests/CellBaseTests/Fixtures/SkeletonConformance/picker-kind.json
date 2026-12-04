@@ -1,0 +1,146 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.1-utkast",
+  "section": "Picker kind",
+  "description": "Picker med kind «time»/«date» er TimeInput/DateInput med samme felt og regler. Uten kind: listeoppførsel. Ukjent kind: Unsupported.",
+  "cases": [
+    {
+      "name": "kind-time-er-TimeInput",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "keypath": "sleep.start",
+          "kind": "time",
+          "min": "06:00",
+          "minuteStep": 15,
+          "actionKeypath": "sleep.setStart"
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "keypath": "sleep.start",
+          "confirmTarget": "sleep.setStart",
+          "min": "06:00",
+          "minuteStep": 15
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "kind-date-er-DateInput",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "keypath": "sleep.start",
+          "kind": "date",
+          "max": "2026-12-31"
+        }
+      },
+      "expect": {
+        "element": "DateInput",
+        "fields": {
+          "keypath": "sleep.start",
+          "max": "2026-12-31",
+          "confirmTarget": "sleep.start"
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "ukjent-kind-er-unsupported",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "keypath": "sleep.start",
+          "kind": "color"
+        }
+      },
+      "expect": {
+        "element": "Unsupported",
+        "elementType": "Picker"
+      }
+    },
+    {
+      "name": "uten-kind-er-liste-picker",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "keypath": "sleep.start",
+          "elements": []
+        }
+      },
+      "expect": {
+        "element": "Picker"
+      }
+    },
+    {
+      "name": "kind-time-samme-regler-som-TimeInput",
+      "kind": "confirm",
+      "skeleton": {
+        "Picker": {
+          "keypath": "sleep.start",
+          "kind": "time",
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:10",
+      "expect": {
+        "accepted": false,
+        "error": "offStep"
+      }
+    },
+    {
+      "name": "kind-time-sender-til-keypath",
+      "kind": "confirm",
+      "skeleton": {
+        "Picker": {
+          "keypath": "sleep.start",
+          "kind": "time"
+        }
+      },
+      "candidate": "07:10",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.start",
+        "payload": "07:10"
+      }
+    },
+    {
+      "name": "kind-date-timeZone-user",
+      "kind": "confirm",
+      "skeleton": {
+        "Picker": {
+          "keypath": "sleep.start",
+          "kind": "date",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "2026-03-29",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.start",
+        "payload": "2026-03-28T23:00:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "kind-time-leser-fra-keypath",
+      "kind": "source",
+      "skeleton": {
+        "Picker": {
+          "keypath": "sleep.start",
+          "kind": "time"
+        }
+      },
+      "source": "07:15",
+      "expect": {
+        "state": "valid",
+        "value": "07:15",
+        "local": "07:15"
+      }
+    }
+  ]
+}

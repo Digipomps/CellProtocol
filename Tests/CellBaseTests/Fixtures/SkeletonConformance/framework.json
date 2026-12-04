@@ -1,6 +1,6 @@
 {
   "format": "skeleton-conformance/1",
-  "spec": "skeleton-spec/1.0-utkast",
+  "spec": "skeleton-spec/1.1-utkast",
   "section": "Rammeverk",
   "description": "Elementinnpakning, ukjente elementer og ukjente felt.",
   "cases": [

@@ -4,7 +4,7 @@
 import SwiftUI
 import CellBase
 
-// Fixed value axis (spec.yMin / spec.yMax), skeleton-spec/1.0-utkast.
+// Fixed value axis (spec.yMin / spec.yMax), skeleton-spec/1.1-utkast.
 // The axis, clipping and baseline come from `SkeletonChartAxis` in CellBase.
 // Raw values are kept for labels and action payloads; only drawing is clipped.
 
@@ -26,14 +26,14 @@ func visualizationClipAccessibilityText(_ placement: SkeletonChartAxisPlacement)
     }
 }
 
-/// Tick labels on the leading edge: yMin, 0 when inside, yMax.
+/// Tick labels on the leading edge (KAN in 1.1): yMin, 0 when inside, yMax.
 private struct VisualizationAxisTicks: View {
     let axis: SkeletonChartAxis
     let plotHeight: CGFloat
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            ForEach(Array(axis.requiredTicks.enumerated()), id: \.offset) { _, tick in
+            ForEach(Array(axis.recommendedTicks.enumerated()), id: \.offset) { _, tick in
                 let position = axis.place(tick)?.position ?? 0
                 Text(visualizationAxisValueText(tick))
                     .font(.caption2)
@@ -53,7 +53,7 @@ private struct VisualizationAxisGridLines: View {
 
     var body: some View {
         GeometryReader { geometry in
-            ForEach(Array(axis.requiredTicks.enumerated()), id: \.offset) { _, tick in
+            ForEach(Array(axis.recommendedTicks.enumerated()), id: \.offset) { _, tick in
                 let y = plotHeight * (1 - (axis.place(tick)?.position ?? 0))
                 Path { path in
                     path.move(to: CGPoint(x: 0, y: y))
@@ -110,16 +110,23 @@ struct VisualizationFixedAxisBarChart: View {
                                             .font(.caption2.italic())
                                             .foregroundColor(.red)
                                             .offset(y: plotHeight * (1 - basePosition) - 40)
-                                    } else if let placement = axis.place(point.value) {
-                                        let top = max(placement.position, basePosition)
-                                        let bottom = min(placement.position, basePosition)
-                                        let height = plotHeight * (top - bottom)
-                                        // No minimum height: a zero-height bar gets a separate zero mark.
+                                    } else if let placement = axis.place(point.value),
+                                              let extent = axis.barExtent(point.value) {
+                                        // Minimum height (SKAL): 2 % of plot height from CellBase,
+                                        // and at least one visible point for any non-baseline value.
+                                        // A value on the baseline gets a separate zero mark.
+                                        let isZero = extent.top == extent.bottom
+                                        let rawHeight = plotHeight * (extent.top - extent.bottom)
+                                        let height = isZero ? 0 : max(rawHeight, 1)
+                                        // Upward bars end above the baseline; downward bars start at it.
+                                        let topPosition = extent.top > basePosition
+                                            ? min(basePosition + Double(height / plotHeight), 1)
+                                            : basePosition
                                         Rectangle()
                                             .fill(point.color ?? (isSelected ? Color.accentColor : Color.accentColor.opacity(0.72)))
                                             .frame(height: height)
-                                            .offset(y: plotHeight * (1 - top))
-                                        if height < 1 {
+                                            .offset(y: plotHeight * (1 - topPosition))
+                                        if isZero {
                                             Rectangle()
                                                 .fill(Color.primary.opacity(0.7))
                                                 .frame(height: 2)

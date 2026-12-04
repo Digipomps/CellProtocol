@@ -1,8 +1,8 @@
 {
   "format": "skeleton-conformance/1",
-  "spec": "skeleton-spec/1.0-utkast",
+  "spec": "skeleton-spec/1.1-utkast",
   "section": "Visualization chart: fast verdiakse",
-  "description": "spec.yMin / spec.yMax: oppløsning, normalisering, klipping, grunnlinje og akseverdier.",
+  "description": "spec.yMin / spec.yMax: oppløsning, normalisering, klipping, grunnlinje, minstehøyde for stolper og anbefalte akseverdier.",
   "cases": [
     {
       "name": "uten-grenser-er-automatisk-uendret",
@@ -46,10 +46,6 @@
         "yMax": 10,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          0,
-          10
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -77,6 +73,10 @@
             "position": 0.0,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          0,
+          10
         ]
       }
     },
@@ -103,10 +103,6 @@
         "yMax": 7.25,
         "baseline": 0.5,
         "truncated": true,
-        "ticks": [
-          0.5,
-          7.25
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -124,6 +120,10 @@
             "position": 0.37037037037037035,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          0.5,
+          7.25
         ]
       }
     },
@@ -187,10 +187,6 @@
         "yMax": 8,
         "baseline": 5,
         "truncated": true,
-        "ticks": [
-          5,
-          8
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -208,6 +204,10 @@
             "position": 0.3333333333333333,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          5,
+          8
         ]
       }
     },
@@ -231,10 +231,6 @@
         "yMax": 11,
         "baseline": 10,
         "truncated": true,
-        "ticks": [
-          10,
-          11
-        ],
         "diagnostics": [
           "degenerateSpanAdjusted"
         ],
@@ -244,6 +240,10 @@
             "position": 0,
             "clip": "below"
           }
+        ],
+        "recommendedTicks": [
+          10,
+          11
         ]
       }
     },
@@ -270,11 +270,6 @@
         "yMax": 100,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          -30,
-          0,
-          100
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -297,6 +292,11 @@
             "position": 1,
             "clip": "above"
           }
+        ],
+        "recommendedTicks": [
+          -30,
+          0,
+          100
         ]
       }
     },
@@ -321,10 +321,6 @@
         "yMax": -5,
         "baseline": -5,
         "truncated": true,
-        "ticks": [
-          -6,
-          -5
-        ],
         "diagnostics": [
           "degenerateSpanAdjusted"
         ],
@@ -339,6 +335,10 @@
             "position": 0.5,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          -6,
+          -5
         ]
       }
     },
@@ -357,14 +357,14 @@
         "yMax": 1,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          0,
-          1
-        ],
         "diagnostics": [
           "degenerateSpanAdjusted"
         ],
-        "placements": []
+        "placements": [],
+        "recommendedTicks": [
+          0,
+          1
+        ]
       }
     },
     {
@@ -387,10 +387,6 @@
         "yMax": 10,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          0,
-          10
-        ],
         "diagnostics": [
           "invalidBound"
         ],
@@ -400,6 +396,10 @@
             "position": 0.4,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          0,
+          10
         ]
       }
     },
@@ -423,10 +423,6 @@
         "yMax": 10,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          0,
-          10
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -434,6 +430,10 @@
             "position": 0.4,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          0,
+          10
         ]
       }
     },
@@ -460,10 +460,6 @@
         "yMax": -2,
         "baseline": -2,
         "truncated": true,
-        "ticks": [
-          -10,
-          -2
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -481,6 +477,10 @@
             "position": 0,
             "clip": "below"
           }
+        ],
+        "recommendedTicks": [
+          -10,
+          -2
         ]
       }
     },
@@ -507,11 +507,6 @@
         "yMax": 10,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          -10,
-          0,
-          10
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -529,6 +524,11 @@
             "position": 0.75,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          -10,
+          0,
+          10
         ]
       }
     },
@@ -554,10 +554,6 @@
         "yMax": 10,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          0,
-          10
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -565,6 +561,10 @@
             "position": 0.5,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          0,
+          10
         ]
       }
     },
@@ -588,10 +588,6 @@
         "yMax": 4,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          0,
-          4
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -599,6 +595,10 @@
             "position": 0.5,
             "clip": "none"
           }
+        ],
+        "recommendedTicks": [
+          0,
+          4
         ]
       }
     },
@@ -623,10 +623,6 @@
         "yMax": 0,
         "baseline": 0,
         "truncated": false,
-        "ticks": [
-          -4,
-          0
-        ],
         "diagnostics": [],
         "placements": [
           {
@@ -638,6 +634,209 @@
             "value": -2,
             "position": 0.5,
             "clip": "none"
+          }
+        ],
+        "recommendedTicks": [
+          -4,
+          0
+        ]
+      }
+    },
+    {
+      "name": "1.1-minstehoeyde-2-prosent-med-fast-akse",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 0,
+        "yMax": 100
+      },
+      "values": [
+        0,
+        0.5,
+        1,
+        50,
+        100,
+        150
+      ],
+      "expect": {
+        "mode": "fixed",
+        "diagnostics": [],
+        "yMin": 0,
+        "yMax": 100,
+        "baseline": 0,
+        "truncated": false,
+        "recommendedTicks": [
+          0,
+          100
+        ],
+        "bars": [
+          {
+            "value": 0,
+            "bottom": 0,
+            "top": 0
+          },
+          {
+            "value": 0.5,
+            "bottom": 0,
+            "top": 0.02
+          },
+          {
+            "value": 1,
+            "bottom": 0,
+            "top": 0.02
+          },
+          {
+            "value": 50,
+            "bottom": 0,
+            "top": 0.5
+          },
+          {
+            "value": 100,
+            "bottom": 0,
+            "top": 1
+          },
+          {
+            "value": 150,
+            "bottom": 0,
+            "top": 1
+          }
+        ],
+        "placements": [
+          {
+            "value": 0.5,
+            "position": 0.005,
+            "clip": "none"
+          },
+          {
+            "value": 150,
+            "position": 1,
+            "clip": "above"
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.1-minstehoeyde-negative-verdier-gaar-nedover",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": -100,
+        "yMax": 100
+      },
+      "values": [
+        -1,
+        0,
+        1
+      ],
+      "expect": {
+        "mode": "fixed",
+        "diagnostics": [],
+        "yMin": -100,
+        "yMax": 100,
+        "baseline": 0,
+        "truncated": false,
+        "recommendedTicks": [
+          -100,
+          0,
+          100
+        ],
+        "bars": [
+          {
+            "value": -1,
+            "bottom": 0.48,
+            "top": 0.5
+          },
+          {
+            "value": 0,
+            "bottom": 0.5,
+            "top": 0.5
+          },
+          {
+            "value": 1,
+            "bottom": 0.5,
+            "top": 0.52
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.1-minstehoeyde-avkortet-akse",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": 50,
+        "yMax": 100
+      },
+      "values": [
+        40,
+        50.5,
+        75
+      ],
+      "expect": {
+        "mode": "fixed",
+        "diagnostics": [],
+        "yMin": 50,
+        "yMax": 100,
+        "baseline": 50,
+        "truncated": true,
+        "recommendedTicks": [
+          50,
+          100
+        ],
+        "bars": [
+          {
+            "value": 40,
+            "bottom": 0,
+            "top": 0
+          },
+          {
+            "value": 50.5,
+            "bottom": 0,
+            "top": 0.02
+          },
+          {
+            "value": 75,
+            "bottom": 0,
+            "top": 0.5
+          }
+        ],
+        "placements": [
+          {
+            "value": 40,
+            "position": 0,
+            "clip": "below"
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.1-minstehoeyde-klemmes-mot-kanten",
+      "kind": "chartAxis",
+      "spec": {
+        "chartType": "bar",
+        "yMin": -100,
+        "yMax": 1
+      },
+      "values": [
+        0.5
+      ],
+      "expect": {
+        "mode": "fixed",
+        "diagnostics": [],
+        "yMin": -100,
+        "yMax": 1,
+        "baseline": 0,
+        "truncated": false,
+        "recommendedTicks": [
+          -100,
+          0,
+          1
+        ],
+        "bars": [
+          {
+            "value": 0.5,
+            "bottom": 0.9900990099009901,
+            "top": 1
           }
         ]
       }
