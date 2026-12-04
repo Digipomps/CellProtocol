@@ -66,8 +66,8 @@
   "hasProposals": false,
   "journal": [
     {
-      "what": "Tom statusliste ved opprettelsen.",
-      "whatCode": null,
+      "what": "Gruppa opprettet med policy v1 (kjetil eneste eier)",
+      "whatCode": "journal.genesis-one-owner",
       "when": "01.12 01:00"
     }
   ],
@@ -81,6 +81,7 @@
     "cohorts": [],
     "preview": "",
     "previewCode": null,
+    "previewFingerprint": null,
     "recipient": "",
     "recipientResolved": "",
     "roles": [

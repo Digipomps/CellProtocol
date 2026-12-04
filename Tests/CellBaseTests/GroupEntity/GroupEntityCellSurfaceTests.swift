@@ -196,13 +196,14 @@ extension GroupEntityCellTests {
     // MARK: Drafts
 
     func testNewRoleDraftIsPerRequesterAndSubmitBuildsTheRoleProposal() async throws {
-        // The host's recipient directory knows one invitation code.
+        // The host's recipient directory knows one invitation code, and
+        // that Ola has accepted it.
         let ola = await identity("student:ola", displayName: "Ola Student")
-        recipientResolver = StubRecipientResolver(table: ["K7QX-2M": try descriptor(ola)])
+        recipientResolver = StubRecipientResolver(table: ["K7QX-2M": try descriptor(ola)], accepted: ["K7QX-2M": true])
         let stage = try await makeGroupStage(founderNames: ["kjetil", "petter"])
         let group = stage.group
         let (kjetil, petter) = (stage.founders[0], stage.founders[1])
-        let olaShown = "Ola Student (identitet …\(ola.uuid.suffix(4)))"
+        let olaShown = "Ola Student (identitet …\(ola.uuid.suffix(4))), har akseptert invitasjonen"
 
         // A new draft is empty and offers the group's roles.
         let empty = try await setDraft(GroupEntityContract.roleNew, .object([:]), in: group, as: kjetil)
@@ -231,9 +232,15 @@ extension GroupEntityCellTests {
         XCTAssertEqual(draft[DraftField.selectedCohort], .string("MasterHAVEN26"))
         XCTAssertEqual(rows(draft[DraftField.cohorts]).map { $0["id"] }, [.string("MasterHAVEN26")])
         XCTAssertEqual(draft[DraftField.validUntil], .string("30.06.2027"))
+        // The preview names Ola as the directory does (the line above it
+        // says which identity), and ends with the fingerprint of the summary
+        // the vault will make.
+        guard case .string(let fingerprint)? = draft[DraftField.previewFingerprint] else {
+            return XCTFail("the draft has no fingerprint: \(draft)")
+        }
         XCTAssertEqual(draft[DraftField.preview], .string(
-            "Informasjonssystemer (Ifi, UiO) bekrefter at \(olaShown) har rollen «Student» i kullet MasterHAVEN26, "
-                + "gyldig til 30.06.2027. Beviset kan trekkes tilbake."
+            "Informasjonssystemer bekrefter at Ola Student har rollen «Student» i kullet MasterHAVEN26, "
+                + "gyldig til 30.06.2027. Beviset kan trekkes tilbake. Ref. \(fingerprint)."
         ))
         XCTAssertEqual(draft[DraftField.rule], .string(
             "Gi eller trekke rolle: én eier er nok. Du godkjenner med passkey, og hvelvet signerer."
@@ -251,6 +258,7 @@ extension GroupEntityCellTests {
         XCTAssertEqual(petterSees[DraftField.recipientResolved], .string("Fant ingen mottaker for denne referansen."))
         XCTAssertEqual(petterSees[DraftField.selectedRole], .string(TestRole.researcher))
         XCTAssertEqual(petterSees[DraftField.preview], .string(""), "no date, no preview")
+        XCTAssertEqual(petterSees[DraftField.previewFingerprint], .null)
         let kjetilStill = try await newRole(group, as: kjetil)
         XCTAssertEqual(kjetilStill, draft, "another owner's draft changed this one")
         XCTAssertEqual(group.draftCount, 2)
@@ -312,6 +320,8 @@ extension GroupEntityCellTests {
         XCTAssertEqual(submitted.proposal.proposer, try descriptor(kjetil))
         XCTAssertTrue(submitted.summary.contains(TestRole.student), submitted.summary)
         XCTAssertTrue(submitted.summary.contains("MasterHAVEN26"), submitted.summary)
+        // The fingerprint the preview said is the one the approver is shown.
+        XCTAssertEqual(GroupLabels.fingerprint(submitted.proposal.payloadSummary), fingerprint)
         XCTAssertEqual(group.currentLog.records.map(\.status), [.pending])
         XCTAssertEqual(group.currentLog.events.last?.kind, GroupProposalEventKind.created)
         XCTAssertEqual(group.currentLog.events.last?.actorUUID, kjetil.uuid)
@@ -468,7 +478,7 @@ extension GroupEntityCellTests {
         var journal = try await vaultJournalCount(stage)
         XCTAssertEqual(journal, .integer(1), "a proposal signs nothing")
         var state = try await groupState(group, as: kjetil)
-        XCTAssertEqual(rows(state[GroupState.proposals]).first?["title"], .string("Endre policy (v2)"))
+        XCTAssertEqual(rows(state[GroupState.proposals]).first?["title"], .string("Legg til Petter Nielsen som eier (policy v2)"))
 
         // Governance needs every owner, and that is Kjetil alone.
         var decided = try await decide(addOwner, in: group, as: kjetil)
@@ -689,4 +699,147 @@ extension GroupEntityCellTests {
         again[GroupState.owners] = .list(owners)
         XCTAssertEqual(try canonicalJSON(ValueType.object(again)), try canonicalJSON(ValueType.object(state)))
     }
+
+    // MARK: The approved v2 surfaces, from the cell (G3, #g3-rettinger)
+
+    private func texts(_ value: ValueType?, _ key: String) -> [String] {
+        rows(value).compactMap { row -> String? in
+            if case .string(let text)? = row[key] { return text }
+            return nil
+        }
+    }
+
+    private func issue(
+        _ subject: Identity, _ role: String, by owner: Identity, in group: GroupEntityCell
+    ) async throws -> String {
+        let created = try await createProposal(
+            try roleRequest(subject: subject, role: role, cohort: "MasterHAVEN26", validUntil: "2027-06-30T00:00:00Z"),
+            in: group, as: owner)
+        let decided = try await decide(created, in: group, as: owner)
+        guard decided[Proposal.status] == .string("signed"), case .string(let id)? = decided[Proposal.resultRef] else {
+            throw GroupEntityTestFailure(what: "not signed: \(decided)")
+        }
+        return id
+    }
+
+    private func day(_ date: Date, _ pattern: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Europe/Oslo")
+        formatter.dateFormat = pattern
+        return formatter.string(from: date)
+    }
+
+    /// The owner surface says what v2 says, from the group's own records:
+    /// holders by name (or identity suffix, never a DID), oldest role
+    /// first, a revoked role with when and by whom, a policy and an owner
+    /// "since" the vault signed them, a title per kind of policy change, and
+    /// one journal line per decision.
+    func testTheOwnerSurfaceSaysWhatTheApprovedV2Says() async throws {
+        let stage = try await makeGroupStage(founderNames: ["Kjetil"])
+        let (group, kjetil) = (stage.group, stage.founder)
+        let petter = await identity("owner:petter", displayName: "Petter Nielsen")
+        let sara = await identity("member:sara", displayName: "Sara Nilsen")
+        let ola = await identity("student:ola", displayName: "Ola Student")
+        let nameless = await identity("member:nameless", displayName: " ")
+
+        clock.now = clock.now.addingTimeInterval(4 * 60)
+        _ = try await issue(sara, TestRole.researcher, by: kjetil, in: group)
+        clock.now = clock.now.addingTimeInterval(6 * 60)
+        let proposedAt = clock.now
+        let addPetter = try created(
+            from: try await group.set(
+                keypath: GroupEntityContract.ownerPropose,
+                value: .object([Proposal.subject: descriptorObject(try descriptor(petter))]),
+                requester: kjetil),
+            "owner.propose")
+        var state = try await groupState(group, as: kjetil)
+        XCTAssertEqual(texts(state[GroupState.proposals], "title"), ["Legg til Petter Nielsen som eier (policy v2)"])
+        guard case .string(let summary)? = rows(state[GroupState.proposals]).first?["summary"] else {
+            return XCTFail("no summary")
+        }
+        XCTAssertTrue(summary.hasPrefix(
+            "Sammendraget hvelvet har laget, vist på norsk: Petter Nielsen (identitet …\(petter.uuid.suffix(4))) får rollen «Eier» fra i dag. Policy v1 blir v2."
+        ), summary)
+        XCTAssertEqual(texts(state[GroupState.journal], "what").last, "Forslag: Legg til Petter Nielsen som eier (policy v2)")
+
+        // Approved the next day: that is when policy v2 and Petter start.
+        clock.now = clock.now.addingTimeInterval(20 * 60 * 60)
+        let approvedAt = clock.now
+        let signed = try await decide(addPetter, in: group, as: kjetil)
+        XCTAssertEqual(signed[Proposal.status], .string("signed"))
+        let admitted = await admit(petter, to: group)
+        XCTAssertEqual(admitted, .signed)
+        clock.now = clock.now.addingTimeInterval(30 * 60)
+        _ = try await issue(sara, TestRole.student, by: kjetil, in: group)
+        clock.now = clock.now.addingTimeInterval(30 * 60)
+        _ = try await issue(ola, TestRole.student, by: petter, in: group)
+        clock.now = clock.now.addingTimeInterval(10 * 60)
+        let doomed = try await issue(nameless, TestRole.student, by: petter, in: group)
+        clock.now = clock.now.addingTimeInterval(15 * 60)
+        let revokedAt = clock.now
+        let revoke = try created(
+            from: try await group.set(
+                keypath: GroupEntityContract.roleRevoke, value: .object([GroupEntityCell.DraftField.id: .string(doomed)]),
+                requester: petter),
+            "role.revoke")
+        let revoked = try await decide(revoke, in: group, as: petter)
+        XCTAssertEqual(revoked[Proposal.status], .string("signed"))
+
+        state = try await groupState(group, as: kjetil)
+        XCTAssertNotEqual(day(proposedAt, "dd.MM"), day(approvedAt, "dd.MM"))
+        XCTAssertEqual(state[GroupState.policyLabel], .string("Policy v2 · siden \(day(approvedAt, "dd.MM.yyyy"))"))
+        XCTAssertEqual(texts(state[GroupState.owners], "since"), [
+            "eier siden \(day(GroupDefinition.date(stage.definition.sealedAt)!, "dd.MM"))",
+            "eier siden \(day(approvedAt, "dd.MM"))",
+        ])
+        let nameless4 = "identitet …\(try IdentityLinkProtocolService.identity(from: try descriptor(nameless)).did().suffix(4))"
+        XCTAssertEqual(texts(state[GroupState.roles], "holder"), ["Sara Nilsen", "Sara Nilsen", "Ola Student", nameless4])
+        XCTAssertEqual(texts(state[GroupState.roles], "status"), ["aktiv", "aktiv", "aktiv", "trukket \(day(revokedAt, "dd.MM"))"])
+        XCTAssertEqual(texts(state[GroupState.roles], "detail"), [
+            "Forsker · MasterHAVEN26 · gyldig til 30.06.2027 · gitt av Kjetil",
+            "Student · MasterHAVEN26 · gyldig til 30.06.2027 · gitt av Kjetil",
+            "Student · MasterHAVEN26 · gyldig til 30.06.2027 · gitt av Petter Nielsen",
+            "Student · MasterHAVEN26 · trukket av Petter Nielsen",
+        ])
+        XCTAssertEqual(state[GroupState.rolesCount], .string("3 aktive, 1 trukket"))
+        XCTAssertEqual(texts(state[GroupState.journal], "what"), [
+            "Gruppa opprettet med policy v1 (Kjetil eneste eier)",
+            "Rollen «Forsker» gitt til Sara Nilsen, godkjent av Kjetil",
+            "Policy v2: Petter Nielsen får rollen «Eier». Endrer hvem som bestemmer: Endre policy eller eiere. Godkjent av Kjetil.",
+            "Rollen «Student» gitt til Sara Nilsen, godkjent av Kjetil",
+            "Rollen «Student» gitt til Ola Student, godkjent av Petter Nielsen",
+            "Rollen «Student» gitt til \(nameless4), godkjent av Petter Nielsen",
+            "Rollen «Student» trukket for \(nameless4), godkjent av Petter Nielsen",
+        ])
+        let everything = try canonicalJSON(ValueType.object(state))
+        XCTAssertFalse(everything.contains("rolle(r)"))
+        XCTAssertFalse(texts(state[GroupState.roles], "holder").contains { $0.contains("did:") })
+
+        // Mine roller: what each holder reads of their own roles.
+        func mine(_ holder: Identity) async throws -> Object {
+            let answer = try await group.get(keypath: GroupEntityContract.credentialsMine, requester: holder)
+            guard case .object(let object) = answer, case .object(let state)? = object["state"] else {
+                throw GroupEntityTestFailure(what: "credentials.mine has no state: \(answer)")
+            }
+            return state
+        }
+        let saraSees = try await mine(sara)
+        XCTAssertEqual(saraSees["hasRevoked"], .bool(false))
+        XCTAssertEqual(saraSees["revokedNote"], .string(""))
+        XCTAssertEqual(texts(saraSees["roles"], "title"), ["Forsker", "Student"])
+        XCTAssertEqual(texts(saraSees["roles"], "status"), ["gyldig", "gyldig"])
+        XCTAssertEqual(texts(saraSees["roles"], "issuer"), Array(repeating: "Utstedt av Informasjonssystemer (Ifi, UiO), godkjent av Kjetil", count: 2))
+        XCTAssertEqual(texts(saraSees["roles"], "validity"), Array(repeating: "Kull MasterHAVEN26 · gyldig til 30.06.2027", count: 2))
+        let revokedSees = try await mine(nameless)
+        XCTAssertEqual(revokedSees["hasRevoked"], .bool(true))
+        XCTAssertEqual(revokedSees["revokedNote"], .string(
+            "Informasjonssystemer trakk rollen «Student» \(day(revokedAt, "dd.MM.yyyy")). Celler som krevde den, slipper deg ikke inn lenger. Spør en av eierne hvis dette er feil."))
+        XCTAssertEqual(texts(revokedSees["roles"], "status"), ["trukket \(day(revokedAt, "dd.MM"))"])
+        XCTAssertEqual(texts(revokedSees["roles"], "issuer"), ["Utstedt av Informasjonssystemer (Ifi, UiO), trukket av Petter Nielsen"])
+        XCTAssertEqual(texts(revokedSees["roles"], "validity"), ["Kull MasterHAVEN26 · var gyldig til 30.06.2027"])
+        // Nobody else's role is in a holder's state.
+        XCTAssertFalse(try canonicalJSON(ValueType.object(saraSees)).contains("Ola"))
+    }
 }
+

@@ -114,12 +114,19 @@ final class StubFreshAuthVerifier: GroupApprovalFreshAuthVerifying, @unchecked S
 /// reference to a public descriptor.
 struct StubRecipientResolver: GroupRecipientResolving {
     var table: [String: IdentityPublicKeyDescriptor]
+    /// The references whose invitation the recipient has accepted (true) or
+    /// not yet (false). Absent: the directory does not know.
+    var accepted: [String: Bool] = [:]
 
     func resolve(
         reference: String,
         requester: Identity
     ) async -> (descriptor: IdentityPublicKeyDescriptor, label: String)? {
         table[reference].map { ($0, $0.displayName ?? reference) }
+    }
+
+    func invitationAccepted(reference: String, requester: Identity) async -> Bool? {
+        accepted[reference]
     }
 }
 
