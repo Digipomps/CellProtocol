@@ -67,6 +67,9 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case proposalTitlePolicyAmend = "proposal.title.policy-amend"
     case proposalTitlePolicyAmendVersion = "proposal.title.policy-amend-version"
     case proposalTitleCatalogue = "proposal.title.role-catalogue"
+    /// A proposal to admit a member, and one to remove a member.
+    case proposalTitleMembershipAdmit = "proposal.title.membership-admit"
+    case proposalTitleMembershipRevoke = "proposal.title.membership-revoke"
     /// A policy change that only adds owners, or only removes owners, or
     /// only switches the ownership agreement. A group that words
     /// `proposal.title.policy-amend-version` and not these says that.
@@ -103,6 +106,12 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// `recipient.resolved` when the host's directory says the recipient has
     /// accepted the invitation the reference names.
     case recipientResolvedAccepted = "recipient.resolved-accepted"
+    /// `recipient.resolved` and `recipient.resolved-accepted` for a
+    /// recipient whose descriptor has no display name: by their identity
+    /// suffix alone. A group that words `identity.short` and not this says
+    /// that.
+    case recipientResolvedUnnamed = "recipient.resolved-unnamed"
+    case recipientResolvedUnnamedAccepted = "recipient.resolved-unnamed-accepted"
     case newRolePreview = "new-role.preview"
     case newRolePreviewCohort = "new-role.preview-cohort"
     case newRoleRule = "new-role.rule"
@@ -199,6 +208,7 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .journalPolicyAmended: return ["version", "changes", "names"]
         case .journalSigned: return ["summary", "names"]
         case .recipientResolvedAccepted: return ["label", "suffix"]
+        case .recipientResolvedUnnamed, .recipientResolvedUnnamedAccepted: return ["suffix"]
         case .myRoleIssuer, .myRoleIssuerRevoked: return ["group", "names"]
         case .myRoleValidity, .myRoleValidityRevoked: return ["date"]
         case .myRoleValidityCohort, .myRoleValidityRevokedCohort: return ["cohort", "date"]
@@ -249,6 +259,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
             return .proposalTitlePolicyAmendVersion
         case .journalGenesisOneOwner: return .journalGenesis
         case .recipientResolvedAccepted: return .recipientResolved
+        case .recipientResolvedUnnamed: return .identityShort
+        case .recipientResolvedUnnamedAccepted: return .recipientResolvedUnnamed
         default: return nil
         }
     }
@@ -294,6 +306,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .proposalTitlePolicyAmend: return "Change policy"
         case .proposalTitlePolicyAmendVersion: return "Change policy (v{version})"
         case .proposalTitleCatalogue: return "Change role catalogue"
+        case .proposalTitleMembershipAdmit: return "Admit member"
+        case .proposalTitleMembershipRevoke: return "Remove member"
         case .proposalTitleOwnerAdd: return "Add {names} as owner (policy v{version})"
         case .proposalTitleOwnerRemove: return "Remove {names} as owner (policy v{version})"
         case .proposalTitleAgreement: return "Switch the ownership agreement to “{template}” (policy v{version})"
@@ -314,6 +328,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .recipientNotFound: return "No recipient found for this reference."
         case .recipientResolved: return "{label} (identity …{suffix})"
         case .recipientResolvedAccepted: return "{label} (identity …{suffix}), has accepted the invitation"
+        case .recipientResolvedUnnamed: return "identity …{suffix}"
+        case .recipientResolvedUnnamedAccepted: return "identity …{suffix}, has accepted the invitation"
         case .newRolePreview:
             return "{group} confirms that {who} is {role}, valid until {date}. The credential can be revoked."
         case .newRolePreviewCohort:
