@@ -106,7 +106,22 @@ final class GroupMessageTableTests: XCTestCase {
         XCTAssertEqual(GroupMessageCode.proposalRuleNoneApproved.unwordedFallsBackTo, .proposalRule)
         XCTAssertEqual(
             GroupMessageCode.allCases.filter { $0.unwordedFallsBackTo != nil },
-            [.requiresAllOnlyYou, .proposalRuleNoneApproved])
+            [.requiresAllOnlyYou, .roleStatusRevokedOn, .proposalTitleOwnerAdd, .proposalTitleOwnerRemove,
+             .proposalTitleAgreement, .proposalRuleNoneApproved, .journalGenesisOneOwner, .recipientResolvedAccepted])
+        // A group worded before the titles per kind of policy change, the
+        // revocation date and the invitation status existed says its own.
+        let titled = try GroupMessageTable(validating: [
+            "proposal.title.policy-amend-version": "Endre policy (v{version})",
+            "role.status.revoked": "trukket",
+            "recipient.resolved": "{label} (identitet …{suffix})",
+            "journal.genesis": "Gruppa opprettet med policy v{version} (eiere: {names})",
+        ])
+        XCTAssertEqual(titled.sentence(.proposalTitleOwnerAdd, ["names": "Petter", "version": "2"]), "Endre policy (v2)")
+        XCTAssertEqual(titled.sentence(.proposalTitleAgreement, ["template": "Alt", "version": "3"]), "Endre policy (v3)")
+        XCTAssertEqual(titled.sentence(.roleStatusRevokedOn, ["date": "19.11"]), "trukket")
+        XCTAssertEqual(titled.sentence(.recipientResolvedAccepted, ["label": "Ola", "suffix": "19ae"]), "Ola (identitet …19ae)")
+        XCTAssertEqual(titled.sentence(.journalGenesisOneOwner, ["version": "1", "name": "Kjetil", "names": "Kjetil"]),
+                       "Gruppa opprettet med policy v1 (eiere: Kjetil)")
 
         let neutral = GroupMessageTable.neutralEnglish
         XCTAssertEqual(neutral.sentence(.requiresAllOnlyYou), "all owners, which is only you now")

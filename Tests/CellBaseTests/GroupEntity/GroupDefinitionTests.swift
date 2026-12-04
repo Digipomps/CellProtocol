@@ -639,7 +639,8 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             definition.messages.sentence(.newRolePreviewCohort, [
                 "group": definition.displayName, "who": "Ada", "role": "student", "cohort": "H2026", "date": "30.06.2027",
             ]),
-            "Informasjonssystemer (Ifi, UiO) bekrefter at Ada har rollen «student» i kullet H2026, gyldig til 30.06.2027. Beviset kan trekkes tilbake."
+            // The approved v2 preview names the group by its short name.
+            "Informasjonssystemer bekrefter at Ada har rollen «student» i kullet H2026, gyldig til 30.06.2027. Beviset kan trekkes tilbake."
         )
 
         // Every sentence the approved surface shows comes out of the table
@@ -661,6 +662,8 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.holderUnknown), "ukjent"),
             (said.sentence(.roleStatusActive), "aktiv"),
             (said.sentence(.roleStatusRevoked), "trukket"),
+            (said.sentence(.roleStatusRevokedOn, ["date": "19.11"]), "trukket 19.11"),
+            (said.sentence(.roleRevokedBy, ["names": "Petter"]), "trukket av Petter"),
             (said.sentence(.rolesCountMany, ["count": "0"]), "0 aktive"),
             (said.sentence(.rolesCountOne), "1 aktiv"),
             (said.sentence(.rolesCountMany, ["count": "2"]), "2 aktive"),
@@ -670,6 +673,8 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.proposalTitleRoleRevoke), "Trekk rolle"),
             (said.sentence(.proposalTitlePolicyAmend), "Endre policy"),
             (said.sentence(.proposalTitlePolicyAmendVersion, ["version": "2"]), "Endre policy (v2)"),
+            (said.sentence(.proposalTitleOwnerAdd, ["names": "Petter Nielsen", "version": "2"]),
+             "Legg til Petter Nielsen som eier (policy v2)"),
             (said.sentence(.proposalExpires, ["date": "08.12.2026"]), "Utløper 08.12.2026."),
             (said.sentence(.proposalRule, ["rule": "Gi eller trekke rolle", "requires": "én eier", "approved": "1"]), "Krever én eier. 1 har godkjent."),
             (said.sentence(.proposalRuleNoneApproved, ["rule": "Endre policy eller eiere", "requires": said.sentence(.requiresAllOnlyYou)]),
@@ -679,10 +684,18 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
             (said.sentence(.journalRejected, ["actor": "kjetil", "summary": "S"]), "Avvist av kjetil: S"),
             (said.sentence(.journalExpired, ["summary": "S"]), "Utløpt: S"),
             (said.sentence(.journalFailed, ["summary": "S"]), "Ikke signert: S"),
+            (said.sentence(.journalGenesisOneOwner, ["version": "1", "name": "Kjetil"]),
+             "Gruppa opprettet med policy v1 (Kjetil eneste eier)"),
+            (said.sentence(.journalRoleIssued, ["role": "Forsker", "holder": "Sara Nilsen", "names": "Kjetil"]),
+             "Rollen «Forsker» gitt til Sara Nilsen, godkjent av Kjetil"),
+            (said.sentence(.journalRoleRevoked, ["role": "Student", "holder": "Testkonto 3", "names": "Petter"]),
+             "Rollen «Student» trukket for Testkonto 3, godkjent av Petter"),
             (said.sentence(.recipientNotFound), "Fant ingen mottaker for denne referansen."),
             (said.sentence(.recipientResolved, ["label": "Ada", "suffix": "A11C"]), "Ada (identitet …A11C)"),
+            (said.sentence(.recipientResolvedAccepted, ["label": "Ola Student", "suffix": "19ae"]),
+             "Ola Student (identitet …19ae), har akseptert invitasjonen"),
             (said.sentence(.newRolePreview, ["group": "G", "who": "Ada", "role": "student", "date": "30.06.2027"]),
-             "G bekrefter at Ada har rollen «student», gyldig til 30.06.2027. Beviset kan trekkes tilbake."),
+             "Informasjonssystemer bekrefter at Ada har rollen «student», gyldig til 30.06.2027. Beviset kan trekkes tilbake."),
             (said.sentence(.newRoleRule, ["rule": "Gi eller trekke rolle", "requires": "én eier"]),
              "Gi eller trekke rolle: én eier er nok. Du godkjenner med passkey, og hvelvet signerer."),
             (said.sentence(.dateFormat), "dd.MM.yyyy"),

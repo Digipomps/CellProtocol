@@ -51,6 +51,11 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case holderUnknown = "holder.unknown"
     case roleStatusActive = "role.status.active"
     case roleStatusRevoked = "role.status.revoked"
+    /// A revoked role's status with the day it was revoked. A group that
+    /// words `role.status.revoked` and not this says its own words for that.
+    case roleStatusRevokedOn = "role.status.revoked-on"
+    /// Who approved the revocation of a role, in place of who gave it.
+    case roleRevokedBy = "role.revoked-by"
     /// How many roles are in force: exactly one, and any other number.
     case rolesCountOne = "roles.count.one"
     case rolesCountMany = "roles.count.many"
@@ -62,6 +67,12 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case proposalTitlePolicyAmend = "proposal.title.policy-amend"
     case proposalTitlePolicyAmendVersion = "proposal.title.policy-amend-version"
     case proposalTitleCatalogue = "proposal.title.role-catalogue"
+    /// A policy change that only adds owners, or only removes owners, or
+    /// only switches the ownership agreement. A group that words
+    /// `proposal.title.policy-amend-version` and not these says that.
+    case proposalTitleOwnerAdd = "proposal.title.owner-add"
+    case proposalTitleOwnerRemove = "proposal.title.owner-remove"
+    case proposalTitleAgreement = "proposal.title.agreement"
     case proposalExpires = "proposal.expires"
     /// `{rule}` is the name of the proposal's action class, from the labels
     /// CellBase ships; a rule id is never shown.
@@ -76,9 +87,22 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case journalRejected = "journal.rejected"
     case journalExpired = "journal.expired"
     case journalFailed = "journal.failed"
+    /// The first line of the journal: the group's first policy, and its
+    /// owners. `journal.genesis-one-owner` when there is one.
+    case journalGenesis = "journal.genesis"
+    case journalGenesisOneOwner = "journal.genesis-one-owner"
+    /// One line per decision the vault signed, with who approved it.
+    case journalRoleIssued = "journal.role-issued"
+    case journalRoleRevoked = "journal.role-revoked"
+    case journalPolicyAmended = "journal.policy-amended"
+    /// A signed decision the lines above do not cover, as its summary.
+    case journalSigned = "journal.signed"
 
     case recipientNotFound = "recipient.not-found"
     case recipientResolved = "recipient.resolved"
+    /// `recipient.resolved` when the host's directory says the recipient has
+    /// accepted the invitation the reference names.
+    case recipientResolvedAccepted = "recipient.resolved-accepted"
     case newRolePreview = "new-role.preview"
     case newRolePreviewCohort = "new-role.preview-cohort"
     case newRoleRule = "new-role.rule"
@@ -130,6 +154,17 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case newRoleSubmit = "new-role.submit"
     case newRoleCancel = "new-role.cancel"
 
+    // What a holder is told about the roles the group gave them
+    // (`credentials.mine`, its `state`).
+    case myRoleStatusValid = "my-role.status.valid"
+    case myRoleIssuer = "my-role.issuer"
+    case myRoleIssuerRevoked = "my-role.issuer-revoked"
+    case myRoleValidity = "my-role.validity"
+    case myRoleValidityCohort = "my-role.validity-cohort"
+    case myRoleValidityRevoked = "my-role.validity-revoked"
+    case myRoleValidityRevokedCohort = "my-role.validity-revoked-cohort"
+    case myRoleRevokedNote = "my-role.revoked-note"
+
     /// The owner surface this code is shown on, or nil for a sentence the
     /// cell says.
     public var surface: GroupSurface? {
@@ -154,8 +189,20 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .requiresCount, .requiresModeratorCount: return ["count"]
         case .requiresBoth, .requiresEither: return ["first", "second"]
         case .policyLabel: return ["version", "date"]
-        case .ownerSince, .roleValidUntil, .proposalExpires: return ["date"]
-        case .roleGivenBy: return ["names"]
+        case .ownerSince, .roleValidUntil, .proposalExpires, .roleStatusRevokedOn: return ["date"]
+        case .roleGivenBy, .roleRevokedBy: return ["names"]
+        case .proposalTitleOwnerAdd, .proposalTitleOwnerRemove: return ["names", "version"]
+        case .proposalTitleAgreement: return ["template", "version"]
+        case .journalGenesis: return ["version", "names"]
+        case .journalGenesisOneOwner: return ["version", "name"]
+        case .journalRoleIssued, .journalRoleRevoked: return ["role", "holder", "names"]
+        case .journalPolicyAmended: return ["version", "changes", "names"]
+        case .journalSigned: return ["summary", "names"]
+        case .recipientResolvedAccepted: return ["label", "suffix"]
+        case .myRoleIssuer, .myRoleIssuerRevoked: return ["group", "names"]
+        case .myRoleValidity, .myRoleValidityRevoked: return ["date"]
+        case .myRoleValidityCohort, .myRoleValidityRevokedCohort: return ["cohort", "date"]
+        case .myRoleRevokedNote: return ["group", "role", "date"]
         case .identityShort: return ["suffix"]
         case .proposalTitlePolicyAmendVersion: return ["version"]
         case .proposalRule: return ["rule", "requires", "approved"]
@@ -182,7 +229,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     /// skeleton: «Krever alle eiere, det er bare deg nå.»).
     public var requiredPlaceholders: Set<String> {
         switch self {
-        case .newRolePreview, .newRolePreviewCohort, .ownerTitle, .newRoleTitle:
+        case .newRolePreview, .newRolePreviewCohort, .ownerTitle, .newRoleTitle, .myRoleIssuer, .myRoleIssuerRevoked,
+             .myRoleRevokedNote:
             return placeholders.subtracting(["group"])
         case .proposalRule, .proposalRuleNoneApproved:
             return placeholders.subtracting(["rule"])
@@ -196,6 +244,11 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         switch self {
         case .requiresAllOnlyYou: return .requiresAll
         case .proposalRuleNoneApproved: return .proposalRule
+        case .roleStatusRevokedOn: return .roleStatusRevoked
+        case .proposalTitleOwnerAdd, .proposalTitleOwnerRemove, .proposalTitleAgreement:
+            return .proposalTitlePolicyAmendVersion
+        case .journalGenesisOneOwner: return .journalGenesis
+        case .recipientResolvedAccepted: return .recipientResolved
         default: return nil
         }
     }
@@ -231,6 +284,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .holderUnknown: return "unknown"
         case .roleStatusActive: return "active"
         case .roleStatusRevoked: return "revoked"
+        case .roleStatusRevokedOn: return "revoked {date}"
+        case .roleRevokedBy: return "revoked by {names}"
         case .rolesCountOne: return "1 active"
         case .rolesCountMany: return "{count} active"
         case .rolesCountWithRevoked: return "{active}, {count} revoked"
@@ -239,6 +294,9 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .proposalTitlePolicyAmend: return "Change policy"
         case .proposalTitlePolicyAmendVersion: return "Change policy (v{version})"
         case .proposalTitleCatalogue: return "Change role catalogue"
+        case .proposalTitleOwnerAdd: return "Add {names} as owner (policy v{version})"
+        case .proposalTitleOwnerRemove: return "Remove {names} as owner (policy v{version})"
+        case .proposalTitleAgreement: return "Switch the ownership agreement to “{template}” (policy v{version})"
         case .proposalExpires: return "Expires {date}."
         case .proposalRule: return "{rule}: needs {requires}. {approved} approved."
         case .proposalRuleNoneApproved: return "{rule}: needs {requires}. Nobody has approved yet."
@@ -247,8 +305,15 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .journalRejected: return "Rejected by {actor}: {summary}"
         case .journalExpired: return "Expired: {summary}"
         case .journalFailed: return "Not signed: {summary}"
+        case .journalGenesis: return "Group created with policy v{version} (owners {names})"
+        case .journalGenesisOneOwner: return "Group created with policy v{version} ({name} the only owner)"
+        case .journalRoleIssued: return "Role “{role}” given to {holder}, approved by {names}"
+        case .journalRoleRevoked: return "Role “{role}” revoked for {holder}, approved by {names}"
+        case .journalPolicyAmended: return "Policy v{version}: {changes} Approved by {names}."
+        case .journalSigned: return "{summary} Approved by {names}."
         case .recipientNotFound: return "No recipient found for this reference."
         case .recipientResolved: return "{label} (identity …{suffix})"
+        case .recipientResolvedAccepted: return "{label} (identity …{suffix}), has accepted the invitation"
         case .newRolePreview:
             return "{group} confirms that {who} is {role}, valid until {date}. The credential can be revoked."
         case .newRolePreviewCohort:
@@ -289,6 +354,15 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .newRolePreviewHeading: return "What the group signs"
         case .newRoleSubmit: return "Approve and give role"
         case .newRoleCancel: return "Cancel"
+        case .myRoleStatusValid: return "valid"
+        case .myRoleIssuer: return "Issued by {group}, approved by {names}"
+        case .myRoleIssuerRevoked: return "Issued by {group}, revoked by {names}"
+        case .myRoleValidity: return "Valid until {date}"
+        case .myRoleValidityCohort: return "Cohort {cohort} · valid until {date}"
+        case .myRoleValidityRevoked: return "Was valid until {date}"
+        case .myRoleValidityRevokedCohort: return "Cohort {cohort} · was valid until {date}"
+        case .myRoleRevokedNote:
+            return "{group} revoked the role “{role}” on {date}. Cells that required it no longer let you in. Ask one of the owners if this is wrong."
         }
     }
 }
