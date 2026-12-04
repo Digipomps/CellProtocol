@@ -40,18 +40,27 @@ private actor SignedAgreementCommitGate {
 public class EntityAnchorCell: GeneralCell {
     static let storageFilename = "keypathstorage.json"
     static let authorityJournalFilename = "entity-authority-journal.json"
-    private var storage: Entity
+    /// Every read and write of the entity goes through one lock. Genesis, batch persist and
+    /// keypath writes run under different gates and used to touch the dictionary at the same
+    /// time (ThreadSanitizer 2026-12-04); on Linux that corrupted the heap.
+    private let storageBox: LockedEntityStorage
+    private var storage: Entity {
+        get { storageBox.read() }
+        set { storageBox.write(newValue) }
+    }
     private let signedAgreementCommitGate = SignedAgreementCommitGate()
     private let flowPlacementGate = SignedAgreementCommitGate()
     private var authorityJournal = EntityAuthorityJournalDocument()
     private var persistenceFailureReason: String?
     private var legacySideFiles = Set<String>()
     private let authorityCommitGate = EntityAuthorityCommitGate()
+    /// Serialises genesis: parallel first writes must not both seal or mutate storage at once.
+    private let genesisGate = EntityAuthorityCommitGate()
    
     // Should  support set/get keypath and persistance of json
     
     required init(owner: Identity) async {
-        self.storage = Entity() // hmmm...
+        self.storageBox = LockedEntityStorage(Entity())
         await super.init(owner: owner)
         await initialLoading()
         
@@ -766,11 +775,7 @@ public class EntityAnchorCell: GeneralCell {
     required init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let tempStorage = try container.decodeIfPresent(Entity.self, forKey: .storage)
-        if let tmpStorage = tempStorage {
-            self.storage = tmpStorage
-        } else {
-            self.storage = Entity()
-        }
+        self.storageBox = LockedEntityStorage(tempStorage ?? Entity())
         try super.init(from: decoder)
         
     }
@@ -912,7 +917,11 @@ public class EntityAnchorCell: GeneralCell {
         // saveKeypathStorage, which takes the gate itself. Only a proven owner
         // seals; anyone else falls through to the ownership guard below.
         if loadGenesisSeal() == nil, await requesterProvesOwnership(requester) {
-            _ = try await performGenesis(requester: requester, trigger: .firstPersist, ownershipAlreadyProven: true)
+            do {
+                _ = try await performGenesis(requester: requester, trigger: .firstPersist, ownershipAlreadyProven: true)
+            } catch EntityGenesisError.alreadySealed {
+                // A parallel first write sealed it while this one waited. Sealed is what was needed.
+            }
         }
         await authorityCommitGate.acquire()
         do {
@@ -1237,6 +1246,26 @@ public class EntityAnchorCell: GeneralCell {
         trigger: EntityGenesisTrigger,
         ownershipAlreadyProven: Bool
     ) async throws -> EntityGenesisResult {
+        // Check-then-seal and the storage writes run one at a time. Without this,
+        // parallel first writes raced on `storage` (ThreadSanitizer, 2026-12-04) and
+        // could corrupt the heap; on Linux that crashed in flow delivery.
+        await genesisGate.acquire()
+        do {
+            let result = try await performGenesisExclusive(
+                requester: requester, trigger: trigger, ownershipAlreadyProven: ownershipAlreadyProven)
+            await genesisGate.release()
+            return result
+        } catch {
+            await genesisGate.release()
+            throw error
+        }
+    }
+
+    private func performGenesisExclusive(
+        requester: Identity,
+        trigger: EntityGenesisTrigger,
+        ownershipAlreadyProven: Bool
+    ) async throws -> EntityGenesisResult {
         if let existing = loadGenesisSeal() {
             throw EntityGenesisError.alreadySealed(linkID: existing.linkID)
         }
@@ -1431,4 +1460,14 @@ private actor EntityAuthorityCommitGate {
             waiters.removeFirst().resume()
         }
     }
+}
+
+private final class LockedEntityStorage: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Entity
+
+    init(_ value: Entity) { self.value = value }
+
+    func read() -> Entity { lock.withLock { value } }
+    func write(_ newValue: Entity) { lock.withLock { value = newValue } }
 }
