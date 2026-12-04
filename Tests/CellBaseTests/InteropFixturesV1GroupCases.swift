@@ -367,6 +367,21 @@ extension InteropFixturesV1Tests {
                  ["id": TestRole.student, "labels": ["nb-NO": "Student", "en-US": "Student"]],
                  ["id": TestRole.researcher, "labels": ["nb-NO": "STUDENT", "en-US": "Researcher"]],
              ]] as [String: Any] }),
+            ("catalogue-duplicate-shown-label", "Two roles that read the same once the fallback order is applied: one labelled in nb-NO, the other only in nb (and en-US). A reader in nb-NO sees Student twice.",
+             { $0["initialRoles"] = ["mode": "closed", "roles": [
+                 ["id": TestRole.student, "labels": ["nb-NO": "Student"]],
+                 ["id": TestRole.researcher, "labels": ["nb": "Student", "en-US": "Pupil"]],
+             ]] as [String: Any] }),
+            ("catalogue-duplicate-label-key-case", "A label under NB-NO: a key in another case is another key, and shown through the last fallback it reads as the other role's label.",
+             { $0["initialRoles"] = ["mode": "closed", "roles": [
+                 ["id": TestRole.student, "labels": ["nb-NO": "Student"]],
+                 ["id": TestRole.researcher, "labels": ["NB-NO": "Student"]],
+             ]] as [String: Any] }),
+            ("catalogue-invalid-and-duplicate-label", "One role with a label that duplicates another role's and a label with a leading space: every label is checked before any two are compared, so the bad label decides, in every runtime and on every run.",
+             { $0["initialRoles"] = ["mode": "closed", "roles": [
+                 ["id": TestRole.student, "labels": ["nb-NO": "Student"]],
+                 ["id": TestRole.researcher, "labels": ["nb-NO": "Student", "en-US": " x"]],
+             ]] as [String: Any] }),
             ("catalogue-label-locale", "A label under a key that is not a language tag.",
              { $0["initialRoles"] = ["mode": "closed", "roles": [["id": TestRole.student, "labels": ["nb_NO": "Student"]]]] as [String: Any] }),
             ("catalogue-no-labels", "A role with no label at all.",
@@ -409,6 +424,43 @@ extension InteropFixturesV1Tests {
                 description: text, encoded: data, canonical: try named.canonicalFileData(),
                 verdict: groupDefinitionVerdict(data),
                 related: ["foldedDisplayName": named.foldedDisplayName]))
+        }
+
+        // The host's definition template (CellScaffold
+        // Deployment/config/group-entity/informasjonssystemer.group.json.template,
+        // copied byte for byte into Fixtures/), with this fixture's keys and
+        // genesis window filled in: what a deploy writes is read the same in
+        // every runtime.
+        do {
+            let templateURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("GroupEntity/Fixtures/informasjonssystemer.group.json.template")
+            var text = String(decoding: try Data(contentsOf: templateURL), as: UTF8.self)
+            let founder = try XCTUnwrap((fileObject["founders"] as? [[String: Any]])?.first)
+            let custodian = try XCTUnwrap(fileObject["custodianKey"] as? [String: Any])
+            let cellOwner = try XCTUnwrap(fileObject["cellOwnerKey"] as? [String: Any])
+            let fills: [(String, Any?)] = [
+                ("FOUNDER_1_DISPLAY_NAME", founder["displayName"] ?? "Alice"),
+                ("FOUNDER_1_PUBLIC_KEY", founder["publicKey"]), ("FOUNDER_1_UUID", founder["uuid"]),
+                ("CUSTODIAN_PUBLIC_KEY", custodian["publicKey"]), ("CUSTODIAN_UUID", custodian["uuid"]),
+                ("CELL_OWNER_PUBLIC_KEY", cellOwner["publicKey"]), ("CELL_OWNER_UUID", cellOwner["uuid"]),
+                ("GENESIS_OPEN_UNTIL", fileObject["genesisOpenUntil"]),
+            ]
+            for (name, value) in fills {
+                let filled = try XCTUnwrap(value as? String, name)
+                text = text.replacingOccurrences(of: "@@HAVEN_DEPLOY:\(name)@@", with: filled)
+            }
+            XCTAssertFalse(text.contains("@@HAVEN_DEPLOY:"), "a placeholder in the host template is not filled")
+            let data = Data(text.utf8)
+            let hosted = try GroupDefinition.decode(data)
+            cases.append(groupCase("group.definition-validate.host-template", type: "GroupDefinition",
+                description: "The group host's definition template for Informasjonssystemer, as CellScaffold ships it, with this fixture's founder, custodian key, cell owner key and genesis window filled in. Ids that mean nothing, labels per language, the group's own sentences.",
+                encoded: data, canonical: try hosted.canonicalFileData(), verdict: groupDefinitionVerdict(data),
+                related: [
+                    "definitionHashBase64": try hosted.definitionHash().base64EncodedString(),
+                    "expectedSealHashBase64": try hosted.expectedSealHash().base64EncodedString(),
+                    "groupEndpoint": hosted.names.groupEndpoint,
+                    "vaultEndpoint": hosted.names.vaultEndpoint,
+                ]))
         }
 
         cases.append(groupCase("group.definition-hash", type: "GroupDefinitionHashInput",
@@ -806,6 +858,30 @@ extension InteropFixturesV1Tests {
                 encoded: data, canonical: try groupSummaryTextCanonical(data), verdict: "valid",
                 related: ["fingerprint": GroupLabels.fingerprint(summary)]))
         }
+        // A catalogue proposal that swaps two labels: the ids stay, so the
+        // roles sentence alone reads as no change. Each relabelled role is
+        // said with its label in force and its proposed label.
+        let relabelled = GroupRoleCatalogue.closed([
+            GroupRole(id: TestRole.student, labels: ["nb-NO": "Forsker", "en-US": "Researcher"]),
+            GroupRole(id: TestRole.researcher, labels: ["nb-NO": "Student", "en-US": "Student"]),
+        ])
+        let relabel = OrganizationSummary(code: .catalogue, args: [
+            "version": .text("2"), "roles": .list([TestRole.student, TestRole.researcher]),
+        ]).encoded()
+        let relabelInput: [String: Any] = [
+            "payloadSummary": relabel,
+            "locale": "nb-NO",
+            "catalogue": try JSONSerialization.jsonObject(with: try CanonicalPayloadEncoder.data(for: relabelled)),
+            "previousCatalogue": try JSONSerialization.jsonObject(with: try CanonicalPayloadEncoder.data(for: definition.initialRoles)),
+            "names": names,
+            "credentials": [String: Any](),
+            "timeZoneID": definition.timeZoneID,
+        ]
+        let relabelData = try groupJSON(relabelInput)
+        cases.append(groupCase("group.summary-text.catalogue-relabel", type: "GroupSummaryText",
+            description: "A catalogue proposal that swaps two roles' labels: each role whose label changes is said, old and new, so the swap never reads as no change.",
+            encoded: relabelData, canonical: try groupSummaryTextCanonical(relabelData), verdict: "valid",
+            related: ["fingerprint": GroupLabels.fingerprint(relabel)]))
         return cases
     }
 
@@ -835,7 +911,8 @@ extension InteropFixturesV1Tests {
             nextPolicy: try decoded(GovernancePolicy.self, input["nextPolicy"]),
             names: input["names"] as? [String: String] ?? [:],
             credentials: credentials,
-            timeZoneID: timeZoneID)
+            timeZoneID: timeZoneID,
+            previousCatalogue: try decoded(GroupRoleCatalogue.self, input["previousCatalogue"]))
         let shown = GroupLabels.shipped.render(summary, context: context)
         let output: [String: Any] = [
             "code": shown.code.map { $0 as Any } ?? NSNull(),
