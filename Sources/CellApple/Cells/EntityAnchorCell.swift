@@ -39,6 +39,10 @@ private actor SignedAgreementCommitGate {
 
 
 public class EntityAnchorCell: GeneralCell {
+    /// EntityAnchor forvalter entitetens lenker og egne data. En avgrenset lenke (en agent)
+    /// slipper aldri inn her, uansett hva lenken eller Agreement sier.
+    public override var admitsScopedIdentityLinks: Bool { false }
+
     static let storageFilename = "keypathstorage.json"
     static let authorityJournalFilename = "entity-authority-journal.json"
     /// Every read and write of the entity goes through one lock. Genesis, batch persist and
