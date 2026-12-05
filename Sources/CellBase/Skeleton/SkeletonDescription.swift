@@ -4502,7 +4502,23 @@ public indirect enum SkeletonElement : Codable, Identifiable {
         case "Toggle":
             return decode(SkeletonToggle.self, wrap: SkeletonElement.Toggle)
         case "Picker":
-            return decode(SkeletonPicker.self, wrap: SkeletonElement.Picker)
+            // skeleton-spec/1.1: Picker with `kind` "time"/"date" is the canonical
+            // TimeInput/DateInput. Without `kind` it keeps its list behaviour.
+            let probe = try? decoder.singleValueContainer().decode(SkeletonPickerKind.Probe.self)
+            switch probe?.kind {
+            case nil, .null?:
+                return decode(SkeletonPicker.self, wrap: SkeletonElement.Picker)
+            case .string("time")?:
+                return decode(SkeletonTimeInput.self, wrap: SkeletonElement.TimeInput)
+            case .string("date")?:
+                return decode(SkeletonDateInput.self, wrap: SkeletonElement.DateInput)
+            case let other?:
+                return unsupported(
+                    elementType: "Picker",
+                    reason: "Unknown Picker kind \((try? other.jsonString()) ?? "?")",
+                    decoder: decoder
+                )
+            }
         case "TimeInput":
             return decode(SkeletonTimeInput.self, wrap: SkeletonElement.TimeInput)
         case "DateInput":

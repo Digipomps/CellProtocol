@@ -32,7 +32,7 @@ final class SkeletonConformanceTests: XCTestCase {
             let data = try Data(contentsOf: Self.fixtureDirectory.appendingPathComponent(file))
             let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], file)
             XCTAssertEqual(root["format"] as? String, "skeleton-conformance/1", file)
-            XCTAssertEqual(root["spec"] as? String, "skeleton-spec/1.0-utkast", file)
+            XCTAssertEqual(root["spec"] as? String, "skeleton-spec/1.1-utkast", file)
             return Fixture(
                 file: file,
                 section: root["section"] as? String ?? "",
@@ -57,7 +57,7 @@ final class SkeletonConformanceTests: XCTestCase {
                 executed += 1
             }
         }
-        XCTAssertGreaterThanOrEqual(executed, 70, "Fewer conformance cases than expected")
+        XCTAssertGreaterThanOrEqual(executed, 130, "Fewer conformance cases than expected")
         print("SkeletonConformance: \(executed) fixture cases executed")
     }
 
@@ -83,7 +83,8 @@ final class SkeletonConformanceTests: XCTestCase {
             }
         }
         if let errors = expect["configurationErrors"] as? [String] {
-            XCTAssertEqual(Self.configurationErrors(element).map(\.code), errors, name)
+            let context = try Self.context(testCase["context"], name: name)
+            XCTAssertEqual((Self.rules(element)?.configurationErrors(context) ?? []).map(\.code), errors, name)
         }
     }
 
@@ -93,12 +94,8 @@ final class SkeletonConformanceTests: XCTestCase {
         let candidate: String?
         if testCase["candidate"] is NSNull { candidate = nil } else { candidate = try XCTUnwrap(testCase["candidate"] as? String, name) }
 
-        let result: Result<SkeletonTemporalConfirmation, SkeletonTemporalValidationError>
-        switch element {
-        case .TimeInput(let input): result = input.confirm(candidate)
-        case .DateInput(let input): result = input.confirm(candidate)
-        default: return XCTFail("\(name): confirm needs TimeInput or DateInput")
-        }
+        guard let rules = Self.rules(element) else { return XCTFail("\(name): confirm needs TimeInput or DateInput") }
+        let result = rules.confirm(candidate, context: try Self.context(testCase["context"], name: name))
 
         let accepted = try XCTUnwrap(expect["accepted"] as? Bool, name)
         switch result {
@@ -113,6 +110,10 @@ final class SkeletonConformanceTests: XCTestCase {
         case .failure(let error):
             XCTAssertFalse(accepted, "\(name): refused with \(error.code)")
             XCTAssertEqual(error.code, expect["error"] as? String, name)
+            if let codes = expect["configurationErrors"] as? [String] {
+                guard case .configuration(let errors) = error else { return XCTFail("\(name): expected configuration") }
+                XCTAssertEqual(errors.map(\.code), codes, name)
+            }
         }
     }
 
@@ -121,15 +122,12 @@ final class SkeletonConformanceTests: XCTestCase {
         let expect = try XCTUnwrap(testCase["expect"] as? [String: Any], name)
         let source: ValueType? = try testCase["source"].map { try Self.valueType($0) }
 
-        let state: SkeletonTemporalSourceState
-        switch element {
-        case .TimeInput(let input): state = input.sourceState(source)
-        case .DateInput(let input): state = input.sourceState(source)
-        default: return XCTFail("\(name): source needs TimeInput or DateInput")
-        }
+        guard let rules = Self.rules(element) else { return XCTFail("\(name): source needs TimeInput or DateInput") }
+        let state = rules.sourceState(source, context: try Self.context(testCase["context"], name: name))
         XCTAssertEqual(state.code, expect["state"] as? String, name)
-        if case .valid(let value) = state {
+        if case .valid(let value, let local) = state {
             XCTAssertEqual(value, expect["value"] as? String, name)
+            XCTAssertEqual(local, expect["local"] as? String, "\(name) local")
         }
         if case .invalid(_, let reason) = state {
             XCTAssertEqual(reason.code, expect["reason"] as? String, name)
@@ -150,9 +148,9 @@ final class SkeletonConformanceTests: XCTestCase {
         assertClose(axis.yMax, expect["yMax"], "\(name) yMax")
         assertClose(axis.baseline, expect["baseline"], "\(name) baseline")
         XCTAssertEqual(axis.isTruncated, expect["truncated"] as? Bool, "\(name) truncated")
-        let ticks = (expect["ticks"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }
-        XCTAssertEqual(axis.requiredTicks.count, ticks.count, "\(name) ticks \(axis.requiredTicks)")
-        for (actual, expected) in zip(axis.requiredTicks, ticks) {
+        let ticks = (expect["recommendedTicks"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }
+        XCTAssertEqual(axis.recommendedTicks.count, ticks.count, "\(name) ticks \(axis.recommendedTicks)")
+        for (actual, expected) in zip(axis.recommendedTicks, ticks) {
             XCTAssertEqual(actual, expected, accuracy: Self.tolerance, "\(name) ticks")
         }
         for placement in expect["placements"] as? [[String: Any]] ?? [] {
@@ -162,6 +160,12 @@ final class SkeletonConformanceTests: XCTestCase {
             assertClose(placed.position, placement["position"], "\(name) position(\(value))")
             XCTAssertEqual(placed.clip.rawValue, placement["clip"] as? String, "\(name) clip(\(value))")
         }
+        for bar in expect["bars"] as? [[String: Any]] ?? [] {
+            let value = try XCTUnwrap((bar["value"] as? NSNumber)?.doubleValue, name)
+            let extent = try XCTUnwrap(axis.barExtent(value), "\(name) barExtent(\(value))")
+            assertClose(extent.bottom, bar["bottom"], "\(name) bar(\(value)).bottom")
+            assertClose(extent.top, bar["top"], "\(name) bar(\(value)).top")
+        }
     }
 
     // MARK: - Non-fixture checks
@@ -169,10 +173,12 @@ final class SkeletonConformanceTests: XCTestCase {
     func testTemporalInputsRoundTripThroughJSON() throws {
         let time = SkeletonElement.TimeInput(SkeletonTimeInput(
             label: "Leggetid", keypath: "sleep.start", actionKeypath: "sleep.setStart",
-            min: "06:00", max: "23:30", allowsEmpty: true, minuteStep: 15
+            min: "06:00", max: "23:30", minKeypath: "sleep.earliest", maxKeypath: "sleep.latest",
+            allowsEmpty: true, minuteStep: 15, timeZone: "user"
         ))
         let date = SkeletonElement.DateInput(SkeletonDateInput(
-            label: "Dato", keypath: "sleep.date", min: "2024-01-01", allowsEmpty: false
+            label: "Dato", keypath: "sleep.date", min: "2024-01-01", maxKeypath: "plan.lastDay",
+            allowsEmpty: false, timeZone: "floating"
         ))
         for element in [time, date] {
             let data = try JSONEncoder().encode(element)
@@ -180,6 +186,17 @@ final class SkeletonConformanceTests: XCTestCase {
             XCTAssertEqual(decoded.id, element.id)
             XCTAssertEqual(Self.elementName(decoded), Self.elementName(element))
             XCTAssertTrue(Self.jsonEqual(Self.normalizedFields(decoded), Self.normalizedFields(element)))
+        }
+    }
+
+    func testInstantArithmeticRoundTripsAcrossYears() throws {
+        let oslo = try XCTUnwrap(TimeZone(identifier: "Europe/Oslo"))
+        for text in ["1970-01-01T00:00:00Z", "2000-02-29T23:59:00Z", "2026-03-29T01:00:00Z", "2099-12-31T12:00:00Z", "1969-12-31T23:00:00Z"] {
+            let seconds = try XCTUnwrap(SkeletonInstant.parseRFC3339(text), text)
+            XCTAssertEqual(SkeletonInstant.formatUTC(seconds), text)
+            let local = try XCTUnwrap(SkeletonInstant.local(seconds, in: oslo))
+            let back = SkeletonInstant.instants(date: local.date, time: local.time, in: oslo)
+            XCTAssertTrue(back.contains(seconds), text)
         }
     }
 
@@ -218,16 +235,30 @@ final class SkeletonConformanceTests: XCTestCase {
         case .VStack: return "VStack"
         case .Text: return "Text"
         case .Visualization: return "Visualization"
+        case .Picker: return "Picker"
         default: return "Other"
         }
     }
 
-    static func configurationErrors(_ element: SkeletonElement) -> [SkeletonTemporalConfigurationError] {
+    static func rules(_ element: SkeletonElement) -> SkeletonTemporalRuleSet? {
         switch element {
-        case .TimeInput(let input): return input.configurationErrors
-        case .DateInput(let input): return input.configurationErrors
-        default: return []
+        case .TimeInput(let input): return input.rules
+        case .DateInput(let input): return input.rules
+        default: return nil
         }
+    }
+
+    /// Fixture `context`: { values, userTimeZone (IANA), referenceDate }. Absent context =
+    /// no bound values loaded and the UTC zone (cases without "user" mode never depend on it).
+    static func context(_ json: Any?, name: String) throws -> SkeletonTemporalContext {
+        let object = json as? [String: Any] ?? [:]
+        var values: [String: ValueType] = [:]
+        for (key, raw) in object["values"] as? [String: Any] ?? [:] {
+            values[key] = try valueType(raw)
+        }
+        let zoneName = object["userTimeZone"] as? String ?? "UTC"
+        let zone = try XCTUnwrap(TimeZone(identifier: zoneName), "\(name): unknown zone \(zoneName)")
+        return SkeletonTemporalContext(values: values, userTimeZone: zone, referenceDate: object["referenceDate"] as? String)
     }
 
     /// The decoded model with defaults applied, as fixtures describe it.
@@ -239,12 +270,16 @@ final class SkeletonConformanceTests: XCTestCase {
                 "label": opt(input.label), "keypath": input.keypath, "actionKeypath": opt(input.actionKeypath),
                 "confirmTarget": input.confirmTargetKeypath, "min": opt(input.min), "max": opt(input.max),
                 "allowsEmpty": input.effectiveAllowsEmpty, "minuteStep": input.effectiveMinuteStep,
+                "minKeypath": opt(input.minKeypath), "maxKeypath": opt(input.maxKeypath),
+                "timeZone": opt(input.timeZone), "timeZoneMode": opt(input.rules.mode?.rawValue),
             ]
         case .DateInput(let input):
             return [
                 "label": opt(input.label), "keypath": input.keypath, "actionKeypath": opt(input.actionKeypath),
                 "confirmTarget": input.confirmTargetKeypath, "min": opt(input.min), "max": opt(input.max),
                 "allowsEmpty": input.effectiveAllowsEmpty,
+                "minKeypath": opt(input.minKeypath), "maxKeypath": opt(input.maxKeypath),
+                "timeZone": opt(input.timeZone), "timeZoneMode": opt(input.rules.mode?.rawValue),
             ]
         default:
             return [:]
