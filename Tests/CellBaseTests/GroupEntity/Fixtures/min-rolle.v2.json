@@ -131,40 +131,43 @@
         }
       },
       {
-        "VStack": {
-          "spacing": 10,
-          "elements": [
-            {
-              "Text": {
-                "text": "Rollen er trukket tilbake",
-                "modifiers": {
-                  "foregroundColor": "#B91C1C",
-                  "fontStyle": "headline"
-                }
-              }
-            },
-            {
-              "Text": {
-                "keypath": "myRole.state.revokedNote",
-                "modifiers": {
-                  "foregroundColor": "#172033",
-                  "fontSize": 14
-                }
-              }
-            }
-          ],
+        "List": {
+          "elements": [],
+          "keypath": "myRole.state.revokedNotes",
+          "selectionMode": "none",
           "modifiers": {
-            "padding": 16,
-            "background": "#FFFFFF",
-            "cornerRadius": 12,
-            "borderWidth": 1,
-            "borderColor": "#FCA5A5",
-            "maxWidthInfinity": true,
-            "visibility": {
-              "when": {
-                "equals": true,
-                "keypath": "myRole.state.hasRevoked",
-                "scope": "root"
+            "itemSpacing": 14
+          },
+          "flowElementSkeleton": {
+            "VStack": {
+              "spacing": 10,
+              "elements": [
+                {
+                  "Text": {
+                    "text": "Rollen er trukket tilbake",
+                    "modifiers": {
+                      "foregroundColor": "#B91C1C",
+                      "fontStyle": "headline"
+                    }
+                  }
+                },
+                {
+                  "Text": {
+                    "keypath": "note",
+                    "modifiers": {
+                      "foregroundColor": "#172033",
+                      "fontSize": 14
+                    }
+                  }
+                }
+              ],
+              "modifiers": {
+                "padding": 16,
+                "background": "#FFFFFF",
+                "cornerRadius": 12,
+                "borderWidth": 1,
+                "borderColor": "#FCA5A5",
+                "maxWidthInfinity": true
               }
             }
           }

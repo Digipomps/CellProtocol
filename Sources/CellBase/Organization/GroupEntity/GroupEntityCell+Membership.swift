@@ -59,14 +59,11 @@ extension GroupEntityCell {
     func holdsCredential(_ presented: IdentityPublicKeyDescriptor, caller: GroupMembershipCell) async -> Bool {
         let view = await startedView()
         guard let bound = view.bound, isRecordedMembershipCell(caller, bound),
-              phase(view) == .ready, let ledger = view.ledger,
-              let did = try? IdentityLinkProtocolService.identity(from: presented).did() else {
+              phase(view) == .ready, let ledger = view.ledger else {
             return false
         }
-        return ledger.credentials.contains { credential in
-            if case .string(let subject)? = credential.credentialSubject["id"] { return subject == did }
-            return false
-        }
+        return GroupMembershipContract.isHolder(
+            presented, issuedSubjectIDs: GroupMembershipContract.issuedSubjectIDs(ledger.credentials))
     }
 
     /// The holder's own roles, as `credentials.mine` gives them in its

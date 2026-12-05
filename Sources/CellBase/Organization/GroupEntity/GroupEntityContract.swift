@@ -162,8 +162,8 @@ public enum GroupMembershipContract {
     public static let label = "membership"
 
     /// The label the holder's surface «Mine roller» reads this cell by:
-    /// `myRole.state.roles`, `myRole.state.hasRevoked`,
-    /// `myRole.state.revokedNote`.
+    /// `myRole.state.roles` and `myRole.state.revokedNotes`
+    /// (`GroupSurface.myRoles`).
     public static let holderLabel = "myRole"
 
     /// Open before admission: is the requester a moderator. Proof of key
@@ -211,6 +211,40 @@ public enum GroupMembershipContract {
     /// The action classes the cell reaches. A proposal of any other class
     /// is unknown to it.
     public static let actionClasses: [String] = GovernancePolicy.membershipCellActionClasses
+
+    /// The holder check `state` and the template's condition ask: true when
+    /// a credential the group issued, revoked or not, has as its subject
+    /// (`credentialSubject.id`) the did:key of `presented`'s key, the same
+    /// match `credentials.mine` makes. The key decides: the uuid and the
+    /// label take no part. False for a key that has no did:key. The caller
+    /// has proven the requester's key control. Python and Go decide the
+    /// same (`group.membership-contract`, `holder`).
+    public static func isHolder(_ presented: IdentityPublicKeyDescriptor, issuedSubjectIDs: [String]) -> Bool {
+        guard let did = try? IdentityLinkProtocolService.identity(from: presented).did() else { return false }
+        return issuedSubjectIDs.contains(did)
+    }
+
+    /// The subject ids of `credentials`, as `isHolder` reads them: each
+    /// credential's `credentialSubject.id` when it is a string.
+    public static func issuedSubjectIDs(_ credentials: [VCClaim]) -> [String] {
+        credentials.compactMap { credential in
+            if case .string(let subject)? = credential.credentialSubject["id"] { return subject }
+            return nil
+        }
+    }
+
+    /// The template's condition (`admission.agreement`) in a ready group,
+    /// as `policy` and the credentials it issued decide it: a moderator
+    /// (`GovernancePolicy.membershipCellMember`, `admission.admitted`) or a
+    /// holder (`isHolder`). Python and Go decide the same
+    /// (`group.membership-contract`, `agreementAdmitted`).
+    public static func agreementAdmits(
+        _ presented: IdentityPublicKeyDescriptor,
+        policy: GovernancePolicy,
+        issuedSubjectIDs: [String]
+    ) -> Bool {
+        policy.membershipCellMember(presented) != nil || isHolder(presented, issuedSubjectIDs: issuedSubjectIDs)
+    }
 }
 
 /// Fixed refusal codes. No case carries a value, so nothing from an unverified

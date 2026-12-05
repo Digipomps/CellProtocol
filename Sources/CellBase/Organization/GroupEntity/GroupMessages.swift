@@ -174,6 +174,12 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
     case myRoleValidityRevokedCohort = "my-role.validity-revoked-cohort"
     case myRoleRevokedNote = "my-role.revoked-note"
 
+    // The words of the holder's surface «Mine roller»
+    // (`GroupSurfaceConfiguration`, surface `my-roles`): each is shown once.
+    case myRolesTitle = "my-roles.title"
+    case myRolesAbout = "my-roles.about"
+    case myRolesRevokedHeading = "my-roles.revoked.heading"
+
     /// The owner surface this code is shown on, or nil for a sentence the
     /// cell says.
     public var surface: GroupSurface? {
@@ -187,6 +193,8 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
              .newRoleRolePlaceholder, .newRoleCohort, .newRoleCohortPlaceholder, .newRoleValidUntil,
              .newRoleValidUntilPlaceholder, .newRolePreviewHeading, .newRoleSubmit, .newRoleCancel:
             return .newRole
+        case .myRolesTitle, .myRolesAbout, .myRolesRevokedHeading:
+            return .myRoles
         default:
             return nil
         }
@@ -379,6 +387,9 @@ public enum GroupMessageCode: String, CaseIterable, Sendable, Codable {
         case .myRoleValidityRevokedCohort: return "Cohort {cohort} · was valid until {date}"
         case .myRoleRevokedNote:
             return "{group} revoked the role “{role}” on {date}. Cells that required it no longer let you in. Ask one of the owners if this is wrong."
+        case .myRolesTitle: return "My roles"
+        case .myRolesAbout: return "Roles are proofs other cells can check. They give no access to your data."
+        case .myRolesRevokedHeading: return "The role has been revoked"
         }
     }
 }

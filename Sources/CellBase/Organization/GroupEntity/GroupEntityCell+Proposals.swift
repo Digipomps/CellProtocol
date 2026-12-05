@@ -66,7 +66,7 @@ extension GroupEntityCell {
         ExploreContract.objectSchema(properties: GroupEntitySchema.object {
             $0[ProposalField.kind] = ExploreContract.schema(type: "string", description: "role.issue, role.revoke or policy.amend.")
             $0[ProposalField.subject] = ExploreContract.schema(type: "object", description: "role.issue: the recipient's public descriptor.")
-            $0[ProposalField.recipient] = ExploreContract.schema(type: "string", description: "role.issue: an invitation code or identity id, instead of subject.")
+            $0[ProposalField.recipient] = ExploreContract.schema(type: "string", description: "role.issue: an identity id, instead of subject.")
             $0[ProposalField.role] = ExploreContract.schema(type: "string", description: "role.issue: a role of the group's catalogue.")
             $0[ProposalField.cohort] = ExploreContract.schema(type: "string", description: "role.issue, optional.")
             $0[ProposalField.validUntil] = ExploreContract.schema(type: "string", description: "role.issue: ISO 8601.")
@@ -510,7 +510,7 @@ extension GroupEntityCell {
             key: GroupEntityContract.ownerPropose,
             input: ExploreContract.objectSchema(properties: GroupEntitySchema.object {
                 $0[ProposalField.subject] = ExploreContract.schema(type: "object", description: "The new owner's public descriptor.")
-                $0[ProposalField.recipient] = ExploreContract.schema(type: "string", description: "An invitation code or identity id, instead of subject.")
+                $0[ProposalField.recipient] = ExploreContract.schema(type: "string", description: "An identity id, instead of subject.")
                 $0[Self.purposeField] = ExploreContract.schema(type: "string", description: "Optional. One of the group's purposes.")
             }, requiredKeys: []),
             returns: Self.createResultSchema,
@@ -602,7 +602,7 @@ extension GroupEntityCell {
             key: GroupEntityContract.newRoleRecipientSet,
             input: Self.draftValueSchema,
             bareValueField: DraftField.value,
-            description: "Sets who the new role is for in the requester's own draft: an invitation code or identity id."
+            description: "Sets who the new role is for in the requester's own draft: an identity id."
         ) { _, text, requester, bound, draft in
             draft.recipient = text
             let resolved = await Self.resolvedRecipient(text, requester: requester, bound: bound)

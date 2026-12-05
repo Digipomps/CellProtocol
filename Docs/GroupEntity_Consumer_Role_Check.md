@@ -260,11 +260,15 @@ phase, so it tells nothing beyond that.
 - A holder reads its own roles in the same cell: key `state`, the `state` of
   the group cell's `credentials.mine` and nothing more, read by the holder's
   surface «Mine roller» under the label `myRole`
-  (`GroupSurfaceConfiguration.myRoleReference`). The template's one condition
+  (`GroupSurfaceConfiguration.make(.myRoles, for:)`, bound by
+  `myRoleReference`; the revocation note is a list row, so a renderer
+  without root data shows it). The template's one condition
   (`admission.agreement`) admits a moderator or a holder of a credential the
-  group issued to the requester's key; `state` asks again for such a
-  credential, so a moderator without one reads nothing and a holder reaches
-  no moderator key.
+  group issued to the requester's key (the did:key of the key is the
+  credential's subject; Python and Go decide the same,
+  `group.membership-contract`); `state` asks again for such a credential,
+  so a moderator without one reads nothing and a holder reaches no
+  moderator key.
 - What an approver signs over (`payloadSummary`) is a code with ids
   (`summary.role-issue`, `summary.role-revoke`, ...), never a sentence. Names
   are put in only when it is shown (`GroupLabels`, data in

@@ -656,7 +656,7 @@ extension InteropFixturesV1Tests {
         // The membership cell: its keys, its template and its condition.
         let membership = try groupJSON(try groupMembershipContractObject())
         cases.append(groupCase("group.membership-contract", type: "GroupMembershipContract",
-            description: "The membership cell moderators admit and remove members through, and holders read their own roles through (label myRole, key state): its keys, the grants and the one condition of its Agreement template, and the moderator check's verdicts. The template's condition (admission.agreement) admits a moderator or a holder of a credential the group issued to the requester's key; every moderator key asks admission.admitted again, and state asks for a credential again. `membershipAdmitted` is admission.admitted: a member of the policy in force holding a role a rule naming membership.admit or membership.revoke requires, matched on uuid, key, algorithm and curve, in a policy that names its member role; a wildcard rule names neither. `groupAdmitted` is the group cell's condition in a ready group: a member holding the owner role. Its contract is group.contract, unchanged.",
+            description: "The membership cell moderators admit and remove members through, and holders read their own roles through (label myRole, key state): its keys, the grants and the one condition of its Agreement template, and the verdicts of its checks. The template's condition (admission.agreement) admits a moderator or a holder of a credential the group issued to the requester's key; every moderator key asks admission.admitted again, and state asks for a credential again. `issued` is what the group issued: each credential's credentialSubject.id (a did:key) and whether it is revoked. `holder` is the holder check: the did:key of the presented key is the subject of an issued credential, revoked or not; the key decides, the uuid and the label take no part. `agreementAdmitted` is admission.agreement in a ready group: membershipAdmitted or holder. `membershipAdmitted` is admission.admitted: a member of the policy in force holding a role a rule naming membership.admit or membership.revoke requires, matched on uuid, key, algorithm and curve, in a policy that names its member role; a wildcard rule names neither. `groupAdmitted` is the group cell's condition in a ready group: a member holding the owner role. Its contract is group.contract, unchanged.",
             encoded: membership, canonical: membership, verdict: "valid"))
 
         cases.append(contentsOf: try groupLabelCases(definition: definition))
@@ -672,6 +672,19 @@ extension InteropFixturesV1Tests {
         var membership: Bool
         /// The group cell's condition in a ready group, as stated here.
         var group: Bool
+        /// The holder check (`state`, and the template's condition), as
+        /// stated here: a credential the group issued names the key.
+        var holder: Bool
+        /// The template's condition (`admission.agreement`), as stated
+        /// here: `membership` or `holder`.
+        var agreement: Bool
+    }
+
+    /// A credential the group issued, as the holder check reads it: its
+    /// subject's did:key. `revoked` is said, and the check does not read it.
+    struct IssuedCredential {
+        var subject: String
+        var revoked: Bool
     }
 
     /// Policies, descriptors and the verdicts both cells' conditions must
@@ -680,6 +693,7 @@ extension InteropFixturesV1Tests {
     static func membershipConditionInputs() throws -> (
         policies: [String: GovernancePolicy],
         presented: [String: IdentityPublicKeyDescriptor],
+        issued: [IssuedCredential],
         rows: [MembershipConditionRow]
     ) {
         let since = "2026-10-01T00:00:00Z"
@@ -721,24 +735,49 @@ extension InteropFixturesV1Tests {
             // A label is no key: the moderator under another name is still
             // the moderator.
             "moderator-relabelled": variant(label: "Carol the Moderator"),
+            // Bob holds a credential the group issued and no role in any
+            // policy. Under his uuid with another key he holds nothing.
+            "holder": bob.descriptor,
+            "holder-other-key": IdentityPublicKeyDescriptor(
+                uuid: bob.uuid, displayName: bob.descriptor.displayName, publicKey: mallory.descriptor.publicKey,
+                algorithm: mallory.descriptor.algorithm, curveType: mallory.descriptor.curveType),
         ]
+        // What the group issued: one credential to Bob, and one to Carol
+        // that is revoked. A revoked credential is still the holder's
+        // (`credentials.mine` lists it, and «Mine roller» shows it revoked).
+        func did(_ party: Party) throws -> String {
+            try IdentityLinkProtocolService.identity(from: party.descriptor).did()
+        }
+        let issued = [
+            IssuedCredential(subject: try did(bob), revoked: false),
+            IssuedCredential(subject: try did(carol), revoked: true),
+        ]
+        func row(_ policy: String, _ presented: String, membership: Bool, group: Bool, holder: Bool) -> MembershipConditionRow {
+            MembershipConditionRow(
+                policy: policy, presented: presented, membership: membership, group: group,
+                holder: holder, agreement: membership || holder)
+        }
         let rows = [
-            MembershipConditionRow(policy: "owners-only", presented: "owner", membership: false, group: true),
-            MembershipConditionRow(policy: "owners-only", presented: "moderator", membership: false, group: false),
-            MembershipConditionRow(policy: "owners-only", presented: "stranger", membership: false, group: false),
-            MembershipConditionRow(policy: "moderated", presented: "owner", membership: true, group: true),
-            MembershipConditionRow(policy: "moderated", presented: "moderator", membership: true, group: false),
-            MembershipConditionRow(policy: "moderated", presented: "stranger", membership: false, group: false),
-            MembershipConditionRow(policy: "moderated", presented: "moderator-other-uuid", membership: false, group: false),
-            MembershipConditionRow(policy: "moderated", presented: "moderator-other-key", membership: false, group: false),
-            MembershipConditionRow(policy: "moderated", presented: "moderator-relabelled", membership: true, group: false),
-            MembershipConditionRow(policy: "no-moderators", presented: "owner", membership: true, group: true),
-            MembershipConditionRow(policy: "no-moderators", presented: "moderator", membership: false, group: false),
-            MembershipConditionRow(policy: "wildcard", presented: "owner", membership: false, group: true),
+            row("owners-only", "owner", membership: false, group: true, holder: false),
+            row("owners-only", "moderator", membership: false, group: false, holder: true),
+            row("owners-only", "stranger", membership: false, group: false, holder: false),
+            row("owners-only", "holder", membership: false, group: false, holder: true),
+            row("moderated", "owner", membership: true, group: true, holder: false),
+            row("moderated", "moderator", membership: true, group: false, holder: true),
+            row("moderated", "stranger", membership: false, group: false, holder: false),
+            row("moderated", "moderator-other-uuid", membership: false, group: false, holder: true),
+            row("moderated", "moderator-other-key", membership: false, group: false, holder: false),
+            row("moderated", "moderator-relabelled", membership: true, group: false, holder: true),
+            row("moderated", "holder", membership: false, group: false, holder: true),
+            row("moderated", "holder-other-key", membership: false, group: false, holder: false),
+            row("no-moderators", "owner", membership: true, group: true, holder: false),
+            row("no-moderators", "moderator", membership: false, group: false, holder: true),
+            row("wildcard", "owner", membership: false, group: true, holder: false),
+            row("wildcard", "holder", membership: false, group: false, holder: true),
         ]
         return (
             ["owners-only": ownersOnly, "moderated": moderated, "no-moderators": noModerators, "wildcard": wildcard],
-            presented, rows)
+            presented, issued, rows)
     }
 
     /// The membership cell's keys, template and condition verdicts. Nothing
@@ -783,8 +822,14 @@ extension InteropFixturesV1Tests {
             ] as [String: Any],
             "policies": policies,
             "presented": presented,
+            "issued": inputs.issued.map { credential -> [String: Any] in
+                ["credentialSubject": ["id": credential.subject], "revoked": credential.revoked]
+            },
             "verdicts": inputs.rows.map { row -> [String: Any] in
-                ["policy": row.policy, "presented": row.presented, "membershipAdmitted": row.membership, "groupAdmitted": row.group]
+                [
+                    "policy": row.policy, "presented": row.presented, "membershipAdmitted": row.membership,
+                    "groupAdmitted": row.group, "holder": row.holder, "agreementAdmitted": row.agreement,
+                ]
             },
         ]
     }

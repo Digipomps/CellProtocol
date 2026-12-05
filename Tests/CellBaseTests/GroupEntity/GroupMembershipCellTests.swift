@@ -262,13 +262,19 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
         XCTAssertEqual(conditions.count, template.conditions.count)
         XCTAssertEqual(conditions.map(\.keypath), ["target.admission.agreement"])
         // Nothing of the group cell's: no log, genesis, roles, owners,
-        // agreement or catalogue key. `state` here is the holder's own
-        // roles (the state of credentials.mine), not the group's state.
+        // agreement or catalogue key. The names it shares with the group
+        // cell are exactly these four: the three decision keys, and `state`,
+        // which here is the holder's own roles (the state of
+        // credentials.mine) and not the group's state. It keeps the name
+        // because a surface reads a cell's state as `<label>.state.…`
+        // (`group.state.…`, `myRole.state.…`). Any other grant that bears a
+        // group cell key's name fails here, and any added grant fails the
+        // exact set above.
         let groupKeys = Set(GroupEntityContract.readKeys + GroupEntityContract.writeKeys)
-        XCTAssertTrue(Set(template.grants.map(\.keypath)).isDisjoint(with: groupKeys.subtracting([
+        XCTAssertEqual(Set(template.grants.map(\.keypath)).intersection(groupKeys), [
             GroupEntityContract.proposalChallenge, GroupEntityContract.proposalApprove, GroupEntityContract.proposalReject,
             GroupMembershipContract.state,
-        ])))
+        ])
         XCTAssertEqual(GroupMembershipContract.actionClasses, OrganizationActionClass.membershipActions)
     }
 
@@ -708,8 +714,10 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
         }
     }
 
-    /// «Mine roller» reads the membership cell by the label `myRole`, and
-    /// the approved skeleton finds what it reads in what `state` answers.
+    /// «Mine roller» reads the membership cell by the label `myRole`, the
+    /// configuration the group's definition builds for it carries that one
+    /// reference, and the approved skeleton finds what it reads in what
+    /// `state` answers.
     func testMineRollerReadsTheMembershipCellByTheLabelMyRole() async throws {
         let (stage, moderator, cell) = try await makeModeratedStage()
         let student = await identity("student:ada", displayName: "Ada Student")
@@ -721,14 +729,19 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
         XCTAssertEqual(reference.endpoint, stage.definition.names.membershipEndpoint)
         let resolved = try await resolver.cellAtEndpoint(endpoint: reference.endpoint, requester: student)
         XCTAssertTrue(resolved === cell)
+        let configuration = try GroupSurfaceConfiguration.make(.myRoles, for: stage.definition)
+        XCTAssertEqual(configuration.cellReferences?.map(\.label), [reference.label])
+        XCTAssertEqual(configuration.cellReferences?.map(\.endpoint), [reference.endpoint])
+        XCTAssertEqual(configuration.cellReferences?.map(\.subscribeFeed), [false])
 
         let holderAwait6 = await admitToMembership(student, to: cell, grants: [(MembershipKeys.state, "r---")])
         XCTAssertEqual(holderAwait6, .signed)
         let state = try await cell.get(keypath: MembershipKeys.state, requester: student)
         let root: ValueType = .object([reference.label: .object([MembershipKeys.state: state])])
         // Every keypath the approved skeleton reads under myRole resolves.
-        let skeleton = try String(contentsOf: FixtureGroup.fixtureURL("min-rolle.v2.json"), encoding: .utf8)
-        for path in ["myRole.state.roles", "myRole.state.hasRevoked", "myRole.state.revokedNote"] {
+        let skeleton = String(
+            decoding: try GroupSurfaceConfiguration.skeletonData(.myRoles, for: stage.definition), as: UTF8.self)
+        for path in ["myRole.state.roles", "myRole.state.revokedNotes"] {
             XCTAssertTrue(skeleton.contains("\"\(path)\""), path)
             let found = SkeletonCondition(scope: .root, keypath: path, exists: true).evaluate(root: root)
             XCTAssertTrue(found, path)
@@ -755,7 +768,21 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
             XCTAssertEqual(
                 policy.owners.contains { GroupKeyMaterial.same($0, presented) }, row.group,
                 "group: \(row.policy) / \(row.presented)")
+            let issued = inputs.issued.map(\.subject)
+            XCTAssertEqual(
+                GroupMembershipContract.isHolder(presented, issuedSubjectIDs: issued), row.holder,
+                "holder: \(row.policy) / \(row.presented)")
+            XCTAssertEqual(
+                GroupMembershipContract.agreementAdmits(presented, policy: policy, issuedSubjectIDs: issued), row.agreement,
+                "agreement: \(row.policy) / \(row.presented)")
         }
+        // A holder is let in by the template's condition under every policy,
+        // a revoked credential included, and reaches no moderator key; the
+        // holder's uuid with another key holds nothing.
+        XCTAssertTrue(inputs.rows.contains { $0.presented == "holder" && $0.policy == "wildcard" && $0.agreement && $0.membership == false })
+        XCTAssertTrue(inputs.rows.contains { $0.presented == "moderator" && $0.policy == "owners-only" && $0.holder })
+        XCTAssertTrue(inputs.rows.contains { $0.presented == "holder-other-key" && $0.agreement == false })
+        XCTAssertFalse(GroupMembershipContract.isHolder(inputs.presented["holder"]!, issuedSubjectIDs: []))
         // A moderator is let into the membership cell and not into the
         // group cell; a stranger into neither.
         XCTAssertTrue(inputs.rows.contains { $0.presented == "moderator" && $0.membership && $0.group == false })

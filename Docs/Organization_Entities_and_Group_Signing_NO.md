@@ -366,9 +366,11 @@ Sist kontrollert mot koden: 2026-12-04 (gren `claude/cellbase-group-entity`). Fo
   moderatorer ennå (krever G1-GUI).
 - **Mine roller.** En innehaver leser sine egne roller i samme celle: nøkkelen `state`, som er `state` fra
   gruppecellens `credentials.mine` og ikke noe mer, lest av flaten «Mine roller» under etiketten `myRole`
-  (`GroupSurfaceConfiguration.myRoleReference`). Malens ene vilkår (`admission.agreement`) slipper inn en
-  moderator eller en som har et bevis gruppa har utstedt til nøkkelen sin; `state` spør igjen etter et
-  slikt bevis, så en moderator uten bevis leser ingenting, og en innehaver når ingen moderatornøkkel.
+  (`GroupSurfaceConfiguration.make(.myRoles, for:)`, bundet av `myRoleReference`; merknaden om en trukket
+  rolle er en rad i en liste, så en rendrer uten rotdata viser den). Malens ene vilkår (`admission.agreement`)
+  slipper inn en moderator eller en som har et bevis gruppa har utstedt til nøkkelen sin (nøkkelens did:key
+  er bevisets subjekt; Python og Go avgjør det likt, `group.membership-contract`); `state` spør igjen etter
+  et slikt bevis, så en moderator uten bevis leser ingenting, og en innehaver når ingen moderatornøkkel.
 - **Rollesjekk uten nettverk.** En rollesjekk leser bare nodens speil av statuslisten. Er speilet eldre
   enn 600 sekunder, er svaret `unknown`, ikke «ingen rolle». Gjennom TrustedIssuers heter grunnen
   `revocation_status_unknown`. En tjeneste med egne avslagskoder oversetter selv. Kvotetjenesten for

@@ -26,9 +26,9 @@ import XCTest
 //                                          testTheJournalTimeHasAFixedColumnAndOneLine
 //   no group surface is a way into the membership cell
 //                                          testNoGroupSurfaceIsAWayIntoTheMembershipCell
-//   «Mine roller» reads only `myRole.state`, offers no action, and shows
-//   «Brukes av» only for a row that has it
-//                                          testMineRollerReadsOnlyTheHoldersStateAndShowsUsedByOnlyWithData
+//   «Mine roller» reads only `myRole.state`, offers no action, shows
+//   «Brukes av» only for a row that has it, and shows the revocation note
+//   without root data                      testMineRollerReadsOnlyTheHoldersStateAndShowsUsedByOnlyWithData
 final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
     private let prefix = GroupEntityContract.label + "."
 
@@ -190,36 +190,45 @@ final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
 
     /// The moderators' actions (`membership.admit`, `membership.revoke` and
     /// their approvals) live in the membership cell. No group surface
-    /// reaches into it: there is no surface for the membership cell yet.
+    /// reaches into them: there is no surface for moderators yet, and the
+    /// holder's «Mine roller», which reads the membership cell by `myRole`,
+    /// offers no action at all.
     func testNoGroupSurfaceIsAWayIntoTheMembershipCell() throws {
         // Every action a surface reaches, with or without root data, is read
         // through the group cell's own label: none is under the membership
-        // cell's label, the vault's or any other.
+        // cell's label, `myRole`, the vault's or any other.
         let membership = GroupMembershipContract.label + "."
+        let holder = GroupMembershipContract.holderLabel + "."
         for surface in GroupSurface.allCases {
             for context in [SkeletonReachabilityContext(), withRootData, .row] {
                 let reachable = SkeletonReachabilityAudit.reachableActionKeypaths(try skeleton(surface), context: context)
                 for found in reachable {
                     XCTAssertFalse(found.hasPrefix(membership), "\(surface): \(found) is under the membership cell's label")
+                    XCTAssertFalse(found.hasPrefix(holder), "\(surface): \(found) is under \(holder)")
                     XCTAssertTrue(found.hasPrefix(prefix), "\(surface): \(found) is not under \(GroupEntityContract.label)")
                 }
+                if surface == .myRoles { XCTAssertEqual(reachable, [], "«Mine roller» offers an action") }
             }
         }
-        XCTAssertEqual(GroupSurface.allCases, [.owner, .newRole], "a new surface must be audited here")
+        XCTAssertEqual(GroupSurface.allCases, [.owner, .newRole, .myRoles], "a new surface must be audited here")
     }
 
-    /// «Mine roller» (approved `min-rolle.v2.json`) reads the membership
-    /// cell by the label `myRole` (`GroupSurfaceConfiguration.myRoleReference`)
-    /// and nothing else, and offers no action. «Brukes av: …» is shown only
-    /// for a row that carries `usedBy`: no source knows which cells use a
-    /// role, so the membership cell's `state` carries none and the line is
-    /// not shown (Kjetil 2026-12-05). Its section «Rollen er trukket tilbake»
-    /// is gated on `myRole.state.hasRevoked` at root scope: pinned as found
-    /// (no action is lost; a renderer without root data does not show the
-    /// revoked note).
+    /// «Mine roller» (approved `min-rolle.v2.json`, built by
+    /// `GroupSurfaceConfiguration.make(.myRoles, for:)`) reads the
+    /// membership cell by the label `myRole` (`myRoleReference`) and nothing
+    /// else, and offers no action. «Brukes av: …» is shown only for a row
+    /// that carries `usedBy`: no source knows which cells use a role, so the
+    /// membership cell's `state` carries none and the line is not shown
+    /// (Kjetil 2026-12-05). «Rollen er trukket tilbake» and the note are
+    /// the row of `myRole.state.revokedNotes` (none when nothing is
+    /// revoked), so a renderer without root data (CellApple) shows them
+    /// too. It was found 2026-12-05 gated on `myRole.state.hasRevoked` at
+    /// root scope, and a holder there was never told why a role stopped
+    /// working.
     func testMineRollerReadsOnlyTheHoldersStateAndShowsUsedByOnlyWithData() throws {
-        let data = try Data(contentsOf: FixtureGroup.fixtureURL("min-rolle.v2.json"))
-        let element = try JSONDecoder().decode(SkeletonElement.self, from: data)
+        let data = try GroupSurfaceConfiguration.skeletonData(.myRoles, for: try definition())
+        XCTAssertEqual(data, try Data(contentsOf: FixtureGroup.fixtureURL("min-rolle.v2.json")))
+        let element = try skeleton(.myRoles)
         for context in [SkeletonReachabilityContext(), withRootData, .row] {
             XCTAssertEqual(SkeletonReachabilityAudit.reachableActionKeypaths(element, context: context), [])
         }
@@ -240,7 +249,7 @@ final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
             for (key, value) in object where key != "visibility" { walk(value, inRow: inRow) }
         }
         walk(try JSONSerialization.jsonObject(with: data), inRow: false)
-        XCTAssertEqual(reads, ["myRole.state.roles", "myRole.state.revokedNote"])
+        XCTAssertEqual(reads, ["myRole.state.roles", "myRole.state.revokedNotes"])
         XCTAssertTrue(reads.allSatisfy { $0.hasPrefix(GroupMembershipContract.holderLabel + "." + GroupMembershipContract.state + ".") })
 
         let rule = try JSONDecoder().decode(
@@ -249,10 +258,11 @@ final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
         XCTAssertFalse(rule.isVisible(item: .object(["title": .string("Forsker"), "status": .string("gyldig")])))
         XCTAssertTrue(rule.isVisible(item: .object(["title": .string("Forsker"), "usedBy": .string("Brukes av: X")])))
 
-        let findings = SkeletonReachabilityAudit.audit(element)
-        XCTAssertEqual(findings.map(\.kind), [.unreachableAtRootScope], "\(findings)")
-        XCTAssertTrue(findings.first?.detail.contains("myRole.state.hasRevoked") == true, "\(findings)")
-        XCTAssertEqual(findings.first?.lostActionKeypaths, [])
+        // Nothing is hidden behind root data, and no condition reads it.
+        XCTAssertEqual(SkeletonReachabilityAudit.audit(element), [])
         XCTAssertEqual(SkeletonReachabilityAudit.audit(element, context: withRootData), [])
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(text.contains("\"scope\": \"root\""), "a condition reads root data")
+        XCTAssertFalse(text.contains("hasRevoked"))
     }
 }

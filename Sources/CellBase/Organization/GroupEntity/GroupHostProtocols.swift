@@ -73,8 +73,10 @@ public struct RefusingFreshAuthVerifier: GroupApprovalFreshAuthVerifying {
 
 // MARK: - Recipients
 
-/// Turns a reference an owner typed (an invitation code or an identity id)
-/// into the recipient's public descriptor.
+/// Turns a reference an owner typed (today an identity id; a host's
+/// directory decides what else it knows) into the recipient's public
+/// descriptor. No group invitation source exists yet, so no surface or
+/// description promises an invitation code.
 public protocol GroupRecipientResolving: Sendable {
     /// False for a resolver that knows nobody. The group then answers
     /// `recipient_resolver_unavailable` without asking it. A host's own

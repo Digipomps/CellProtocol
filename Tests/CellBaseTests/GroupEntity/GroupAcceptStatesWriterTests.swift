@@ -22,7 +22,8 @@ import CellBaseTestSupport
 //   min-rolle-tilstander.faktisk.json min-rolle-gyldig (Sara), min-rolle-trukket (Testkonto 3) as
 //                                     { myRole: { state } }, state being what the membership cell's
 //                                     `state` answers the holder (label myRole)
-//   skeleton-owner.faktisk.json, skeleton-new-role.faktisk.json  the cell's own skeletons
+//   skeleton-owner.faktisk.json, skeleton-new-role.faktisk.json, skeleton-my-roles.faktisk.json
+//                                     the skeletons CellBase builds for the group's surfaces
 //   scenario.faktisk.json             the test clock at each step
 //
 // Times are the test clock's: the group is created 2026-12-02 12:00 UTC.
@@ -91,9 +92,11 @@ final class GroupAcceptStatesWriterTests: GroupEntityCellTestCase {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
         let ola = await identity("student:ola", displayName: "Ola Student")
-        // Ola is found by the id of a HAVEN identity. No source knows group
-        // invitations, so the directory says nothing about one.
-        let olaReference = "3B7E52C4-8D21-4F6A-9C30-5A1E7D2F19AE"
+        // Ola is found by Ola's own HAVEN identity id, as CellScaffold's
+        // directory finds a recipient: the id typed is the identity the
+        // resolved line names (whose suffix is from its did:key). No source
+        // knows group invitations, so the directory says nothing about one.
+        let olaReference = ola.uuid
         recipientResolver = StubRecipientResolver(table: [olaReference: try descriptor(ola)])
         let stage = try await makeGroupStage(founderNames: ["Kjetil"])
         steps.append(["at": IdentityLinkProtocolService.iso8601(clock.now), "step": "group created, Kjetil the only owner"])
@@ -188,5 +191,7 @@ final class GroupAcceptStatesWriterTests: GroupEntityCellTestCase {
             .write(to: outputDirectory.appendingPathComponent("skeleton-owner.faktisk.json"), options: .atomic)
         try GroupSurfaceConfiguration.skeletonData(.newRole, for: stage.definition)
             .write(to: outputDirectory.appendingPathComponent("skeleton-new-role.faktisk.json"), options: .atomic)
+        try GroupSurfaceConfiguration.skeletonData(.myRoles, for: stage.definition)
+            .write(to: outputDirectory.appendingPathComponent("skeleton-my-roles.faktisk.json"), options: .atomic)
     }
 }
