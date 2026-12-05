@@ -188,9 +188,12 @@ public enum ExploreManifestBuilder {
         discovery: CellConfigurationDiscovery?,
         contractKeys: [String]
     ) -> ExploreManifest.Intent {
+        // Only refs with a valid purpose form. The discovery's free-text
+        // `purpose` is a label, not a ref, and stays out of `purposeRefs`.
         let purposeRefs = uniqueSorted(
-            (descriptor?.purposeRefs ?? []) +
-            (discovery?.purpose.map { [$0] } ?? [])
+            PurposeRefFormat.partition(
+                (descriptor?.purposeRefs ?? []) + (discovery?.purposeRefs ?? [])
+            ).valid
         )
         let capabilityHints = uniqueSorted(
             (descriptor?.capabilityHints ?? []) + contractKeys
