@@ -20,7 +20,8 @@ import CellBaseTestSupport
 //   gi-rolle-tilstander.faktisk.json  gi-rolle as { group: { state } } (state.newRole is the draft)
 //   credentials-mine.faktisk.json     what credentials.mine answers a holder
 //   min-rolle-tilstander.faktisk.json min-rolle-gyldig (Sara), min-rolle-trukket (Testkonto 3) as
-//                                     { myRole: { state } }, state being credentials.mine's state
+//                                     { myRole: { state } }, state being what the membership cell's
+//                                     `state` answers the holder (label myRole)
 //   skeleton-owner.faktisk.json, skeleton-new-role.faktisk.json  the cell's own skeletons
 //   scenario.faktisk.json             the test clock at each step
 //
@@ -90,8 +91,10 @@ final class GroupAcceptStatesWriterTests: GroupEntityCellTestCase {
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
         let ola = await identity("student:ola", displayName: "Ola Student")
-        // The invitation K7QX-2M is Ola's, and Ola has accepted it.
-        recipientResolver = StubRecipientResolver(table: ["K7QX-2M": try descriptor(ola)], accepted: ["K7QX-2M": true])
+        // Ola is found by the id of a HAVEN identity. No source knows group
+        // invitations, so the directory says nothing about one.
+        let olaReference = "3B7E52C4-8D21-4F6A-9C30-5A1E7D2F19AE"
+        recipientResolver = StubRecipientResolver(table: [olaReference: try descriptor(ola)])
         let stage = try await makeGroupStage(founderNames: ["Kjetil"])
         steps.append(["at": IdentityLinkProtocolService.iso8601(clock.now), "step": "group created, Kjetil the only owner"])
         let (group, kjetil) = (stage.group, stage.founder)
@@ -112,9 +115,9 @@ final class GroupAcceptStatesWriterTests: GroupEntityCellTestCase {
         let forslag = try await surfaceState(group, as: kjetil)
 
         // gi-rolle: Kjetil fills in the new-role draft through its setters.
-        step("Kjetil fills in Gi rolle: K7QX-2M, Student, MasterHAVEN26, 30.06.2027")
+        step("Kjetil fills in Gi rolle: Ola's identity id, Student, MasterHAVEN26, 30.06.2027")
         _ = try await group.set(keypath: GroupEntityContract.roleNew, value: .object([:]), requester: kjetil)
-        _ = try await group.set(keypath: GroupEntityContract.newRoleRecipientSet, value: .string("K7QX-2M"), requester: kjetil)
+        _ = try await group.set(keypath: GroupEntityContract.newRoleRecipientSet, value: .string(olaReference), requester: kjetil)
         _ = try await group.set(keypath: GroupEntityContract.newRoleRoleSet, value: .string(TestRole.student), requester: kjetil)
         _ = try await group.set(
             keypath: GroupEntityContract.newRoleCohortSet,
@@ -147,16 +150,28 @@ final class GroupAcceptStatesWriterTests: GroupEntityCellTestCase {
         XCTAssertEqual(revoked[Proposal.status], .string("signed"))
         let eierFylt = try await surfaceState(group, as: kjetil)
 
-        // What a holder can read of their own roles, and the state of
-        // "Mine roller" it carries.
+        // What a holder can read of their own roles (credentials.mine on the
+        // group cell), and "Mine roller" as the membership cell answers it:
+        // the holder signs an Agreement for `state` and reads it.
+        let membership = try await membershipCell(stage)
         var mine: [String: Any] = [:]
         var myRole: [String: Any] = [:]
         for (name, surface, holder) in [("Sara Nilsen", "min-rolle-gyldig", sara), ("Testkonto 3", "min-rolle-trukket", test3)] {
             do {
                 let answer = try await group.get(keypath: GroupEntityContract.credentialsMine, requester: holder)
                 mine[name] = try plain(answer)
-                guard case .object(let object) = answer, let state = object["state"] else {
-                    throw GroupEntityTestFailure(what: "credentials.mine has no state: \(answer)")
+                let agreement = Agreement(owner: membership.storedOwnerIdentity)
+                agreement.name = "Mine roller"
+                agreement.grants = [Grant(keypath: GroupMembershipContract.state, permission: "r---")]
+                agreement.conditions = [GroupMembershipCell.admissionCondition]
+                agreement.duration = 60 * 60
+                let signed = await membership.addAgreement(agreement, for: holder)
+                guard signed == .signed else {
+                    throw GroupEntityTestFailure(what: "the holder got no Agreement for state: \(signed)")
+                }
+                let state = try await membership.get(keypath: GroupMembershipContract.state, requester: holder)
+                guard case .object(let object) = answer, object["state"] == state else {
+                    throw GroupEntityTestFailure(what: "state differs from credentials.mine's state: \(state)")
                 }
                 myRole[surface] = ["myRole": ["state": try plain(state)]]
             } catch {
