@@ -17,7 +17,8 @@ import CellBaseTestSupport
 // code the fixture names. The format is the group cell's (Fixtures/README.md).
 // Every fixture runs in a ready group whose policy names one moderator (Mia)
 // and a member role; a second moderator holds an Agreement with
-// `proposals.mine` only.
+// `proposals.mine` only, and the holder of a role the owners issued
+// (Grace) one with `state` only.
 
 final class GroupMembershipCellContractFixtureTests: GroupEntityCellTestCase {
     private static let contractFile = "group-membership-cell.contract.json"
@@ -334,6 +335,9 @@ final class GroupMembershipCellContractFixtureTests: GroupEntityCellTestCase {
         let student = await identity("student:ada", displayName: "Ada Student")
         let researcher = await identity("researcher:grace", displayName: "Grace Forsker")
         let roleCredentialID = try await issueRoleThroughTheGroup(stage, to: researcher)
+        // A holder of the role the owners issued signs for its own roles.
+        let holderAdmitted = await admitToMembership(researcher, to: cell, grants: [(GroupMembershipContract.state, "r---")])
+        XCTAssertEqual(holderAdmitted, .signed)
         let waiting = try await createProposal(
             try roleRequest(subject: researcher, role: TestRole.supervisor), in: stage.group, as: stage.founder)
         return Run(
@@ -347,6 +351,7 @@ final class GroupMembershipCellContractFixtureTests: GroupEntityCellTestCase {
                 "nodeOwner": stage.nodeOwner,
                 "stranger": await identity("stranger", displayName: "En fremmed"),
                 "student": student,
+                "researcher": researcher,
             ],
             subjects: [:],
             ownerProposalID: waiting.proposalID,

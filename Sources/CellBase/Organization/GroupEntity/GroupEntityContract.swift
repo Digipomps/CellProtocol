@@ -145,22 +145,42 @@ public enum GroupEntityContract {
 /// Purpose access-in-agreement (iteration 6).
 ///
 /// Its template grants the keys to propose, approve and reject
-/// `membership.admit` and `membership.revoke`, and to read the requester's
-/// own proposals that wait, and nothing else. Its one condition is the
-/// cell's own answer to "is this requester a member of the policy in force,
-/// with a role a rule for `membership.*` names"
-/// (`GovernancePolicy.membershipCellMember`). The group cell's template is
-/// not changed by it: owners only.
+/// `membership.admit` and `membership.revoke`, to read the requester's own
+/// proposals that wait, and to read the requester's own roles (`state`,
+/// «Mine roller»), and nothing else. Its one condition is the cell's own
+/// answer to "is this requester, proving its key, a moderator or a holder"
+/// (`admission.agreement`): a member of the policy in force with a role a
+/// rule for `membership.*` names (`GovernancePolicy.membershipCellMember`,
+/// `admission.admitted`), or the subject of a credential the group issued
+/// to that key. Every key asks again for itself at every call: the
+/// moderators' keys `admission.admitted`, `state` the holder's own
+/// credentials, so a holder reaches no moderator key and a moderator sees
+/// no one's roles but their own. The group cell's template is not changed
+/// by it: owners only.
 public enum GroupMembershipContract {
     /// Surface path = `label + "." + key`.
     public static let label = "membership"
 
-    /// Open before admission: the probe the condition reads. Proof of key
-    /// control required.
+    /// The label the holder's surface «Mine roller» reads this cell by:
+    /// `myRole.state.roles`, `myRole.state.hasRevoked`,
+    /// `myRole.state.revokedNote`.
+    public static let holderLabel = "myRole"
+
+    /// Open before admission: is the requester a moderator. Proof of key
+    /// control required. Every moderator key asks it again.
     public static let admission = "admission.admitted"
 
-    /// The requester's own proposals that wait.
+    /// Open before admission: the probe the template's condition reads. True
+    /// for a moderator (`admission`) and for a holder of a credential the
+    /// group issued to the requester's key. Proof of key control required.
+    public static let admissionAgreement = "admission.agreement"
+
+    /// The requester's own proposals that wait. Moderators only.
     public static let proposalsMine = "proposals.mine"
+
+    /// The requester's own roles as the holder reads them: the `state` of
+    /// the group cell's `credentials.mine`, and nothing else. Holders only.
+    public static let state = "state"
 
     public static let admitPropose = "admit.propose"
     public static let revokePropose = "revoke.propose"
@@ -168,9 +188,9 @@ public enum GroupMembershipContract {
     public static let proposalApprove = "proposal.approve"
     public static let proposalReject = "proposal.reject"
 
-    public static let openKeys: [String] = [admission]
+    public static let openKeys: [String] = [admission, admissionAgreement]
     /// Granted `r---` by the template.
-    public static let readKeys: [String] = [proposalsMine]
+    public static let readKeys: [String] = [proposalsMine, state]
     /// Granted `-w--` by the template.
     public static let writeKeys: [String] = [
         admitPropose,

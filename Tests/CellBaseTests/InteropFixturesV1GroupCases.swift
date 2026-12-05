@@ -656,7 +656,7 @@ extension InteropFixturesV1Tests {
         // The membership cell: its keys, its template and its condition.
         let membership = try groupJSON(try groupMembershipContractObject())
         cases.append(groupCase("group.membership-contract", type: "GroupMembershipContract",
-            description: "The membership cell moderators admit and remove members through: its keys, the grants and the one condition of its Agreement template, and the condition's verdicts. The condition admits a member of the policy in force holding a role a rule naming membership.admit or membership.revoke requires, matched on uuid, key, algorithm and curve, in a policy that names its member role; a wildcard rule names neither. `groupAdmitted` is the group cell's condition in a ready group: a member holding the owner role. Its contract is group.contract, unchanged.",
+            description: "The membership cell moderators admit and remove members through, and holders read their own roles through (label myRole, key state): its keys, the grants and the one condition of its Agreement template, and the moderator check's verdicts. The template's condition (admission.agreement) admits a moderator or a holder of a credential the group issued to the requester's key; every moderator key asks admission.admitted again, and state asks for a credential again. `membershipAdmitted` is admission.admitted: a member of the policy in force holding a role a rule naming membership.admit or membership.revoke requires, matched on uuid, key, algorithm and curve, in a policy that names its member role; a wildcard rule names neither. `groupAdmitted` is the group cell's condition in a ready group: a member holding the owner role. Its contract is group.contract, unchanged.",
             encoded: membership, canonical: membership, verdict: "valid"))
 
         cases.append(contentsOf: try groupLabelCases(definition: definition))
@@ -762,6 +762,8 @@ extension InteropFixturesV1Tests {
         return [
             "membership": [
                 "label": GroupMembershipContract.label,
+                "holderLabel": GroupMembershipContract.holderLabel,
+                "moderatorCheck": GroupMembershipContract.admission,
                 "open": GroupMembershipContract.openKeys,
                 "read": GroupMembershipContract.readKeys,
                 "write": GroupMembershipContract.writeKeys,

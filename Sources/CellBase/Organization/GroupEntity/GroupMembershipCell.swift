@@ -15,13 +15,20 @@ import OpenCombine
 // changed by this one.
 //
 // Access is by Agreement only. The template grants the keys to propose,
-// approve and reject `membership.admit` and `membership.revoke`, and to read
-// the requester's own proposals that wait. Its one condition is the cell's
-// own answer to "is this requester a member of the policy in force, with a
-// role a rule for `membership.*` names" (`GovernancePolicy.membershipCellMember`),
-// evaluated again at every access. A role grants nothing by its name, and
-// no lookup grants anything: what a role may reach is what the Agreements
-// that accept it grant. The cell owner's own proof opens no key here.
+// approve and reject `membership.admit` and `membership.revoke`, to read
+// the requester's own proposals that wait, and to read the requester's own
+// roles (`state`, the holder's surface «Mine roller», label `myRole`). Its
+// one condition is the cell's own answer to "is this requester, proving its
+// key, a moderator or a holder" (`admission.agreement`). Each key asks again
+// for itself at every access: a moderator key whether the requester is a
+// member of the policy in force with a role a rule for `membership.*` names
+// (`GovernancePolicy.membershipCellMember`), `state` whether the group
+// issued a credential to the requester's key. So a holder reaches no
+// moderator key, and `state` tells anyone no more than the group cell's
+// open `credentials.mine` tells the same requester. A role grants nothing
+// by its name, and no lookup grants anything: what a role may reach is what
+// the Agreements that accept it grant. The cell owner's own proof opens no
+// key here.
 //
 // Two layers: this condition decides who reaches the cell's keys; the
 // signing rule in the vault decides whether the group acts. The cell keeps
@@ -35,13 +42,15 @@ import OpenCombine
 // The host registers the cell for each group beside the group cell, with the
 // same owner identity (design decision 2), and again at every start: it
 // holds no state and is in no ledger. A surface for moderators is new
-// appearance and is not built before its image is approved (G1-GUI).
+// appearance and is not built before its image is approved (G1-GUI). The
+// holder's «Mine roller» is approved (G1-GUI, `min-rolle.v2.json`) and reads
+// `state` by the label `myRole` (`GroupSurfaceConfiguration.myRoleReference`).
 
 public final class GroupMembershipCell: GeneralCell {
     /// The template's only condition: the cell's own answer to "is this
     /// requester a member the membership cell lets in".
     static let admissionCondition = LookupCondition(
-        keypath: "target.\(GroupMembershipContract.admission)",
+        keypath: "target.\(GroupMembershipContract.admissionAgreement)",
         expectedValue: .bool(true)
     )
 
@@ -139,6 +148,25 @@ public final class GroupMembershipCell: GeneralCell {
         return (await isAdmitted(requester), decision)
     }
 
+    /// True when the requester proves control of its key and the group has
+    /// issued a credential to that key, revoked or not: the holder
+    /// `credentials.mine` answers. False in every other case, and while the
+    /// group is not ready.
+    func isHolder(_ requester: Identity) async -> Bool {
+        guard let presented = GroupEntityCell.presented(requester),
+              await verifyRequesterIdentityControl(requester),
+              let group = await groupCell() else {
+            return false
+        }
+        return await group.holdsCredential(presented, caller: self)
+    }
+
+    /// The template's condition: a moderator or a holder.
+    func meetsAgreementCondition(_ requester: Identity) async -> Bool {
+        if await isAdmitted(requester) { return true }
+        return await isHolder(requester)
+    }
+
     func agreementRequired(_ decision: CellAuthorizationDecision) -> CellAuthorizationError {
         .denied(CellAuthorizationDecision(
             allowed: false,
@@ -168,6 +196,44 @@ public final class GroupMembershipCell: GeneralCell {
         await addInterceptForGet(requester: owner, key: GroupMembershipContract.admission) { [weak self] _, requester in
             guard let self else { return .bool(false) }
             return .bool(await self.isAdmitted(requester))
+        }
+
+        await registerExploreContract(
+            requester: owner,
+            key: GroupMembershipContract.admissionAgreement,
+            method: .get,
+            returns: ExploreContract.schema(type: "bool"),
+            permissions: ["r---"],
+            description: .string("The template's condition: true when the requester proves control of its key and is a moderator (admission.admitted) or holds a credential the group issued to that key.")
+        )
+        await addInterceptForGet(requester: owner, key: GroupMembershipContract.admissionAgreement) { [weak self] _, requester in
+            guard let self else { return .bool(false) }
+            return .bool(await self.meetsAgreementCondition(requester))
+        }
+
+        await registerExploreContract(
+            requester: owner,
+            key: GroupMembershipContract.state,
+            method: .get,
+            returns: GroupEntityCell.holderStateSchema,
+            permissions: ["r---"],
+            description: .string("The requester's own roles as the holder reads them (the holder's surface, label myRole): the state of the group cell's credentials.mine. Agreement required, and a credential the group issued to the requester's key.")
+        )
+        await addInterceptForGet(requester: owner, key: GroupMembershipContract.state) { [weak self] _, requester in
+            guard let self else { return .string("failure") }
+            let decision = await self.authorizationDecision(
+                requestedAccess: "r---", at: GroupMembershipContract.state, for: requester)
+            guard decision.allowed, decision.path == .signedContract,
+                  await self.isHolder(requester),
+                  let presented = GroupEntityCell.presented(requester),
+                  let group = await self.groupCell() else {
+                return .string("denied")
+            }
+            do {
+                return try await group.holderState(presented, caller: self)
+            } catch {
+                return .string("denied")
+            }
         }
 
         await registerExploreContract(

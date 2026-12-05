@@ -46,27 +46,34 @@
         }
       },
       {
-        "VStack": {
-          "spacing": 10,
-          "elements": [
-            {
-              "Text": {
-                "text": "Venter på godkjenning",
-                "modifiers": {
-                  "foregroundColor": "#92400E",
-                  "fontStyle": "headline"
-                }
-              }
-            },
-            {
-              "List": {
-                "elements": [],
-                "keypath": "group.state.proposals",
-                "selectionMode": "none",
-                "modifiers": {
-                  "itemSpacing": 8
+        "List": {
+          "elements": [],
+          "keypath": "group.state.proposals",
+          "selectionMode": "none",
+          "modifiers": {
+            "itemSpacing": 14
+          },
+          "flowElementSkeleton": {
+            "VStack": {
+              "spacing": 10,
+              "elements": [
+                {
+                  "Text": {
+                    "text": "Venter på godkjenning",
+                    "modifiers": {
+                      "foregroundColor": "#92400E",
+                      "fontStyle": "headline",
+                      "visibility": {
+                        "when": {
+                          "equals": true,
+                          "keypath": "first",
+                          "scope": "item"
+                        }
+                      }
+                    }
+                  }
                 },
-                "flowElementSkeleton": {
+                {
                   "VStack": {
                     "spacing": 2,
                     "elements": [
@@ -131,21 +138,14 @@
                     ]
                   }
                 }
-              }
-            }
-          ],
-          "modifiers": {
-            "padding": 16,
-            "background": "#FFFFFF",
-            "cornerRadius": 12,
-            "borderWidth": 1,
-            "borderColor": "#FCD34D",
-            "maxWidthInfinity": true,
-            "visibility": {
-              "when": {
-                "equals": true,
-                "keypath": "group.state.hasProposals",
-                "scope": "root"
+              ],
+              "modifiers": {
+                "padding": 16,
+                "background": "#FFFFFF",
+                "cornerRadius": 12,
+                "borderWidth": 1,
+                "borderColor": "#FCD34D",
+                "maxWidthInfinity": true
               }
             }
           }
@@ -329,6 +329,7 @@
                       "keypath": "group.state.agreementTemplates",
                       "optionLabelKeypath": "label",
                       "selectionStateKeypath": "group.state.selectedTemplate",
+                      "selectionActionKeypath": "group.agreement.template.set",
                       "selectionValueKeypath": "id",
                       "selectionPayloadMode": "item_id",
                       "placeholder": "Velg mal"
@@ -541,7 +542,9 @@
                                 "keypath": "when",
                                 "modifiers": {
                                   "foregroundColor": "#556273",
-                                  "fontSize": 13
+                                  "fontSize": 13,
+                                  "width": 84,
+                                  "lineLimit": 1
                                 }
                               }
                             },

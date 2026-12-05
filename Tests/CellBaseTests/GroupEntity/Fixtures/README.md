@@ -11,11 +11,22 @@ fixture.
   deploy would write it. Its `messages` word every code, the sentences the
   cell says and every text the approved owner skeletons show; `owner.title`
   is `{group}`, the group's display name.
-- `gruppe.v2.json`, `gi-rolle.v2.json`: byte-identical copies of the approved
-  surface skeletons (v2, G1-GUI 3.12.2026, PDD `skeleton/`). The tests read the keypaths the surfaces call from them;
-  they are not edited here. `GroupSurfaceConfigurationTests` holds what
+- `gruppe.v2.json`, `gi-rolle.v2.json`: the approved surface skeletons (v2,
+  G1-GUI 3.12.2026, PDD `skeleton/`) with the changes Kjetil approved
+  2026-12-05 («Gjør alle anbefalingene»): the journal time has a fixed
+  width and one line; «Venter på godkjenning» is one card per pending
+  proposal with the heading in the first (no root-scoped condition); the
+  three pickers name their set key (`selectionActionKeypath`); the recipient
+  field does not mention an invitation code. The PDD copies are to be
+  brought level with these. The tests read the keypaths the surfaces call
+  from them. `GroupSurfaceConfigurationTests` holds what
   `GroupSurfaceConfiguration` builds from the fixture definition equal to
   them, byte for byte.
+- `min-rolle.v2.json`: the approved holder surface «Mine roller» (PDD
+  `skeleton/min-rolle.v2.json`), with «Brukes av» shown only for a row that
+  has `usedBy` (2026-12-05). It reads the membership cell by the label
+  `myRole` (`GroupSurfaceConfiguration.myRoleReference`); CellBase does not
+  build it from a definition.
 - `group-state.genesis.json`: `state` of a group right after genesis, as its
   one founder reads it. The seal hash and the founder's uuid are
   placeholders.

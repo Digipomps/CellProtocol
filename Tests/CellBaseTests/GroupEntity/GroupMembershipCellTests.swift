@@ -28,6 +28,11 @@ import CellBaseTestSupport
 //                                    testAGroupWithoutAMembershipRuleLetsNobodyIn
 //   condition verdicts (the interop fixture holds the same)
 //                                    testTheConditionFollowsThePolicyOnly
+// «Mine roller» (label myRole, key state): a holder reads its own roles, no
+// moderator key; a stranger, the owners' proof and a moderator without a
+// credential read nothing
+//                                    testAHolderReadsOnlyItsOwnRolesThroughTheMembershipCell
+//                                    testMineRollerReadsTheMembershipCellByTheLabelMyRole
 // test.mod.scope-negative (medlemsbevis PDD): the credential a moderator
 // gets signed has the policy's member role and nothing else
 //                                    testAModeratorCanOnlyAdmitWithTheMemberRole
@@ -248,19 +253,21 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
         let template = try await cell.advertise(for: stage.cellOwner).agreementTemplate
         let grants = Set(template.grants.map { "\($0.keypath):\($0.permission.permissionString)" })
         XCTAssertEqual(grants, [
-            "proposals.mine:r---",
+            "proposals.mine:r---", "state:r---",
             "admit.propose:-w--", "revoke.propose:-w--",
             "proposal.challenge:-w--", "proposal.approve:-w--", "proposal.reject:-w--",
         ])
         XCTAssertEqual(cell.agreementAdmissionPolicy, .automaticWhenConditionsMet)
         let conditions = template.conditions.compactMap { $0 as? LookupCondition }
         XCTAssertEqual(conditions.count, template.conditions.count)
-        XCTAssertEqual(conditions.map(\.keypath), ["target.admission.admitted"])
-        // Nothing of the group cell's: no state, log, genesis, roles,
-        // owners, agreement or catalogue key.
+        XCTAssertEqual(conditions.map(\.keypath), ["target.admission.agreement"])
+        // Nothing of the group cell's: no log, genesis, roles, owners,
+        // agreement or catalogue key. `state` here is the holder's own
+        // roles (the state of credentials.mine), not the group's state.
         let groupKeys = Set(GroupEntityContract.readKeys + GroupEntityContract.writeKeys)
         XCTAssertTrue(Set(template.grants.map(\.keypath)).isDisjoint(with: groupKeys.subtracting([
             GroupEntityContract.proposalChallenge, GroupEntityContract.proposalApprove, GroupEntityContract.proposalReject,
+            GroupMembershipContract.state,
         ])))
         XCTAssertEqual(GroupMembershipContract.actionClasses, OrganizationActionClass.membershipActions)
     }
@@ -321,7 +328,14 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
             let probe = try await cell.get(keypath: MembershipKeys.admission, requester: requester)
             XCTAssertEqual(probe, .bool(false), who)
             let state = await admitToMembership(requester, to: cell)
-            XCTAssertNotEqual(state, .signed, who)
+            // A member holds a credential the group issued to its key: the
+            // template's condition lets it sign, for its own roles
+            // («Mine roller»). It reaches no moderator key below.
+            if requester === student {
+                XCTAssertEqual(state, .signed, who)
+            } else {
+                XCTAssertNotEqual(state, .signed, who)
+            }
             for key in GroupMembershipContract.writeKeys {
                 let code = await membershipRefusal {
                     try await cell.set(keypath: key, value: .object(try self.admitPayload(student)), requester: requester)
@@ -414,6 +428,12 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
             }
             return found
         }
+        // The membership template's condition also lets a holder of a
+        // credential the group issued sign, for `state`; the moderator
+        // keys ask `admission.admitted` again at every call
+        // (testAHolderReadsOnlyItsOwnRolesThroughTheMembershipCell).
+        let moderatorProbe = try await cell.get(keypath: MembershipKeys.admissionAgreement, requester: moderator)
+        XCTAssertEqual(moderatorProbe, .bool(true))
         let byModerator = try await reached(moderator)
         XCTAssertEqual(byModerator, grants(membershipTemplate))
         let byOwner = try await reached(stage.founder)
@@ -614,10 +634,112 @@ final class GroupMembershipCellTests: GroupEntityCellTestCase {
         XCTAssertEqual(code, "stopped")
     }
 
+    // MARK: «Mine roller»: the holder's own roles (label myRole)
+
+    /// A holder of a credential the group issued signs an Agreement with
+    /// the membership cell and reads its own roles through `state`: the
+    /// `state` of the group cell's `credentials.mine`, nothing more. It
+    /// reaches no moderator key. A stranger gets no Agreement and nothing;
+    /// without an Agreement, and on the cell owner's proof, `state` answers
+    /// no one; a moderator without a credential reads no roles.
+    func testAHolderReadsOnlyItsOwnRolesThroughTheMembershipCell() async throws {
+        let (stage, moderator, cell) = try await makeModeratedStage()
+        let student = await identity("student:ada", displayName: "Ada Student")
+        let stranger = await identity("stranger", displayName: "En fremmed")
+        let holderAwait1 = await admitToMembership(moderator, to: cell)
+        XCTAssertEqual(holderAwait1, .signed)
+        try await admitMemberThroughTheMembershipCell(student, in: cell, by: moderator)
+
+        // Before an Agreement: the probe says yes, `state` says nothing.
+        let holderProbe = try await cell.get(keypath: MembershipKeys.admissionAgreement, requester: student)
+        XCTAssertEqual(holderProbe, .bool(true))
+        let notModerator = try await cell.get(keypath: MembershipKeys.admission, requester: student)
+        XCTAssertEqual(notModerator, .bool(false))
+        await assertDenied("state without an Agreement") {
+            try await cell.get(keypath: MembershipKeys.state, requester: student)
+        }
+
+        // With one: exactly what credentials.mine says in its state.
+        let holderAwait2 = await admitToMembership(student, to: cell, grants: [(MembershipKeys.state, "r---")])
+        XCTAssertEqual(holderAwait2, .signed)
+        let state = try await cell.get(keypath: MembershipKeys.state, requester: student)
+        let mine = try await stage.group.get(keypath: GroupEntityContract.credentialsMine, requester: student)
+        guard case .object(let mineObject) = mine else { return XCTFail("credentials.mine: \(String(describing: mine))") }
+        XCTAssertEqual(state, mineObject[GroupEntityCell.CredentialField.state])
+        guard case .object(let stateObject) = state else { return XCTFail("state: \(String(describing: state))") }
+        XCTAssertEqual(rows(stateObject["roles"]).count, 1)
+        XCTAssertEqual(stateObject["hasRevoked"], .bool(false))
+        // The credentials themselves stay in credentials.mine.
+        XCTAssertNil(stateObject[GroupEntityCell.CredentialField.credentials])
+        // No row says which cells use a role: no source knows it.
+        XCTAssertNil(rows(stateObject["roles"]).first?["usedBy"])
+
+        // The holder reaches no moderator key.
+        let holderAwait3 = await admitToMembership(student, to: cell)
+        XCTAssertEqual(holderAwait3, .signed)
+        for key in GroupMembershipContract.writeKeys {
+            let code = await membershipRefusal {
+                try await cell.set(keypath: key, value: .object(try self.admitPayload(stranger)), requester: student)
+            }
+            XCTAssertNotNil(code, "the holder reached \(key)")
+        }
+        let proposals = await membershipRefusal {
+            try await cell.get(keypath: MembershipKeys.proposalsMine, requester: student)
+        }
+        XCTAssertEqual(proposals, "denied")
+
+        // A stranger: no Agreement, nothing.
+        let strangerProbe = try await cell.get(keypath: MembershipKeys.admissionAgreement, requester: stranger)
+        XCTAssertEqual(strangerProbe, .bool(false))
+        let holderAwait4 = await admitToMembership(stranger, to: cell)
+        XCTAssertNotEqual(holderAwait4, .signed)
+        await assertDenied("state read by a stranger") {
+            try await cell.get(keypath: MembershipKeys.state, requester: stranger)
+        }
+        // The cell owner's proof and the node owner open nothing.
+        for (who, requester) in [("the cell owner", stage.cellOwner), ("the node owner", stage.nodeOwner)] {
+            await assertDenied("state read by \(who)") {
+                try await cell.get(keypath: MembershipKeys.state, requester: requester)
+            }
+        }
+        // A moderator holds no credential of the group: no roles to read.
+        await assertDenied("state read by a moderator without a credential") {
+            try await cell.get(keypath: MembershipKeys.state, requester: moderator)
+        }
+    }
+
+    /// «Mine roller» reads the membership cell by the label `myRole`, and
+    /// the approved skeleton finds what it reads in what `state` answers.
+    func testMineRollerReadsTheMembershipCellByTheLabelMyRole() async throws {
+        let (stage, moderator, cell) = try await makeModeratedStage()
+        let student = await identity("student:ada", displayName: "Ada Student")
+        let holderAwait5 = await admitToMembership(moderator, to: cell)
+        XCTAssertEqual(holderAwait5, .signed)
+        try await admitMemberThroughTheMembershipCell(student, in: cell, by: moderator)
+        let reference = GroupSurfaceConfiguration.myRoleReference(for: stage.definition)
+        XCTAssertEqual(reference.label, "myRole")
+        XCTAssertEqual(reference.endpoint, stage.definition.names.membershipEndpoint)
+        let resolved = try await resolver.cellAtEndpoint(endpoint: reference.endpoint, requester: student)
+        XCTAssertTrue(resolved === cell)
+
+        let holderAwait6 = await admitToMembership(student, to: cell, grants: [(MembershipKeys.state, "r---")])
+        XCTAssertEqual(holderAwait6, .signed)
+        let state = try await cell.get(keypath: MembershipKeys.state, requester: student)
+        let root: ValueType = .object([reference.label: .object([MembershipKeys.state: state])])
+        // Every keypath the approved skeleton reads under myRole resolves.
+        let skeleton = try String(contentsOf: FixtureGroup.fixtureURL("min-rolle.v2.json"), encoding: .utf8)
+        for path in ["myRole.state.roles", "myRole.state.hasRevoked", "myRole.state.revokedNote"] {
+            XCTAssertTrue(skeleton.contains("\"\(path)\""), path)
+            let found = SkeletonCondition(scope: .root, keypath: path, exists: true).evaluate(root: root)
+            XCTAssertTrue(found, path)
+        }
+    }
+
     // MARK: The condition
 
-    /// The membership cell's condition reads the policy and nothing else: a
-    /// member, matched on key, holding a role a rule naming
+    /// The membership cell's moderator check (`admission.admitted`, which
+    /// every moderator key asks at every call) reads the policy and nothing
+    /// else: a member, matched on key, holding a role a rule naming
     /// membership.admit or membership.revoke requires, in a policy that
     /// names its member role. The group cell's lets in the owners only. The
     /// interop fixture `group.membership-contract` holds the same verdicts

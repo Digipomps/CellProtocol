@@ -1,0 +1,10 @@
+{
+  "cell": "membership",
+  "key": "admission.agreement",
+  "method": "get",
+  "requester": "researcher",
+  "payload": null,
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

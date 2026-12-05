@@ -80,6 +80,22 @@ public enum GroupSurfaceConfiguration {
         try make(surface, names: definition.names, displayName: definition.displayName, messages: definition.messages)
     }
 
+    /// The reference the holder's surface «Mine roller» (approved skeleton
+    /// `min-rolle.v2.json`) reads its data by: label `myRole`, to the
+    /// group's membership cell, whose `state` answers the requester's own
+    /// roles under an Agreement with that cell (a holder of a credential
+    /// the group issued to the requester's key). The skeleton reads
+    /// `myRole.state.roles`, `myRole.state.hasRevoked` and
+    /// `myRole.state.revokedNote`. The cell has no flow, so the reference
+    /// does not subscribe.
+    public static func myRoleReference(for definition: GroupDefinition) -> CellReference {
+        CellReference(
+            endpoint: definition.names.membershipEndpoint,
+            subscribeFeed: false,
+            label: GroupMembershipContract.holderLabel
+        )
+    }
+
     static func skeletonData(_ surface: GroupSurface, displayName: String, messages: GroupMessageTable) throws -> Data {
         try checkDisplayName(displayName)
         var out = ""
@@ -220,27 +236,34 @@ public enum GroupSurfaceConfiguration {
         }
       },
       {
-        "VStack": {
-          "spacing": 10,
-          "elements": [
-            {
-              "Text": {
-                "text": "{{owner.pending.heading}}",
-                "modifiers": {
-                  "foregroundColor": "#92400E",
-                  "fontStyle": "headline"
-                }
-              }
-            },
-            {
-              "List": {
-                "elements": [],
-                "keypath": "group.state.proposals",
-                "selectionMode": "none",
-                "modifiers": {
-                  "itemSpacing": 8
+        "List": {
+          "elements": [],
+          "keypath": "group.state.proposals",
+          "selectionMode": "none",
+          "modifiers": {
+            "itemSpacing": 14
+          },
+          "flowElementSkeleton": {
+            "VStack": {
+              "spacing": 10,
+              "elements": [
+                {
+                  "Text": {
+                    "text": "{{owner.pending.heading}}",
+                    "modifiers": {
+                      "foregroundColor": "#92400E",
+                      "fontStyle": "headline",
+                      "visibility": {
+                        "when": {
+                          "equals": true,
+                          "keypath": "first",
+                          "scope": "item"
+                        }
+                      }
+                    }
+                  }
                 },
-                "flowElementSkeleton": {
+                {
                   "VStack": {
                     "spacing": 2,
                     "elements": [
@@ -305,21 +328,14 @@ public enum GroupSurfaceConfiguration {
                     ]
                   }
                 }
-              }
-            }
-          ],
-          "modifiers": {
-            "padding": 16,
-            "background": "#FFFFFF",
-            "cornerRadius": 12,
-            "borderWidth": 1,
-            "borderColor": "#FCD34D",
-            "maxWidthInfinity": true,
-            "visibility": {
-              "when": {
-                "equals": true,
-                "keypath": "group.state.hasProposals",
-                "scope": "root"
+              ],
+              "modifiers": {
+                "padding": 16,
+                "background": "#FFFFFF",
+                "cornerRadius": 12,
+                "borderWidth": 1,
+                "borderColor": "#FCD34D",
+                "maxWidthInfinity": true
               }
             }
           }
@@ -503,6 +519,7 @@ public enum GroupSurfaceConfiguration {
                       "keypath": "group.state.agreementTemplates",
                       "optionLabelKeypath": "label",
                       "selectionStateKeypath": "group.state.selectedTemplate",
+                      "selectionActionKeypath": "group.agreement.template.set",
                       "selectionValueKeypath": "id",
                       "selectionPayloadMode": "item_id",
                       "placeholder": "{{owner.agreement.choose}}"
@@ -715,7 +732,9 @@ public enum GroupSurfaceConfiguration {
                                 "keypath": "when",
                                 "modifiers": {
                                   "foregroundColor": "#556273",
-                                  "fontSize": 13
+                                  "fontSize": 13,
+                                  "width": 84,
+                                  "lineLimit": 1
                                 }
                               }
                             },
@@ -821,6 +840,7 @@ public enum GroupSurfaceConfiguration {
                       "keypath": "group.state.newRole.roles",
                       "optionLabelKeypath": "label",
                       "selectionStateKeypath": "group.state.newRole.selectedRole",
+                      "selectionActionKeypath": "group.newRole.role.set",
                       "selectionValueKeypath": "id",
                       "selectionPayloadMode": "item_id",
                       "placeholder": "{{new-role.role.placeholder}}"
@@ -847,6 +867,7 @@ public enum GroupSurfaceConfiguration {
                       "keypath": "group.state.newRole.cohorts",
                       "optionLabelKeypath": "label",
                       "selectionStateKeypath": "group.state.newRole.selectedCohort",
+                      "selectionActionKeypath": "group.newRole.cohort.set",
                       "selectionValueKeypath": "id",
                       "selectionPayloadMode": "item_id",
                       "placeholder": "{{new-role.cohort.placeholder}}"

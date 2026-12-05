@@ -1,0 +1,10 @@
+{
+  "cell": "membership",
+  "key": "state",
+  "method": "get",
+  "requester": "cellOwner",
+  "payload": null,
+  "expect": "refused",
+  "reasonCode": "denied",
+  "given": "ready"
+}

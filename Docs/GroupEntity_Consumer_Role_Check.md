@@ -253,9 +253,18 @@ phase, so it tells nothing beyond that.
 - Moderators admit and remove members in the group's membership cell
   (`GroupMembershipCell`, keys `admit.propose`, `revoke.propose`,
   `proposal.challenge`, `proposal.approve`, `proposal.reject`,
-  `proposals.mine`). Its Agreement condition admits a member of the policy in
-  force who holds a role a `membership.*` rule names. The group cell stays the
-  owners' cell. There is no surface for the membership cell yet.
+  `proposals.mine`). Every one of those keys asks at every call whether the
+  requester is a member of the policy in force who holds a role a
+  `membership.*` rule names (`admission.admitted`). The group cell stays the
+  owners' cell. There is no moderator surface yet.
+- A holder reads its own roles in the same cell: key `state`, the `state` of
+  the group cell's `credentials.mine` and nothing more, read by the holder's
+  surface «Mine roller» under the label `myRole`
+  (`GroupSurfaceConfiguration.myRoleReference`). The template's one condition
+  (`admission.agreement`) admits a moderator or a holder of a credential the
+  group issued to the requester's key; `state` asks again for such a
+  credential, so a moderator without one reads nothing and a holder reaches
+  no moderator key.
 - What an approver signs over (`payloadSummary`) is a code with ids
   (`summary.role-issue`, `summary.role-revoke`, ...), never a sentence. Names
   are put in only when it is shown (`GroupLabels`, data in

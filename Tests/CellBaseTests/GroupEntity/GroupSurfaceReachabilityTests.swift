@@ -14,16 +14,21 @@ import XCTest
 //   every action §3 names is on a group surface, and every one is a key the
 //   group cell answers                     testEveryActionThePurposeNamesIsOnAGroupSurface
 //   «Gi rolle» hides none of its ways in   testTheGiveRoleSurfaceHidesNoWayIn
-//   the owner surface hides one section: the pending proposals, gated on
-//   root data a renderer without root data never has (pinned as found)
-//                                          testTheOwnerSurfaceHidesOnlyThePendingProposalsWithoutRootData
+//   the owner surface hides no way in, also where the renderer has no root
+//   data (CellApple): approve and reject are in the proposal rows, and the
+//   heading «waiting for approval» is read in the first row (Kjetil
+//   2026-12-05)                            testTheOwnerSurfaceHidesNoWayInWithoutRootData
 //   with root data, nothing on the owner surface is hidden
 //                                          testTheOwnerSurfaceHidesNoWayInWhereTheRendererHasRootData
-//   the three pickers name no action: choosing a role, a cohort or a
-//   template reaches no set key of the cell (pinned as found)
-//                                          testThePickersReachNoSetKeyOfTheCell
+//   each of the three pickers sets its choice through the cell's own set
+//   key, without root data                 testEveryPickerSetsItsChoiceThroughAKeyOfTheCell
+//   a journal time stays on one line in a column of its own
+//                                          testTheJournalTimeHasAFixedColumnAndOneLine
 //   no group surface is a way into the membership cell
 //                                          testNoGroupSurfaceIsAWayIntoTheMembershipCell
+//   «Mine roller» reads only `myRole.state`, offers no action, and shows
+//   «Brukes av» only for a row that has it
+//                                          testMineRollerReadsOnlyTheHoldersStateAndShowsUsedByOnlyWithData
 final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
     private let prefix = GroupEntityContract.label + "."
 
@@ -59,11 +64,23 @@ final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
     /// the web resolves a root-scoped condition against its `rootData`.
     private let withRootData = SkeletonReachabilityContext(root: true)
 
+    /// The picker keys: each picker names one, and it is a set key of the
+    /// cell's (choosing a template, a role, a cohort).
+    private var pickerActions: [String: String] {
+        [
+            "group.state.selectedTemplate": action(GroupEntityContract.agreementTemplateSet),
+            "group.state.newRole.selectedRole": action(GroupEntityContract.newRoleRoleSet),
+            "group.state.newRole.selectedCohort": action(GroupEntityContract.newRoleCohortSet),
+        ]
+    }
+
     func testEveryActionThePurposeNamesIsOnAGroupSurface() throws {
         let owner = SkeletonReachabilityAudit.reachableActionKeypaths(try skeleton(.owner), context: withRootData)
         let newRole = SkeletonReachabilityAudit.reachableActionKeypaths(try skeleton(.newRole), context: withRootData)
-        XCTAssertEqual(owner, ownerActions, "the owner surface")
-        XCTAssertEqual(newRole, newRoleActions, "«Gi rolle»")
+        XCTAssertEqual(owner, ownerActions.union([action(GroupEntityContract.agreementTemplateSet)]), "the owner surface")
+        XCTAssertEqual(newRole, newRoleActions.union([
+            action(GroupEntityContract.newRoleRoleSet), action(GroupEntityContract.newRoleCohortSet),
+        ]), "«Gi rolle»")
         for found in owner.union(newRole).sorted() {
             XCTAssertTrue(found.hasPrefix(prefix), "\(found) is not read through the group label")
             XCTAssertTrue(GroupEntityContract.writeKeys.contains(String(found.dropFirst(prefix.count))),
@@ -75,34 +92,34 @@ final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
         let surface = try skeleton(.newRole)
         let findings = SkeletonReachabilityAudit.audit(surface, requiredActionKeypaths: newRoleActions)
         XCTAssertEqual(findings, [], "«Gi rolle»")
-        XCTAssertEqual(SkeletonReachabilityAudit.reachableActionKeypaths(surface), newRoleActions)
+        XCTAssertEqual(SkeletonReachabilityAudit.reachableActionKeypaths(surface), newRoleActions.union([
+            action(GroupEntityContract.newRoleRoleSet), action(GroupEntityContract.newRoleCohortSet),
+        ]))
     }
 
-    /// Found 2026-12-04, pinned until the owner decides: the section «Venter
-    /// på godkjenning» is shown only when `group.state.hasProposals` is true,
-    /// a condition at root scope. A renderer that passes no root value
-    /// (CellApple's `SkeletonView`, which Binding uses; `PortholeViewModel`
-    /// never sets `skeletonRootData`) can never show it, so approve and
-    /// reject are lost there. Changing the approved skeleton is a G1-GUI
-    /// change. When it is changed, this test fails: replace it with
-    /// `audit(...) == []` for the owner surface.
-    func testTheOwnerSurfaceHidesOnlyThePendingProposalsWithoutRootData() throws {
+    /// Was found 2026-12-04: «Venter på godkjenning» was shown only when
+    /// `group.state.hasProposals` was true at root scope, so a renderer that
+    /// passes no root value (CellApple's `SkeletonView`, which Binding uses)
+    /// never showed approve and reject. Now every pending proposal is a card
+    /// in the list, the heading is in the first card (`first`, an item
+    /// condition), and nothing on the surface waits for root data.
+    func testTheOwnerSurfaceHidesNoWayInWithoutRootData() throws {
         let surface = try skeleton(.owner)
         let findings = SkeletonReachabilityAudit.audit(surface, requiredActionKeypaths: ownerActions)
-        let hidden = findings.filter { $0.kind == .unreachableAtRootScope }
-        XCTAssertEqual(hidden.count, 1, "\(findings)")
-        XCTAssertTrue(hidden.first?.detail.contains("group.state.hasProposals") == true, "\(findings)")
-        XCTAssertEqual(Set(hidden.first?.lostActionKeypaths ?? []),
-                       Set([GroupEntityContract.proposalApprove, GroupEntityContract.proposalReject].map(action)))
-        XCTAssertEqual(
-            Set(findings.filter { $0.kind == .missingRequiredAction }.flatMap(\.lostActionKeypaths)),
-            Set([GroupEntityContract.proposalApprove, GroupEntityContract.proposalReject].map(action))
-        )
-        XCTAssertEqual(findings.count, 3, "one hidden section and the two actions it takes with it: \(findings)")
+        XCTAssertEqual(findings, [])
         XCTAssertEqual(
             SkeletonReachabilityAudit.reachableActionKeypaths(surface),
-            ownerActions.subtracting([GroupEntityContract.proposalApprove, GroupEntityContract.proposalReject].map(action))
-        )
+            ownerActions.union([action(GroupEntityContract.agreementTemplateSet)]))
+        // No condition on the surface is at root scope.
+        let data = try GroupSurfaceConfiguration.skeletonData(.owner, for: try definition())
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(text.contains("\"scope\": \"root\""), "a condition reads root data")
+        XCTAssertFalse(text.contains("group.state.hasProposals"))
+        // The heading is in the first card only.
+        let heading = SkeletonVisibilityRule(when: SkeletonCondition(scope: .item, keypath: "first", equals: .bool(true)))
+        XCTAssertTrue(text.contains("\"keypath\": \"first\""))
+        XCTAssertTrue(heading.isVisible(item: .object(["first": .bool(true)])))
+        XCTAssertFalse(heading.isVisible(item: .object(["first": .bool(false)])))
     }
 
     func testTheOwnerSurfaceHidesNoWayInWhereTheRendererHasRootData() throws {
@@ -111,27 +128,64 @@ final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
         XCTAssertEqual(findings, [])
     }
 
-    /// Found 2026-12-04, pinned until the owner decides: the pickers for
-    /// role, cohort and agreement template carry only `selectionStateKeypath`
-    /// (a `state.…` key, which the cell does not take a set on) and no
-    /// `selectionActionKeypath`, so the set keys the cell offers for them are
-    /// on no surface. `GroupEntityCellSurfaceTests` already says the
-    /// approved skeletons name no key to set for a picker.
-    func testThePickersReachNoSetKeyOfTheCell() throws {
-        let pickerKeys = Set([
-            GroupEntityContract.newRoleRoleSet, GroupEntityContract.newRoleCohortSet,
-            GroupEntityContract.agreementTemplateSet,
-        ].map(action))
+    /// Was found 2026-12-04: the pickers carried only `selectionStateKeypath`
+    /// (a `state.…` key, which the cell takes no set on), so a choice reached
+    /// no key of the cell. Each now names the cell's set key for it
+    /// (`selectionActionKeypath`), reachable without root data, and sends
+    /// the chosen item's id, which the key takes bare.
+    func testEveryPickerSetsItsChoiceThroughAKeyOfTheCell() throws {
+        var found: [String: String] = [:]
         for surface in GroupSurface.allCases {
-            let reachable = SkeletonReachabilityAudit.reachableActionKeypaths(try skeleton(surface), context: withRootData)
-            XCTAssertTrue(reachable.isDisjoint(with: pickerKeys), "\(surface): \(reachable.intersection(pickerKeys))")
+            let data = try GroupSurfaceConfiguration.skeletonData(surface, for: try definition())
+            var here: [String: String] = [:]
+            collectPickers(try JSONSerialization.jsonObject(with: data), into: &here)
+            let reachable = SkeletonReachabilityAudit.reachableActionKeypaths(try skeleton(surface))
+            for picker in here.values {
+                XCTAssertTrue(reachable.contains(picker), "\(surface): \(picker) is not reachable without root data")
+            }
+            found.merge(here) { first, _ in first }
         }
-        for key in [
-            GroupEntityContract.newRoleRoleSet, GroupEntityContract.newRoleCohortSet,
-            GroupEntityContract.agreementTemplateSet,
-        ] {
-            XCTAssertTrue(GroupEntityContract.writeKeys.contains(key), "\(key) is still a key the cell answers")
+        XCTAssertEqual(found, pickerActions)
+        for key in pickerActions.values {
+            XCTAssertTrue(GroupEntityContract.writeKeys.contains(String(key.dropFirst(prefix.count))), key)
         }
+    }
+
+    /// The picker's state keypath and action keypath, with item-id payload.
+    private func collectPickers(_ node: Any, into found: inout [String: String]) {
+        if let list = node as? [Any] {
+            list.forEach { collectPickers($0, into: &found) }
+            return
+        }
+        guard let object = node as? [String: Any] else { return }
+        if let picker = object["Picker"] as? [String: Any] {
+            XCTAssertEqual(picker["selectionPayloadMode"] as? String, "item_id")
+            if let state = picker["selectionStateKeypath"] as? String {
+                found[state] = picker["selectionActionKeypath"] as? String ?? "none"
+            }
+        }
+        object.values.forEach { collectPickers($0, into: &found) }
+    }
+
+    /// Kjetil 2026-12-05: a time in the journal does not wrap onto two
+    /// lines, and the text beside it starts at the same place in every row.
+    /// Existing modifiers only: a fixed width (a fixed width does not shrink
+    /// in a row) and one line.
+    func testTheJournalTimeHasAFixedColumnAndOneLine() throws {
+        let data = try GroupSurfaceConfiguration.skeletonData(.owner, for: try definition())
+        var times: [[String: Any]] = []
+        func walk(_ node: Any) {
+            if let list = node as? [Any] { list.forEach(walk); return }
+            guard let object = node as? [String: Any] else { return }
+            if let text = object["Text"] as? [String: Any], text["keypath"] as? String == "when" {
+                times.append(text["modifiers"] as? [String: Any] ?? [:])
+            }
+            object.values.forEach(walk)
+        }
+        walk(try JSONSerialization.jsonObject(with: data))
+        XCTAssertEqual(times.count, 1)
+        XCTAssertEqual(times.first?["width"] as? Double, 84)
+        XCTAssertEqual(times.first?["lineLimit"] as? Int, 1)
     }
 
     /// The moderators' actions (`membership.admit`, `membership.revoke` and
@@ -152,5 +206,53 @@ final class GroupSurfaceReachabilityTests: GroupEntityPureTestCase {
             }
         }
         XCTAssertEqual(GroupSurface.allCases, [.owner, .newRole], "a new surface must be audited here")
+    }
+
+    /// «Mine roller» (approved `min-rolle.v2.json`) reads the membership
+    /// cell by the label `myRole` (`GroupSurfaceConfiguration.myRoleReference`)
+    /// and nothing else, and offers no action. «Brukes av: …» is shown only
+    /// for a row that carries `usedBy`: no source knows which cells use a
+    /// role, so the membership cell's `state` carries none and the line is
+    /// not shown (Kjetil 2026-12-05). Its section «Rollen er trukket tilbake»
+    /// is gated on `myRole.state.hasRevoked` at root scope: pinned as found
+    /// (no action is lost; a renderer without root data does not show the
+    /// revoked note).
+    func testMineRollerReadsOnlyTheHoldersStateAndShowsUsedByOnlyWithData() throws {
+        let data = try Data(contentsOf: FixtureGroup.fixtureURL("min-rolle.v2.json"))
+        let element = try JSONDecoder().decode(SkeletonElement.self, from: data)
+        for context in [SkeletonReachabilityContext(), withRootData, .row] {
+            XCTAssertEqual(SkeletonReachabilityAudit.reachableActionKeypaths(element, context: context), [])
+        }
+        var reads = Set<String>()
+        var usedBy: [String: Any]?
+        func walk(_ node: Any, inRow: Bool) {
+            if let list = node as? [Any] { list.forEach { walk($0, inRow: inRow) }; return }
+            guard let object = node as? [String: Any] else { return }
+            if let text = object["Text"] as? [String: Any], let keypath = text["keypath"] as? String {
+                if inRow == false { reads.insert(keypath) }
+                if keypath == "usedBy" { usedBy = text["modifiers"] as? [String: Any] }
+            }
+            if let list = object["List"] as? [String: Any] {
+                if let keypath = list["keypath"] as? String { reads.insert(keypath) }
+                if let row = list["flowElementSkeleton"] { walk(row, inRow: true) }
+                return
+            }
+            for (key, value) in object where key != "visibility" { walk(value, inRow: inRow) }
+        }
+        walk(try JSONSerialization.jsonObject(with: data), inRow: false)
+        XCTAssertEqual(reads, ["myRole.state.roles", "myRole.state.revokedNote"])
+        XCTAssertTrue(reads.allSatisfy { $0.hasPrefix(GroupMembershipContract.holderLabel + "." + GroupMembershipContract.state + ".") })
+
+        let rule = try JSONDecoder().decode(
+            SkeletonVisibilityRule.self,
+            from: try JSONSerialization.data(withJSONObject: try XCTUnwrap(usedBy?["visibility"])))
+        XCTAssertFalse(rule.isVisible(item: .object(["title": .string("Forsker"), "status": .string("gyldig")])))
+        XCTAssertTrue(rule.isVisible(item: .object(["title": .string("Forsker"), "usedBy": .string("Brukes av: X")])))
+
+        let findings = SkeletonReachabilityAudit.audit(element)
+        XCTAssertEqual(findings.map(\.kind), [.unreachableAtRootScope], "\(findings)")
+        XCTAssertTrue(findings.first?.detail.contains("myRole.state.hasRevoked") == true, "\(findings)")
+        XCTAssertEqual(findings.first?.lostActionKeypaths, [])
+        XCTAssertEqual(SkeletonReachabilityAudit.audit(element, context: withRootData), [])
     }
 }

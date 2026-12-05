@@ -52,6 +52,38 @@ extension GroupEntityCell {
         return membershipMember(presented, view: view) != nil
     }
 
+    /// True when the group, ready, has issued a credential (revoked or not)
+    /// whose subject is `presented`'s key: a requester `credentials.mine`
+    /// answers with at least one credential. Asked only by the membership
+    /// cell the host recorded.
+    func holdsCredential(_ presented: IdentityPublicKeyDescriptor, caller: GroupMembershipCell) async -> Bool {
+        let view = await startedView()
+        guard let bound = view.bound, isRecordedMembershipCell(caller, bound),
+              phase(view) == .ready, let ledger = view.ledger,
+              let did = try? IdentityLinkProtocolService.identity(from: presented).did() else {
+            return false
+        }
+        return ledger.credentials.contains { credential in
+            if case .string(let subject)? = credential.credentialSubject["id"] { return subject == did }
+            return false
+        }
+    }
+
+    /// The holder's own roles, as `credentials.mine` gives them in its
+    /// `state`, for the membership cell the host recorded. Nothing else of
+    /// `credentials.mine` (the credentials themselves) is passed on.
+    func holderState(_ presented: IdentityPublicKeyDescriptor, caller: GroupMembershipCell) async throws -> ValueType {
+        let view = await startedView()
+        guard let bound = view.bound, isRecordedMembershipCell(caller, bound) else {
+            throw GroupMembershipCallDenied()
+        }
+        guard case .object(let mine) = try await credentialsMine(presented),
+              let state = mine[CredentialField.state] else {
+            throw GroupMembershipCallDenied()
+        }
+        return state
+    }
+
     /// Runs `body` inside the gate for a call the membership cell makes for
     /// `requester`. The binding, the caller and the requester are checked
     /// again here, against the vault as it is now. A mutation is refused
