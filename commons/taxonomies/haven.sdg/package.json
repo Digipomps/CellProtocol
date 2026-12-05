@@ -21,6 +21,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.basic-living-conditions",
         "translation_layer": "meta-purpose",
         "translation_role": "outcome"
       }
@@ -41,6 +42,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.human-capability-and-equity",
         "translation_layer": "meta-purpose",
         "translation_role": "outcome"
       }
@@ -61,6 +63,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.regenerative-resource-stewardship",
         "translation_layer": "meta-purpose",
         "translation_role": "outcome"
       }
@@ -81,6 +84,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.resilient-communities-and-infrastructure",
         "translation_layer": "meta-purpose",
         "translation_role": "outcome"
       }
@@ -101,6 +105,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.just-coordination-and-partnership",
         "translation_layer": "meta-purpose",
         "translation_role": "enabling"
       }
@@ -121,6 +126,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.no-poverty",
         "sdg_goal": "1",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -142,6 +148,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.food-security-and-nutrition",
         "sdg_goal": "2",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -163,6 +170,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.health-and-wellbeing",
         "sdg_goal": "3",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -184,6 +192,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.quality-learning",
         "sdg_goal": "4",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -205,6 +214,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.gender-equity-and-agency",
         "sdg_goal": "5",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -230,6 +240,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.water-and-sanitation",
         "sdg_goal": "6",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -251,6 +262,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.clean-energy-transition",
         "sdg_goal": "7",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -272,6 +284,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.dignified-livelihoods",
         "sdg_goal": "8",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -293,6 +306,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.infrastructure-and-innovation",
         "sdg_goal": "9",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "enabling"
@@ -314,6 +328,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.reduced-inequality-and-inclusion",
         "sdg_goal": "10",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -335,6 +350,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.sustainable-settlements",
         "sdg_goal": "11",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -356,6 +372,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.responsible-production-and-consumption",
         "sdg_goal": "12",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -377,6 +394,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.climate-stability-and-adaptation",
         "sdg_goal": "13",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -398,6 +416,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.marine-ecosystems",
         "sdg_goal": "14",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -419,6 +438,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.terrestrial-ecosystems",
         "sdg_goal": "15",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "outcome"
@@ -440,6 +460,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.justice-and-accountable-institutions",
         "sdg_goal": "16",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "enabling"
@@ -461,6 +482,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.partnerships-and-capacity",
         "sdg_goal": "17",
         "translation_layer": "sdg-purpose-family",
         "translation_role": "enabling"
@@ -843,6 +865,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.climate.member-mobility-decarbonization",
         "sdg_goal": "13",
         "pilot_domain": "climate",
         "pilot_status": "seed",
@@ -873,6 +896,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.local-child-participation-and-belonging",
         "sdg_goal": "10",
         "pilot_domain": "local-child-participation",
         "pilot_status": "seed",
@@ -895,6 +919,7 @@
       ],
       "deprecated": false,
       "mappings": {
+        "purposeRef": "purpose://sdg.institutional-decision-transparency-and-remedy",
         "sdg_goal": "16",
         "pilot_domain": "institutional-accountability",
         "pilot_status": "seed",
