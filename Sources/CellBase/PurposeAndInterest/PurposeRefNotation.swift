@@ -104,7 +104,7 @@ public struct PurposeRefNotation {
             status = try c.decodeIfPresent(String.self, forKey: .status)
             title = try c.decodeIfPresent(String.self, forKey: .title)
             summary = try c.decodeIfPresent(String.self, forKey: .summary)
-            hasGoal = c.contains(.goal) && (try c.decodeNil(forKey: .goal)) == false
+            hasGoal = try c.contains(.goal) && !c.decodeNil(forKey: .goal)
             aliases = (try c.decodeIfPresent(Hints.self, forKey: .matchingHints))?.aliases ?? []
             formerRefs = try c.decodeIfPresent([String].self, forKey: .formerRefs) ?? []
             replacedBy = try c.decodeIfPresent(String.self, forKey: .replacedBy)
