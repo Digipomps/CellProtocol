@@ -1,5 +1,6 @@
 {
   "schema": "haven.purpose-notation.v1",
+  "documentStatus": "v1",
   "status": {
     "values": [
       "candidate",
@@ -22,7 +23,7 @@
     ],
     "approval": "Bare eierens ord flytter en node fra candidate. Et formål snevrer bare inn en rett, gir aldri en."
   },
-  "decidedBy": "Kjetil 2026-12-04: «Vi skal ha en skrivemåte. Formål handler mye om normalisering.» Innhold i denne fila er utkast til G1 i Deliverables/PDD_formaal-skrivemaate_2026-12-04.",
+  "decidedBy": "Kjetil 2026-12-04: «Vi skal ha en skrivemåte. Formål handler mye om normalisering.» G1 godkjent 2026-12-04, G2 2026-12-05 (Deliverables/PDD_formaal-skrivemaate_2026-12-04).",
   "spec": "Deliverables/PDD_formaal-skrivemaate_2026-12-04/FORMAALSSPEC.md",
   "registry": {
     "canonical": "Book/haven_purpose_knowledge_base_v0.json",
@@ -197,5 +198,10 @@
         "to": "retired + replacedBy; ref-en føres i formerRefs på noden som blir stående"
       }
     ]
+  },
+  "implementations": {
+    "python": "Tools/PurposePackages/purpose_notation.py",
+    "swift": "CellProtocol Sources/CellBase/PurposeAndInterest/PurposeRefNotation.swift (PurposeRefNotationTests)",
+    "fixtures": "Book/haven_purpose_notation_v1.fixtures.json"
   }
 }
