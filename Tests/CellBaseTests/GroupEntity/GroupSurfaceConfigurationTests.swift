@@ -23,7 +23,14 @@ import XCTest
 //   a date typed as the hint shows is taken
 //                                          testDateHintIsADateTheGroupTakes
 final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
-    private let approvedFiles: [GroupSurface: String] = [.owner: "gruppe.v2.json", .newRole: "gi-rolle.v2.json"]
+    private let approvedFiles: [GroupSurface: String] = [
+        .owner: "gruppe.v2.json", .newRole: "gi-rolle.v2.json", .myRoles: "min-rolle.v2.json",
+    ]
+
+    /// The endpoint `surface` of the group `names` names reads.
+    private func endpoint(_ surface: GroupSurface, _ names: GroupNames) -> String {
+        surface == .myRoles ? names.membershipEndpoint : names.groupEndpoint
+    }
 
     private func fixtureDefinition() throws -> GroupDefinition {
         try GroupDefinition.decode(try Data(contentsOf: FixtureGroup.fixtureURL("group-definition.informasjonssystemer.json")))
@@ -136,10 +143,11 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
         let definition = try fixtureDefinition()
         for surface in GroupSurface.allCases {
             let configuration = try GroupSurfaceConfiguration.make(surface, for: definition)
-            XCTAssertEqual(configuration.cellReferences?.map(\.endpoint), [FixtureGroup.endpoint])
-            XCTAssertEqual(configuration.cellReferences?.map(\.label), [GroupEntityContract.label])
-            XCTAssertEqual(configuration.cellReferences?.map(\.subscribeFeed), [true])
-            XCTAssertNil(configuration.discovery, "an owner surface is not one anybody finds")
+            XCTAssertEqual(configuration.cellReferences?.map(\.endpoint), [endpoint(surface, definition.names)])
+            XCTAssertEqual(configuration.cellReferences?.map(\.label), [surface.referenceLabel])
+            // The membership cell has no flow: «Mine roller» does not subscribe.
+            XCTAssertEqual(configuration.cellReferences?.map(\.subscribeFeed), [surface != .myRoles])
+            XCTAssertNil(configuration.discovery, "a group surface is not one anybody finds")
 
             // The skeleton the configuration carries says what the approved
             // file says, also after a round trip through the type. The type
@@ -148,7 +156,7 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
             XCTAssertEqual(try carried(configuration), try json(try approved(surface)), "\(surface)")
             let again = try JSONDecoder().decode(CellConfiguration.self, from: try JSONEncoder().encode(configuration))
             XCTAssertEqual(try carried(again), try json(try approved(surface)))
-            XCTAssertEqual(again.cellReferences?.map(\.endpoint), [FixtureGroup.endpoint])
+            XCTAssertEqual(again.cellReferences?.map(\.endpoint), [endpoint(surface, definition.names)])
             let alone = try JSONEncoder().encode(GroupSurfaceConfiguration.skeleton(surface, for: definition))
             XCTAssertEqual(
                 try canonical(withoutPickerDefaults(try JSONSerialization.jsonObject(with: alone))),
@@ -157,6 +165,10 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
         }
         XCTAssertEqual(try GroupSurfaceConfiguration.make(.owner, for: definition).name, FixtureGroup.displayName)
         XCTAssertEqual(try GroupSurfaceConfiguration.make(.newRole, for: definition).name, "Gi rolle i Informasjonssystemer")
+        XCTAssertEqual(try GroupSurfaceConfiguration.make(.myRoles, for: definition).name, "Mine roller")
+        XCTAssertEqual(
+            try GroupSurfaceConfiguration.make(.myRoles, for: definition).cellReferences?.first?.endpoint,
+            GroupSurfaceConfiguration.myRoleReference(for: definition).endpoint)
     }
 
     // MARK: Many groups
@@ -172,8 +184,8 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
         for surface in GroupSurface.allCases {
             let configuration = try GroupSurfaceConfiguration.make(surface, for: other)
             XCTAssertEqual(configuration.cellReferences?.count, 1)
-            XCTAssertEqual(configuration.cellReferences?.first?.endpoint, other.names.groupEndpoint)
-            XCTAssertEqual(configuration.cellReferences?.first?.label, GroupEntityContract.label)
+            XCTAssertEqual(configuration.cellReferences?.first?.endpoint, endpoint(surface, other.names))
+            XCTAssertEqual(configuration.cellReferences?.first?.label, surface.referenceLabel)
             XCTAssertEqual(configuration.cellReferences?.first?.subscriptions.isEmpty, true)
             XCTAssertEqual(configuration.cellReferences?.first?.setKeysAndValues.isEmpty, true)
 
@@ -188,14 +200,15 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
             XCTAssertEqual(encoded.components(separatedBy: "cell:///").count - 1, 1, "\(surface): one cell reference, no other endpoint")
 
             // Every keypath the skeleton reads or calls goes through the
-            // label, and the label is bound to the group's own cell.
+            // label, and the label is bound to the group's own cell (its
+            // membership cell for «Mine roller»).
             let skeleton = withoutPickerDefaults(
                 try JSONSerialization.jsonObject(with: try JSONEncoder().encode(XCTUnwrap(configuration.skeleton)))
             )
             let paths = rootKeypaths(in: skeleton)
             XCTAssertFalse(paths.isEmpty)
             for path in paths {
-                XCTAssertTrue(path.hasPrefix(GroupEntityContract.label + "."), "\(surface): \(path) is not read through the group label")
+                XCTAssertTrue(path.hasPrefix(surface.referenceLabel + "."), "\(surface): \(path) is not read through its label")
             }
 
             // And it is the approved skeleton, with other words.
@@ -260,8 +273,9 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
         for surface in GroupSurface.allCases {
             let a = try GroupSurfaceConfiguration.make(surface, for: first)
             let b = try GroupSurfaceConfiguration.make(surface, for: second)
-            XCTAssertEqual(a.cellReferences?.map(\.endpoint), ["cell:///Group-first-group"])
-            XCTAssertEqual(b.cellReferences?.map(\.endpoint), ["cell:///Group-second-group"])
+            XCTAssertEqual(a.cellReferences?.map(\.endpoint), [endpoint(surface, first.names)])
+            XCTAssertEqual(b.cellReferences?.map(\.endpoint), [endpoint(surface, second.names)])
+            XCTAssertEqual(first.names.groupEndpoint, "cell:///Group-first-group")
             // The same words for both, but for the group's own name.
             let aData = try GroupSurfaceConfiguration.skeletonData(surface, for: first)
             let bData = try GroupSurfaceConfiguration.skeletonData(surface, for: second)
@@ -280,7 +294,7 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
     func testEveryTextCodeIsShownOnceOnItsSurface() throws {
         let surfaceCodes = GroupMessageCode.allCases.filter { $0.surface != nil }
         XCTAssertEqual(GroupSurface.allCases.flatMap(\.codes), surfaceCodes)
-        XCTAssertEqual(surfaceCodes.count, 28)
+        XCTAssertEqual(surfaceCodes.count, 31)
         for surface in GroupSurface.allCases {
             XCTAssertEqual(surface.titleCode.surface, surface)
             let template = GroupSurfaceConfiguration.template(of: surface)
@@ -304,7 +318,7 @@ final class GroupSurfaceConfigurationTests: GroupEntityPureTestCase {
             XCTAssertTrue(code.requiredPlaceholders.isEmpty, code.rawValue)
             XCTAssertFalse(code.isDatePattern || code.isSeparator, code.rawValue)
         }
-        // The fixture group's definition words every code of both surfaces.
+        // The fixture group's definition words every code of every surface.
         XCTAssertTrue(Set(surfaceCodes).isSubset(of: Set(try fixtureDefinition().messages.sentences.keys)))
     }
 

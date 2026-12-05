@@ -28,12 +28,17 @@ public enum GroupSurfaceError: Error, Equatable, Sendable {
     }
 }
 
-/// The two approved owner surfaces of a group.
+/// The approved surfaces of a group: two for its owners, read through the
+/// group cell, and one for a holder of its roles, read through its
+/// membership cell.
 public enum GroupSurface: String, CaseIterable, Sendable {
     /// Proposals, owners, agreement, roles and journal.
     case owner
     /// Giving one role.
     case newRole = "new-role"
+    /// «Mine roller»: the holder's own roles from this group, and the
+    /// revocation note. No action.
+    case myRoles = "my-roles"
 
     /// The codes this surface shows, each exactly once.
     public var codes: [GroupMessageCode] {
@@ -45,18 +50,31 @@ public enum GroupSurface: String, CaseIterable, Sendable {
         switch self {
         case .owner: return .ownerTitle
         case .newRole: return .newRoleTitle
+        case .myRoles: return .myRolesTitle
+        }
+    }
+
+    /// The label the surface reads its one cell by: `group` (the group
+    /// cell) for the owners' surfaces, `myRole` (the membership cell) for
+    /// the holder's.
+    public var referenceLabel: String {
+        switch self {
+        case .owner, .newRole: return GroupEntityContract.label
+        case .myRoles: return GroupMembershipContract.holderLabel
         }
     }
 }
 
-/// Builds the approved owner surface for any group: the same skeleton for
-/// every group, bound with the reference label `group` to that group's own
-/// cell and to no other, in the words that group's definition declares.
+/// Builds the approved surfaces for any group: the same skeleton for every
+/// group, bound to that group's own cell and to no other (label `group` to
+/// the group cell for the owners' surfaces, label `myRole` to the
+/// membership cell for «Mine roller»), in the words that group's
+/// definition declares.
 ///
 /// There is one way in, the definition: the cell a surface signs through, the
 /// name it shows and the words around it cannot come from two groups.
 public enum GroupSurfaceConfiguration {
-    /// The label the skeleton reads the group cell by.
+    /// The label the owners' skeletons read the group cell by.
     public static let referenceLabel = GroupEntityContract.label
 
     /// The skeleton of `surface` for the group `definition` declares, as
@@ -73,9 +91,10 @@ public enum GroupSurfaceConfiguration {
     }
 
     /// The configuration of `surface` for the group `definition` declares:
-    /// its skeleton, and one reference, to the group cell, with label
-    /// `group`. The vault is not referenced; the owners reach it through the
-    /// group.
+    /// its skeleton, and one reference: to the group cell, with label
+    /// `group`, for the owners' surfaces; to the membership cell, with label
+    /// `myRole` (`myRoleReference`), for «Mine roller». The vault is not
+    /// referenced; the owners reach it through the group.
     public static func make(_ surface: GroupSurface, for definition: GroupDefinition) throws -> CellConfiguration {
         try make(surface, names: definition.names, displayName: definition.displayName, messages: definition.messages)
     }
@@ -84,16 +103,30 @@ public enum GroupSurfaceConfiguration {
     /// `min-rolle.v2.json`) reads its data by: label `myRole`, to the
     /// group's membership cell, whose `state` answers the requester's own
     /// roles under an Agreement with that cell (a holder of a credential
-    /// the group issued to the requester's key). The skeleton reads
-    /// `myRole.state.roles`, `myRole.state.hasRevoked` and
-    /// `myRole.state.revokedNote`. The cell has no flow, so the reference
-    /// does not subscribe.
+    /// the group issued to the requester's key). The skeleton
+    /// (`GroupSurface.myRoles`, built by `make(.myRoles, for:)`) reads
+    /// `myRole.state.roles` and `myRole.state.revokedNotes`. The cell has
+    /// no flow, so the reference does not subscribe.
     public static func myRoleReference(for definition: GroupDefinition) -> CellReference {
+        myRoleReference(names: definition.names)
+    }
+
+    static func myRoleReference(names: GroupNames) -> CellReference {
         CellReference(
-            endpoint: definition.names.membershipEndpoint,
+            endpoint: names.membershipEndpoint,
             subscribeFeed: false,
             label: GroupMembershipContract.holderLabel
         )
+    }
+
+    /// The one reference `surface` reads its data by.
+    static func reference(_ surface: GroupSurface, names: GroupNames) -> CellReference {
+        switch surface {
+        case .owner, .newRole:
+            return CellReference(endpoint: names.groupEndpoint, subscribeFeed: true, label: referenceLabel)
+        case .myRoles:
+            return myRoleReference(names: names)
+        }
     }
 
     static func skeletonData(_ surface: GroupSurface, displayName: String, messages: GroupMessageTable) throws -> Data {
@@ -133,7 +166,7 @@ public enum GroupSurfaceConfiguration {
         let skeleton = try skeleton(surface, displayName: displayName, messages: messages)
         var configuration = CellConfiguration(
             name: text(surface.titleCode, displayName: displayName, messages: messages),
-            cellReferences: [CellReference(endpoint: names.groupEndpoint, subscribeFeed: true, label: referenceLabel)]
+            cellReferences: [reference(surface, names: names)]
         )
         configuration.skeleton = skeleton
         return configuration
@@ -184,6 +217,7 @@ public enum GroupSurfaceConfiguration {
         switch surface {
         case .owner: return ownerTemplate
         case .newRole: return newRoleTemplate
+        case .myRoles: return myRolesTemplate
         }
     }
 
@@ -980,6 +1014,191 @@ public enum GroupSurfaceConfiguration {
             "borderWidth": 1,
             "borderColor": "#E2E8F0",
             "maxWidthInfinity": true
+          }
+        }
+      }
+    ]
+  }
+}
+"""#
+
+    /// «Mine roller» (approved `min-rolle.v2.json`). The revocation note is
+    /// a list of at most one row (`myRole.state.revokedNotes`), so a
+    /// renderer without root data shows it too: nothing here is gated on
+    /// root data. «Brukes av» is shown only for a row that has `usedBy`.
+    static let myRolesTemplate = #"""
+{
+  "VStack": {
+    "spacing": 14,
+    "elements": [
+      {
+        "VStack": {
+          "spacing": 10,
+          "elements": [
+            {
+              "Text": {
+                "text": "{{my-roles.title}}",
+                "modifiers": {
+                  "foregroundColor": "#172033",
+                  "fontStyle": "title2",
+                  "fontWeight": "700"
+                }
+              }
+            },
+            {
+              "Text": {
+                "text": "{{my-roles.about}}",
+                "modifiers": {
+                  "foregroundColor": "#556273",
+                  "fontSize": 14
+                }
+              }
+            }
+          ],
+          "modifiers": {
+            "padding": 16,
+            "background": "#FFFFFF",
+            "cornerRadius": 12,
+            "borderWidth": 1,
+            "borderColor": "#E2E8F0",
+            "maxWidthInfinity": true
+          }
+        }
+      },
+      {
+        "VStack": {
+          "spacing": 10,
+          "elements": [
+            {
+              "List": {
+                "elements": [],
+                "keypath": "myRole.state.roles",
+                "selectionMode": "none",
+                "modifiers": {
+                  "itemSpacing": 8
+                },
+                "flowElementSkeleton": {
+                  "VStack": {
+                    "spacing": 2,
+                    "elements": [
+                      {
+                        "HStack": {
+                          "spacing": 8,
+                          "elements": [
+                            {
+                              "Text": {
+                                "keypath": "title",
+                                "modifiers": {
+                                  "foregroundColor": "#172033",
+                                  "fontWeight": "700"
+                                }
+                              }
+                            },
+                            {
+                              "Spacer": {}
+                            },
+                            {
+                              "Text": {
+                                "keypath": "status",
+                                "modifiers": {
+                                  "foregroundColor": "#0F766E",
+                                  "fontSize": 13
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "Text": {
+                          "keypath": "issuer",
+                          "modifiers": {
+                            "foregroundColor": "#556273",
+                            "fontSize": 13
+                          }
+                        }
+                      },
+                      {
+                        "Text": {
+                          "keypath": "validity",
+                          "modifiers": {
+                            "foregroundColor": "#556273",
+                            "fontSize": 13
+                          }
+                        }
+                      },
+                      {
+                        "Text": {
+                          "keypath": "usedBy",
+                          "modifiers": {
+                            "foregroundColor": "#172033",
+                            "fontSize": 13,
+                            "visibility": {
+                              "when": {
+                                "exists": true,
+                                "keypath": "usedBy",
+                                "scope": "item"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "modifiers": {
+            "padding": 16,
+            "background": "#FFFFFF",
+            "cornerRadius": 12,
+            "borderWidth": 1,
+            "borderColor": "#E2E8F0",
+            "maxWidthInfinity": true
+          }
+        }
+      },
+      {
+        "List": {
+          "elements": [],
+          "keypath": "myRole.state.revokedNotes",
+          "selectionMode": "none",
+          "modifiers": {
+            "itemSpacing": 14
+          },
+          "flowElementSkeleton": {
+            "VStack": {
+              "spacing": 10,
+              "elements": [
+                {
+                  "Text": {
+                    "text": "{{my-roles.revoked.heading}}",
+                    "modifiers": {
+                      "foregroundColor": "#B91C1C",
+                      "fontStyle": "headline"
+                    }
+                  }
+                },
+                {
+                  "Text": {
+                    "keypath": "note",
+                    "modifiers": {
+                      "foregroundColor": "#172033",
+                      "fontSize": 14
+                    }
+                  }
+                }
+              ],
+              "modifiers": {
+                "padding": 16,
+                "background": "#FFFFFF",
+                "cornerRadius": 12,
+                "borderWidth": 1,
+                "borderColor": "#FCA5A5",
+                "maxWidthInfinity": true
+              }
+            }
           }
         }
       }

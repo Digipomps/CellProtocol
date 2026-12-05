@@ -24,9 +24,12 @@ fixture.
   them, byte for byte.
 - `min-rolle.v2.json`: the approved holder surface «Mine roller» (PDD
   `skeleton/min-rolle.v2.json`), with «Brukes av» shown only for a row that
-  has `usedBy` (2026-12-05). It reads the membership cell by the label
-  `myRole` (`GroupSurfaceConfiguration.myRoleReference`); CellBase does not
-  build it from a definition.
+  has `usedBy` (2026-12-05), and the revocation note as the one row of
+  `myRole.state.revokedNotes`, so no condition reads root data. It reads the
+  membership cell by the label `myRole` (`GroupSurfaceConfiguration.myRoleReference`).
+  `GroupSurfaceConfiguration.make(.myRoles, for:)` builds it from the
+  fixture definition, byte for byte (surface `my-roles`, codes
+  `my-roles.*`).
 - `group-state.genesis.json`: `state` of a group right after genesis, as its
   one founder reads it. The seal hash and the founder's uuid are
   placeholders.

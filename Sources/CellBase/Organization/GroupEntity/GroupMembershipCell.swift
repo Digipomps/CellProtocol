@@ -44,7 +44,8 @@ import OpenCombine
 // holds no state and is in no ledger. A surface for moderators is new
 // appearance and is not built before its image is approved (G1-GUI). The
 // holder's «Mine roller» is approved (G1-GUI, `min-rolle.v2.json`) and reads
-// `state` by the label `myRole` (`GroupSurfaceConfiguration.myRoleReference`).
+// `state` by the label `myRole`: `GroupSurfaceConfiguration.make(.myRoles,
+// for:)` builds it, bound by `myRoleReference`.
 
 public final class GroupMembershipCell: GeneralCell {
     /// The template's only condition: the cell's own answer to "is this
@@ -354,7 +355,7 @@ public final class GroupMembershipCell: GeneralCell {
         typealias Field = GroupEntityCell.ProposalField
         return ExploreContract.objectSchema(properties: GroupEntitySchema.object {
             $0[Field.subject] = ExploreContract.schema(type: "object", description: "The new member's public descriptor.")
-            $0[Field.recipient] = ExploreContract.schema(type: "string", description: "An invitation code or identity id, instead of subject.")
+            $0[Field.recipient] = ExploreContract.schema(type: "string", description: "An identity id, instead of subject.")
             $0[Field.validUntil] = ExploreContract.schema(type: "string", description: "ISO 8601, or a date in the group's own pattern.")
             $0[GroupEntityCell.purposeField] = ExploreContract.schema(type: "string", description: "Optional. One of the group's purposes.")
         }, requiredKeys: [Field.validUntil])

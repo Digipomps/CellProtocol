@@ -905,10 +905,13 @@ extension GroupEntityCell {
         ExploreContract.objectSchema(properties: GroupEntitySchema.object {
             $0["hasRevoked"] = ExploreContract.schema(type: "bool")
             $0["revokedNote"] = ExploreContract.schema(type: "string")
+            $0["revokedNotes"] = ExploreContract.schema(
+                type: "list",
+                description: "revokedNote as a list of at most one row (note), empty when nothing is revoked: what the holder's surface lists, so a renderer without root data shows it too.")
             $0["roles"] = ExploreContract.schema(
                 type: "list",
                 description: "Oldest first: id, title, status, issuer, validity (each with its code) and revoked.")
-        }, requiredKeys: ["hasRevoked", "revokedNote", "roles"])
+        }, requiredKeys: ["hasRevoked", "revokedNote", "revokedNotes", "roles"])
     }
 
     static var credentialsMineSchema: ValueType {
@@ -1054,6 +1057,9 @@ extension GroupEntityCell {
             $0["hasRevoked"] = .bool(anyRevoked)
             $0["revokedNote"] = .string(note)
             $0["revokedNoteCode"] = noteCode.map { .string($0.rawValue) } ?? .null
+            // The note as a row: «Mine roller» lists it, so a renderer that
+            // has no root data shows it (no condition on root data).
+            $0["revokedNotes"] = .list(anyRevoked ? [.object(GroupEntitySchema.object { $0["note"] = .string(note) })] : [])
             $0["roles"] = .list(rows)
             $0[StateField.locale] = .string(locale)
             $0[StateField.labelGaps] = Self.gapsValue(gaps)
