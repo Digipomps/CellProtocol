@@ -1,0 +1,201 @@
+{
+  "schema": "haven.purpose-notation.v1",
+  "status": {
+    "values": [
+      "candidate",
+      "draft",
+      "active",
+      "retired"
+    ],
+    "meanings": {
+      "candidate": "foreslått, ikke godkjent; kan brukes i PDD og måling, ikke i kjøretidskontroll",
+      "draft": "godkjent som formål, ikke koblet i kjøretid",
+      "active": "godkjent og koblet i kjøretid",
+      "retired": "erstattet; replacedBy peker videre, og normaliseringen følger den"
+    },
+    "transitions": [
+      "candidate->draft",
+      "candidate->retired",
+      "draft->active",
+      "draft->retired",
+      "active->retired"
+    ],
+    "approval": "Bare eierens ord flytter en node fra candidate. Et formål snevrer bare inn en rett, gir aldri en."
+  },
+  "decidedBy": "Kjetil 2026-12-04: «Vi skal ha en skrivemåte. Formål handler mye om normalisering.» Innhold i denne fila er utkast til G1 i Deliverables/PDD_formaal-skrivemaate_2026-12-04.",
+  "spec": "Deliverables/PDD_formaal-skrivemaate_2026-12-04/FORMAALSSPEC.md",
+  "registry": {
+    "canonical": "Book/haven_purpose_knowledge_base_v0.json",
+    "nodeSchema": "Book/haven_purpose_composition_v0.schema.json#/$defs/node",
+    "rootRef": "purpose://root",
+    "note": "Ett register. Andre lister (CellScaffold PurposeDecomposition.swift, Palazzo-treet i kode, commons term_id) er kopier eller alias og skal peke hit."
+  },
+  "ref": {
+    "scheme": "purpose://",
+    "pattern": "^purpose://[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)*$",
+    "maxLength": 128,
+    "rules": [
+      "Ref-en er et navn, ikke en sti. Punktum grupperer navn, men verktøy skal aldri utlede forelder fra ref-en. Forelder står bare i parentRef.",
+      "Ref-en endres ikke når noden flyttes eller får ny status.",
+      "Ingen statusord i ref-en: ikke candidate., draft., active. eller lignende som første ledd.",
+      "Små bokstaver, tall og bindestrek i hvert ledd. Ingen skråstrek, understrek, kolon eller mellomrom.",
+      "Nye refs skal ikke gjenta forelderens navn som prefiks bare for å vise hierarki."
+    ],
+    "reservedFirstSegments": [
+      "candidate",
+      "draft",
+      "active",
+      "retired",
+      "unknown",
+      "local",
+      "tmp"
+    ],
+    "specialRefs": {
+      "purpose://root": "roten, «Alle mennesker er like mye verdt»",
+      "purpose://prompt.unknown": "ukjent formål; feiler lukket, gir aldri tilgang"
+    }
+  },
+  "fields": {
+    "purposeRef": "påkrevd; én ref etter ref.pattern",
+    "parentRef": "påkrevd for alle unntatt purpose://root; må finnes i registeret; eneste kilde til hierarki",
+    "scope": "påkrevd; én verdi fra scope.values",
+    "status": "påkrevd; én verdi fra status.values",
+    "title": "påkrevd; kort, i brukerens ord",
+    "summary": "påkrevd",
+    "goal": "påkrevd; {goalRef, outcome, successSignals[], verifier}",
+    "matchingHints": "påkrevd for status active, anbefalt ellers. {aliases[] hele uttrykk på nb og en; tokens[]; frames: {actions[] verb, objects[] substantiv}; questionWords[]; normalForm (én setning i normalform)}. Dette er uttrykkene matcheren leser.",
+    "formerRefs": "valgfri; refs noden hadde før. Normaliseringen slår opp her.",
+    "replacedBy": "påkrevd når status er retired",
+    "scopeName": "påkrevd når scope er service, domain, scaffold eller personal; én verdi fra scope.names[scope]",
+    "sameAs": "ikke et nodefelt. Et duplikat blir status retired med replacedBy, og den gjenværende noden får duplikatets ref i formerRefs."
+  },
+  "fieldNamesInOtherObjects": {
+    "purposeRef": "én formålsref (streng etter ref.pattern)",
+    "purposeRefs": "liste av formålsrefs",
+    "purposeText": "fritekst om formålet; aldri i purposeRef(s)",
+    "rule": "Et felt som heter purpose, purposeRef eller purposeRefs skal enten bære refs etter ref.pattern, eller døpes om. Fritekst går i purposeText. Typemerker og egnethetstagger får egne feltnavn."
+  },
+  "scope": {
+    "values": [
+      "commons",
+      "protocol",
+      "service",
+      "domain",
+      "scaffold",
+      "personal"
+    ],
+    "order": "bredest først; en node kan ikke ha bredere scope enn forelderen",
+    "meanings": {
+      "commons": "felles vokabular og prinsipper for alle (Book 23-roten, SDG, commons-taksonomien)",
+      "protocol": "det CellProtocol selv sørger for: avtaler, identitet, tilgang, data, bro",
+      "service": "en tjeneste flere scaffolds bruker: korrespondanse, Co-Pilot, arbeidsbenk, matching",
+      "domain": "ett bruksområde, navngitt i scopeName",
+      "scaffold": "én scaffolds egen drift",
+      "personal": "én persons eller én familie sitt eget formål"
+    },
+    "names": {
+      "service": [
+        "correspondence",
+        "copilot",
+        "gui",
+        "data"
+      ],
+      "domain": [
+        "palazzo",
+        "conference",
+        "publishing"
+      ],
+      "scaffold": [
+        "digipomps-workbench"
+      ],
+      "personal": [
+        "family-learning"
+      ]
+    },
+    "namesNote": "Utvides ved godkjenning, som formål. Felles behov (reservere, bestille, invitere, publisere, gi innsyn, foresattes godkjenning) er én node med bredere scope og domeneblader under.",
+    "legacyCodes": {
+      "_source": "scope-kodene Kjetil godkjente for 75 PDD-er 03.–04.12 (pdd-review.json)",
+      "prot": {
+        "scope": "protocol"
+      },
+      "korr": {
+        "scope": "service",
+        "scopeName": "correspondence"
+      },
+      "copilot": {
+        "scope": "service",
+        "scopeName": "copilot"
+      },
+      "gui": {
+        "scope": "service",
+        "scopeName": "gui"
+      },
+      "data": {
+        "scope": "service",
+        "scopeName": "data"
+      },
+      "benk": {
+        "scope": "scaffold",
+        "scopeName": "digipomps-workbench"
+      },
+      "palazzo": {
+        "scope": "domain",
+        "scopeName": "palazzo"
+      },
+      "konf": {
+        "scope": "domain",
+        "scopeName": "conference"
+      },
+      "publ": {
+        "scope": "domain",
+        "scopeName": "publishing"
+      },
+      "pers": {
+        "scope": "personal",
+        "scopeName": "family-learning"
+      }
+    }
+  },
+  "normalization": {
+    "description": "normalize(x) gir én kanonisk ref eller en feil. Den gjetter aldri.",
+    "steps": [
+      "Trim mellomrom og avsluttende tegnsetting.",
+      "Commons term_id (purpose.<navn>) slås opp i commons mappings.purposeRef.",
+      "Gammel form purpose://candidate.<rest> blir purpose://<rest>, og status candidate kommer fra registeret.",
+      "Refs med skråstrek eller store bokstaver avvises med forslag, de rettes ikke stille.",
+      "Ref som står i en nodes formerRefs blir nodens purposeRef.",
+      "Ref med status retired følger replacedBy til en ikke-retired node.",
+      "Ref som ikke finnes i registeret etter dette er ukjent og feiler lukket."
+    ],
+    "legacyForms": [
+      {
+        "form": "purpose://candidate.<rest>",
+        "to": "purpose://<rest>",
+        "status": "candidate",
+        "collisionRule": "Finnes purpose://<rest> fra før, får kandidaten et nytt navn ved G1, og den gamle står i formerRefs."
+      },
+      {
+        "form": "purpose.<navn> (commons term_id)",
+        "to": "mappings.purposeRef i commons-pakken",
+        "status": "fra registeret"
+      },
+      {
+        "form": "candidate.<rest> uten skjema",
+        "to": "purpose://<rest>",
+        "status": "candidate"
+      },
+      {
+        "form": "hints.aliases (runtime-taksonomien)",
+        "to": "matchingHints.aliases"
+      },
+      {
+        "form": "scope-kode (prot, korr, copilot, gui, data, benk, palazzo, konf, publ, pers)",
+        "to": "scope + scopeName etter scope.legacyCodes"
+      },
+      {
+        "form": "samme_som / duplikat",
+        "to": "retired + replacedBy; ref-en føres i formerRefs på noden som blir stående"
+      }
+    ]
+  }
+}
