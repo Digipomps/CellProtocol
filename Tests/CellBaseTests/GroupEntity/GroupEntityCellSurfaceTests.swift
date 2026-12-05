@@ -842,14 +842,14 @@ extension GroupEntityCellTests {
         XCTAssertEqual(saraSees["revokedNote"], .string(""))
         XCTAssertEqual(texts(saraSees["roles"], "title"), ["Forsker", "Student"])
         XCTAssertEqual(texts(saraSees["roles"], "status"), ["gyldig", "gyldig"])
-        XCTAssertEqual(texts(saraSees["roles"], "issuer"), Array(repeating: "Utstedt av Informasjonssystemer (Ifi, UiO), godkjent av Kjetil", count: 2))
+        XCTAssertEqual(texts(saraSees["roles"], "issuer"), Array(repeating: "Utstedt av Informasjonssystemer, godkjent av Kjetil", count: 2))
         XCTAssertEqual(texts(saraSees["roles"], "validity"), Array(repeating: "Kull MasterHAVEN26 · gyldig til 30.06.2027", count: 2))
         let revokedSees = try await mine(nameless)
         XCTAssertEqual(revokedSees["hasRevoked"], .bool(true))
         XCTAssertEqual(revokedSees["revokedNote"], .string(
             "Informasjonssystemer trakk rollen «Student» \(day(revokedAt, "dd.MM.yyyy")). Celler som krevde den, slipper deg ikke inn lenger. Spør en av eierne hvis dette er feil."))
         XCTAssertEqual(texts(revokedSees["roles"], "status"), ["trukket \(day(revokedAt, "dd.MM"))"])
-        XCTAssertEqual(texts(revokedSees["roles"], "issuer"), ["Utstedt av Informasjonssystemer (Ifi, UiO), trukket av Petter Nielsen"])
+        XCTAssertEqual(texts(revokedSees["roles"], "issuer"), ["Utstedt av Informasjonssystemer, trukket av Petter Nielsen"])
         XCTAssertEqual(texts(revokedSees["roles"], "validity"), ["Kull MasterHAVEN26 · var gyldig til 30.06.2027"])
         // Nobody else's role is in a holder's state.
         XCTAssertFalse(try canonicalJSON(ValueType.object(saraSees)).contains("Ola"))

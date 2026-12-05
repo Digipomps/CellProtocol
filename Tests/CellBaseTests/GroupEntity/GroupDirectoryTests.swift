@@ -140,7 +140,7 @@ final class GroupDirectoryTests: GroupDirectoryTestCase {
         }
         let awaited6 = await prepare(stage.definition.anchor.slug, "Something else")
         XCTAssertEqual(awaited6, "slug_taken")
-        let awaited7 = await prepare("other-group", "  INFORMASJONSSYSTEMER (Ifi,   UiO) ")
+        let awaited7 = await prepare("other-group", "  INFORMASJONSSYSTEMER  ")
         XCTAssertEqual(awaited7, "display_name_taken")
         let awaited8 = await prepare("g-made-here", "Made here")
         XCTAssertEqual(awaited8, "slug_reserved")

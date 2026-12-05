@@ -20,7 +20,7 @@ enum FixtureGroup {
     static let vaultEndpoint = "cell:///InformasjonssystemerVault"
     static let identityContext = "entity:ifi-informasjonssystemer"
     static let custodianContext = "entity:ifi-informasjonssystemer:custodian"
-    static let displayName = "Informasjonssystemer (Ifi, UiO)"
+    static let displayName = "Informasjonssystemer"
     static let credentialType = "InformasjonssystemerRoleCredential"
     static let purposePrefix = "purpose://candidate.informasjonssystemer-gruppeentitet."
     static let timeZoneID = "Europe/Oslo"

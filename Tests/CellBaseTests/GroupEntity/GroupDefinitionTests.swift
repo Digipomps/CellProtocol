@@ -861,9 +861,10 @@ final class GroupDefinitionTests: GroupEntityPureTestCase {
         // The same person may found both.
         XCTAssertNil(first.conflict(with: try other { $0.founders = first.founders }))
 
-        // Names a reader takes for the same: case, width and spacing folded.
+        // Names a reader takes for the same: case and width folded (spacing:
+        // GroupNamingTests).
         let lookalike = try await makeOtherDefinition(
-            slug: "third-group", displayName: "ＩＮＦＯＲＭＡＳＪＯＮＳＳＹＳＴＥＭＥＲ  (ifi,\u{00A0}uio)")
+            slug: "third-group", displayName: "ＩＮＦＯＲＭＡＳＪＯＮＳｓｙｓｔｅｍｅｒ")
         XCTAssertEqual(first.conflict(with: lookalike), .displayName)
         XCTAssertEqual(GroupDefinitionConflict.displayName.rawValue, "display_name_taken")
 

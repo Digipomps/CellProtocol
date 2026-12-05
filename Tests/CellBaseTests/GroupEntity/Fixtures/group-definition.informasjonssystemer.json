@@ -4,7 +4,7 @@
     "group": "InformasjonssystemerGroup",
     "vault": "InformasjonssystemerVault"
   },
-  "displayName": "Informasjonssystemer (Ifi, UiO)",
+  "displayName": "Informasjonssystemer",
   "credentialType": "InformasjonssystemerRoleCredential",
   "founders": [
     {
@@ -127,7 +127,7 @@
     "separator.details": " · ",
     "separator.names": ", ",
     "owner.title": "{group}",
-    "owner.about": "Forskningsgruppe ved Institutt for informatikk. Gruppa er ikke UiO og har ikke organisasjonsnummer.",
+    "owner.about": "Forskningsgruppe ved Institutt for informatikk (Ifi, UiO). Gruppa er ikke UiO og har ikke organisasjonsnummer.",
     "owner.pending.heading": "Venter på godkjenning",
     "owner.pending.approve": "Godkjenn med passkey",
     "owner.pending.reject": "Avvis",
