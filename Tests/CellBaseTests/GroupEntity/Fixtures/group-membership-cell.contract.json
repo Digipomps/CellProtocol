@@ -3,7 +3,7 @@
     "$purposePrefixaccess-in-agreement"
   ],
   "accessKinds": {
-    "agreement": "Requires a signed Agreement from the cell's template, and that the requester is, at every call, a member of the policy in force with a role a rule for membership.* names. The cell's own owner identity does not get in with owner proof. The signing rule in the vault decides whether the group acts.",
+    "agreement": "Requires a signed Agreement from the cell's template, whose one condition (admission.agreement) admits a moderator or a holder of a credential the group issued to the requester's key. Each key asks again at every call: the moderator keys (admit.propose, revoke.propose, proposal.*, proposals.mine) that the requester is a member of the policy in force with a role a rule for membership.* names (admission.admitted); state that the group issued a credential to the requester's key. The cell's own owner identity does not get in with owner proof. The signing rule in the vault decides whether the group acts.",
     "open": "Answered before an Agreement exists, after proof of key control."
   },
   "actionClasses": [
@@ -15,7 +15,7 @@
     "conditions": [
       {
         "expectedValue": true,
-        "keypath": "target.admission.admitted"
+        "keypath": "target.admission.agreement"
       }
     ],
     "grants": [
@@ -42,6 +42,10 @@
       {
         "keypath": "revoke.propose",
         "permission": "-w--"
+      },
+      {
+        "keypath": "state",
+        "permission": "r---"
       }
     ]
   },
@@ -72,18 +76,36 @@
       "returns": "bool"
     },
     {
+      "access": "open",
+      "keypath": "admission.agreement",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "bool"
+    },
+    {
       "access": "agreement",
       "keypath": "proposals.mine",
       "permissions": [
         "r---"
       ],
       "returns": "object"
+    },
+    {
+      "access": "agreement",
+      "keypath": "state",
+      "permissions": [
+        "r---"
+      ],
+      "returns": "object"
     }
   ],
+  "holderLabel": "myRole",
+  "holderLabelExample": "myRole.state.roles → GroupMembershipCell.get(\"state\") → the state of the group cell's credentials.mine",
   "lastVerifiedAgainstCode": "GroupMembershipCellContractFixtureTests.testContractFileMatchesTheCell",
   "referenceLabel": "membership",
   "referenceLabelExample": "membership.proposals.mine → GroupMembershipCell.get(\"proposals.mine\")",
-  "responsibility": "The cell a group's moderators admit and remove members through: proposals of membership.admit and membership.revoke, each decision with fresh authentication over a nonce, and the requester's own proposals that wait. It keeps nothing: the group cell keeps the proposals in the group's one log and the group's vault signs when the policy's rule is met. The group cell stays the owners' cell.",
+  "responsibility": "The cell a group's moderators admit and remove members through: proposals of membership.admit and membership.revoke, each decision with fresh authentication over a nonce, the requester's own proposals that wait, and the requester's own roles for «Mine roller». It keeps nothing: the group cell keeps the proposals in the group's one log and the group's vault signs when the policy's rule is met. The group cell stays the owners' cell.",
   "set": [
     {
       "access": "agreement",
@@ -131,6 +153,6 @@
       "returns": "object"
     }
   ],
-  "status": "Built in CellBase (CellProtocol). No surface uses it yet: a surface for moderators is new appearance and waits for its own image approval (G1-GUI). The cell's name, its owner and its purposes are group data: `$membershipCellName` is the group cell name of the group's definition followed by `-membership`, `$ownerContext` its owner identity context and `$purposePrefix` its purpose prefix.",
+  "status": "Built in CellBase (CellProtocol). The holder's surface «Mine roller» (approved, min-rolle.v2.json) reads state by the label myRole (GroupSurfaceConfiguration.myRoleReference). No surface for moderators uses it yet: a surface for moderators is new appearance and waits for its own image approval (G1-GUI). The cell's name, its owner and its purposes are group data: `$membershipCellName` is the group cell name of the group's definition followed by `-membership`, `$ownerContext` its owner identity context and `$purposePrefix` its purpose prefix.",
   "version": 1
 }

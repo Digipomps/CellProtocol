@@ -359,10 +359,16 @@ Sist kontrollert mot koden: 2026-12-04 (gren `claude/cellbase-group-entity`). Fo
   plassholder med fingeravtrykk av id-en, aldri id-en som navn. Språk per godkjenner er ikke laget.
 - **Medlemskapscellen.** Moderatorer tar opp og fjerner medlemmer i en egen celle per gruppe
   (`GroupMembershipCell`), med egen Agreement-mal. Nøklene er `admit.propose`, `revoke.propose`,
-  `proposal.challenge`, `proposal.approve`, `proposal.reject` og `proposals.mine`. Vilkåret slipper inn
-  et medlem av policyen som gjelder, med en rolle som en regel for `membership.*` nevner. Cellen holder
-  ingen egen tilstand; forslagene går til gruppecellen og gruppas hvelv. Gruppecellen er fortsatt bare
-  for eiere. Det finnes ingen flate for medlemskapscellen ennå (krever G1-GUI).
+  `proposal.challenge`, `proposal.approve`, `proposal.reject` og `proposals.mine`. Hver av dem spør ved
+  hvert kall om spørreren er et medlem av policyen som gjelder, med en rolle som en regel for
+  `membership.*` nevner (`admission.admitted`). Cellen holder ingen egen tilstand; forslagene går til
+  gruppecellen og gruppas hvelv. Gruppecellen er fortsatt bare for eiere. Det finnes ingen flate for
+  moderatorer ennå (krever G1-GUI).
+- **Mine roller.** En innehaver leser sine egne roller i samme celle: nøkkelen `state`, som er `state` fra
+  gruppecellens `credentials.mine` og ikke noe mer, lest av flaten «Mine roller» under etiketten `myRole`
+  (`GroupSurfaceConfiguration.myRoleReference`). Malens ene vilkår (`admission.agreement`) slipper inn en
+  moderator eller en som har et bevis gruppa har utstedt til nøkkelen sin; `state` spør igjen etter et
+  slikt bevis, så en moderator uten bevis leser ingenting, og en innehaver når ingen moderatornøkkel.
 - **Rollesjekk uten nettverk.** En rollesjekk leser bare nodens speil av statuslisten. Er speilet eldre
   enn 600 sekunder, er svaret `unknown`, ikke «ingen rolle». Gjennom TrustedIssuers heter grunnen
   `revocation_status_unknown`. En tjeneste med egne avslagskoder oversetter selv. Kvotetjenesten for

@@ -1,0 +1,10 @@
+{
+  "cell": "membership",
+  "key": "state",
+  "method": "get",
+  "requester": "researcher",
+  "payload": null,
+  "expect": "accepted",
+  "reasonCode": null,
+  "given": "ready"
+}

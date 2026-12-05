@@ -55,7 +55,7 @@ extension GroupEntityCellTests {
                 continue
             }
             if let text = value as? String {
-                if key == "targetKeypath" {
+                if key == "targetKeypath" || key == "selectionActionKeypath" {
                     actions.insert(text)
                 } else if ["keypath", "sourceKeypath", "selectionStateKeypath"].contains(key) {
                     reads.insert(text)
@@ -139,10 +139,12 @@ extension GroupEntityCellTests {
         XCTAssertEqual(perFile["gruppe.v2.json"], [
             "group.proposal.approve", "group.proposal.reject", "group.owner.propose",
             "group.agreement.propose", "group.role.revoke", "group.role.new",
+            "group.agreement.template.set",
         ])
         XCTAssertEqual(perFile["gi-rolle.v2.json"], [
             "group.newRole.recipient.set", "group.newRole.validUntil.set",
             "group.newRole.submit", "group.newRole.cancel",
+            "group.newRole.role.set", "group.newRole.cohort.set",
         ])
 
         let manifest = try await group.exploreManifest(requester: stage.cellOwner)
@@ -155,13 +157,15 @@ extension GroupEntityCellTests {
             XCTAssertTrue(granted.contains("-w--:\(key)"), "\(action): the owners' contract has no grant on \(key)")
             XCTAssertTrue(GroupEntityContract.writeKeys.contains(key), "\(action): \(key) is not in the contract")
         }
-        // A picker in the approved skeletons names no key to set. The keys
-        // WP11 adds for the three pickers are on the cell the same way.
+        // Each of the three pickers names the key that sets its choice
+        // (`selectionActionKeypath`, Kjetil 2026-12-05): checked above with
+        // the other actions, and here once more by name.
         for key in [
             GroupEntityContract.agreementTemplateSet,
             GroupEntityContract.newRoleRoleSet,
             GroupEntityContract.newRoleCohortSet,
         ] {
+            XCTAssertTrue(actions.contains(prefix + key), "no picker sets \(key)")
             XCTAssertTrue(operations.contains("set:\(key)"), "the cell has no set key \(key)")
             XCTAssertTrue(granted.contains("-w--:\(key)"), "the owners' contract has no grant on \(key)")
         }

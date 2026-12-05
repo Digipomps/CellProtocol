@@ -694,8 +694,13 @@ extension GroupEntityCell {
             // Said as the vault's summary, in the language it is shown in.
             let intro = GroupLabels.shipped.sentence(
                 "summary.intro", locale: bound.definition.displayLocale, gaps: &gaps)
+            let first = rows.isEmpty
             rows.append(.object(GroupEntitySchema.object {
                 $0["id"] = .string(proposal.proposalID)
+                // The owner surface heads the first card with «waiting for
+                // approval», read in the row, so a renderer without root
+                // data shows it and the approve and reject buttons.
+                $0["first"] = .bool(first)
                 $0["title"] = .string(messages.sentence(titleCode, titleValues))
                 $0["titleCode"] = .string(titleCode.rawValue)
                 $0["summary"] = .string(intro + " " + summary.display)
@@ -893,6 +898,18 @@ extension GroupEntityCell {
     }
 
     // MARK: credentials.mine
+
+    /// The `state` of `credentials.mine`, which the membership cell's
+    /// `state` answers too.
+    static var holderStateSchema: ValueType {
+        ExploreContract.objectSchema(properties: GroupEntitySchema.object {
+            $0["hasRevoked"] = ExploreContract.schema(type: "bool")
+            $0["revokedNote"] = ExploreContract.schema(type: "string")
+            $0["roles"] = ExploreContract.schema(
+                type: "list",
+                description: "Oldest first: id, title, status, issuer, validity (each with its code) and revoked.")
+        }, requiredKeys: ["hasRevoked", "revokedNote", "roles"])
+    }
 
     static var credentialsMineSchema: ValueType {
         ExploreContract.objectSchema(properties: GroupEntitySchema.object {

@@ -22,7 +22,7 @@
                 "elements": [
                   {
                     "Text": {
-                      "text": "Mottaker (invitasjonskode eller HAVEN-identitet)",
+                      "text": "Mottaker (HAVEN-identitet)",
                       "modifiers": {
                         "foregroundColor": "#556273",
                         "fontSize": 13
@@ -33,7 +33,7 @@
                     "TextField": {
                       "sourceKeypath": "group.state.newRole.recipient",
                       "targetKeypath": "group.newRole.recipient.set",
-                      "placeholder": "f.eks. K7QX-2M"
+                      "placeholder": "Identitetens id"
                     }
                   }
                 ]
@@ -66,6 +66,7 @@
                       "keypath": "group.state.newRole.roles",
                       "optionLabelKeypath": "label",
                       "selectionStateKeypath": "group.state.newRole.selectedRole",
+                      "selectionActionKeypath": "group.newRole.role.set",
                       "selectionValueKeypath": "id",
                       "selectionPayloadMode": "item_id",
                       "placeholder": "Velg rolle"
@@ -92,6 +93,7 @@
                       "keypath": "group.state.newRole.cohorts",
                       "optionLabelKeypath": "label",
                       "selectionStateKeypath": "group.state.newRole.selectedCohort",
+                      "selectionActionKeypath": "group.newRole.cohort.set",
                       "selectionValueKeypath": "id",
                       "selectionPayloadMode": "item_id",
                       "placeholder": "Velg kull"
