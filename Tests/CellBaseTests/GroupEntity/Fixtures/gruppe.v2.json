@@ -8,7 +8,7 @@
           "elements": [
             {
               "Text": {
-                "text": "Informasjonssystemer (Ifi, UiO)",
+                "text": "Informasjonssystemer",
                 "modifiers": {
                   "foregroundColor": "#172033",
                   "fontStyle": "title2",
@@ -18,7 +18,7 @@
             },
             {
               "Text": {
-                "text": "Forskningsgruppe ved Institutt for informatikk. Gruppa er ikke UiO og har ikke organisasjonsnummer.",
+                "text": "Forskningsgruppe ved Institutt for informatikk (Ifi, UiO). Gruppa er ikke UiO og har ikke organisasjonsnummer.",
                 "modifiers": {
                   "foregroundColor": "#556273",
                   "fontSize": 14

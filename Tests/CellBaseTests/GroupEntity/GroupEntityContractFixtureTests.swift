@@ -653,7 +653,7 @@ final class GroupEntityContractFixtureTests: GroupEntityCellTestCase {
         built.addReference(CellReference(endpoint: FixtureGroup.endpoint, label: GroupEntityContract.label))
         let stateKeys = [GroupState.owners, GroupState.proposals, GroupState.journal]
         var elements = SkeletonElementList()
-        elements.append(.Text(SkeletonText(text: "Informasjonssystemer (Ifi, UiO)")))
+        elements.append(.Text(SkeletonText(text: "Informasjonssystemer")))
         for key in stateKeys {
             elements.append(.Visualization(SkeletonVisualization(
                 kind: "table",
