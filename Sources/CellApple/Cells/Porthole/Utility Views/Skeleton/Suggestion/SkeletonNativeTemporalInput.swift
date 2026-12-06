@@ -4,7 +4,8 @@
 import SwiftUI
 import CellBase
 
-/// Native renderer for TimeInput and DateInput (skeleton-spec/1.0-utkast).
+/// Native renderer for TimeInput and DateInput, and Picker kind "time"/"date"
+/// (skeleton-spec/1.1-utkast).
 /// All rules live in CellBase (`SkeletonTimeInput` / `SkeletonDateInput`):
 /// this view only draws a draft, and sends exactly one value on explicit confirm.
 /// Opening, scrolling the picker and cancelling send nothing.
@@ -31,22 +32,10 @@ struct SkeletonNativeTemporalInput: View {
             case .date(let value): return value.effectiveAllowsEmpty
             }
         }
-        var configurationErrors: [SkeletonTemporalConfigurationError] {
+        var rules: SkeletonTemporalRuleSet {
             switch self {
-            case .time(let value): return value.configurationErrors
-            case .date(let value): return value.configurationErrors
-            }
-        }
-        func confirm(_ candidate: String?) -> Result<SkeletonTemporalConfirmation, SkeletonTemporalValidationError> {
-            switch self {
-            case .time(let value): return value.confirm(candidate)
-            case .date(let value): return value.confirm(candidate)
-            }
-        }
-        func sourceState(_ source: ValueType?) -> SkeletonTemporalSourceState {
-            switch self {
-            case .time(let value): return value.sourceState(source)
-            case .date(let value): return value.sourceState(source)
+            case .time(let value): return value.rules
+            case .date(let value): return value.rules
             }
         }
         var isTime: Bool { if case .time = self { return true } else { return false } }
@@ -63,6 +52,21 @@ struct SkeletonNativeTemporalInput: View {
     @State private var hasDraft = false
     @State private var message: String?
     @State private var sending = false
+    @State private var boundValues: [String: ValueType] = [:]
+
+    /// The user's zone. The profile's IANA zone is not wired into this renderer yet,
+    /// so the device zone is used (the spec's fallback).
+    private var userTimeZone: TimeZone { .current }
+
+    private var context: SkeletonTemporalContext {
+        var referenceDate: String?
+        if element.rules.mode == .user, case .valid(let value, _) = source,
+           let instant = SkeletonInstant.parseRFC3339(value),
+           let local = SkeletonInstant.local(instant, in: userTimeZone) {
+            referenceDate = local.date.contractString
+        }
+        return SkeletonTemporalContext(values: boundValues, userTimeZone: userTimeZone, referenceDate: referenceDate)
+    }
 
     /// Contract values carry no time zone. Converting through a fixed UTC
     /// Gregorian calendar keeps the wall-clock components unchanged; the picker
@@ -74,7 +78,7 @@ struct SkeletonNativeTemporalInput: View {
     }()
 
     var body: some View {
-        let configurationErrors = element.configurationErrors
+        let configurationErrors = element.rules.configurationErrors(context)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 #if os(tvOS)
@@ -139,7 +143,8 @@ struct SkeletonNativeTemporalInput: View {
     }
 
     private var currentValidValue: String? {
-        if case .valid(let value) = source { return value }
+        // The wall-clock value the user sees and edits (user zone in "user" mode).
+        if case .valid(_, let local) = source { return local }
         return nil
     }
 
@@ -152,7 +157,17 @@ struct SkeletonNativeTemporalInput: View {
         } else {
             value = nil
         }
-        source = element.sourceState(value)
+        var bounds: [String: ValueType] = [:]
+        for keypath in [element.rules.minKeypath, element.rules.maxKeypath].compactMap({ $0 }) {
+            if let local = data.resolve(keypath) {
+                bounds[keypath] = local
+            } else if scope == nil, let read = await nativeRead(keypath, viewModel: viewModel) {
+                bounds[keypath] = read
+            }
+            // Not found: the bound stays unknown and confirm is blocked.
+        }
+        boundValues = bounds
+        source = element.rules.sourceState(value, context: context)
         if !hasDraft, let valid = currentValidValue, let date = date(from: valid) {
             draft = date
         }
@@ -165,7 +180,7 @@ struct SkeletonNativeTemporalInput: View {
     }
 
     private func confirm(_ candidate: String?) {
-        switch element.confirm(candidate) {
+        switch element.rules.confirm(candidate, context: context) {
         case .failure(let error):
             // The draft is kept; nothing is sent.
             message = error.message

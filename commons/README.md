@@ -8,6 +8,7 @@ Dette er en library-first Commons-implementasjon med lokal service API, seed-dat
 - Taxonomy er også incentiv-basert: ikke tvangsregler.
 - `haven.core` definerer et root purpose basert på menneskerettighetenes artikkel 1 (`purpose.human-equal-worth`) og et overliggende bidragspurpose (`purpose.net-positive-contribution`).
 - Purposes bør følges av konkrete mål (`goal`), men dette håndheves som insentiv, ikke hard policy.
+- Hver commons-term med `kind: purpose` peker inn i Book 23-treet med `mappings.purposeRef` (`purpose://…`). `purpose.human-equal-worth` peker til `purpose://root`, så commons og Book 23 har én rot. Hierarkiet bor i Book 23 (`parentRef`); `term_id` beholdes. Se CellProtocolDocuments Book 23, avsnitt 12.
 - `haven.sdg` oversetter FNs baerekraftsmaal til HAVEN `purpose families` og maalbare `goal`-templates uten aa lage en ny normativ rot.
 - `commons/examples/perspectives/` holder concrete `PerspectiveDocument` examples for the first SDG pilot domains.
 

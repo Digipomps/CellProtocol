@@ -4,7 +4,7 @@
 import Foundation
 
 // Fixed value axis for Visualization kind "chart": spec.yMin / spec.yMax.
-// Normative contract: Docs/SkeletonSpec/SKELETON-SPEC.md (skeleton-spec/1.0-utkast),
+// Normative contract: Docs/SkeletonSpec/SKELETON-SPEC.md (skeleton-spec/1.1-utkast),
 // section "Visualization chart: fast verdiakse". Pure and platform independent;
 // renderers draw what this returns and never re-derive the axis.
 
@@ -130,8 +130,8 @@ public struct SkeletonChartAxis: Equatable, Sendable {
         return 0 < yMin || 0 > yMax
     }
 
-    /// Axis labels that must be shown: yMin, 0 when strictly inside, yMax.
-    public var requiredTicks: [Double] {
+    /// Recommended axis labels (KAN in 1.1): yMin, 0 when strictly inside, yMax.
+    public var recommendedTicks: [Double] {
         guard let yMin, let yMax else { return [] }
         var ticks = [yMin]
         if yMin < 0, 0 < yMax { ticks.append(0) }
@@ -152,6 +152,23 @@ public struct SkeletonChartAxis: Equatable, Sendable {
     public var baselinePosition: Double? {
         guard let baseline, let placed = place(baseline) else { return nil }
         return placed.position
+    }
+
+    /// Minimum bar height as a fraction of the plot height (SKAL, also with a fixed axis).
+    /// Renderers additionally keep at least one visible level (1 pt / 1 px).
+    public static let minimumBarFraction = 0.02
+
+    /// The drawn extent of a bar for `value`, in normalised units [0, 1].
+    /// A value on the baseline gets zero height (a separate zero mark).
+    /// Any other value gets at least `minimumBarFraction`, growing away from
+    /// the baseline and clamped to the plot (a bar never crosses the baseline). The raw value and clip marker are unchanged.
+    public func barExtent(_ value: Double) -> (bottom: Double, top: Double)? {
+        guard let placed = place(value), let base = baselinePosition else { return nil }
+        if placed.position == base { return (base, base) }
+        let height = Swift.max(abs(placed.position - base), Self.minimumBarFraction)
+        // The bar always starts at the baseline; only its far end moves.
+        if placed.position > base { return (base, Swift.min(base + height, 1)) }
+        return (Swift.max(base - height, 0), base)
     }
 
     static func finiteNumber(_ value: ValueType) -> Double? {
