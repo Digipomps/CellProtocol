@@ -72,7 +72,7 @@ public struct PurposeCondition: Codable, Condition, Equatable, Sendable {
     public var isValid: Bool {
         guard allowedPurposeRefs.isEmpty == false,
               Set(allowedPurposeRefs).count == allowedPurposeRefs.count,
-              allowedPurposeRefs.allSatisfy({ PurposeRefSyntax.isValid($0) && $0 != Self.unknownPurposeRef }) else {
+              allowedPurposeRefs.allSatisfy({ PurposeRefNotation.isValid($0) && $0 != Self.unknownPurposeRef }) else {
             return false
         }
         if let keypaths = appliesToKeypaths {
@@ -123,9 +123,9 @@ public struct PurposeCondition: Codable, Condition, Equatable, Sendable {
     public static func evaluate(declared: String?, allowed: [String]) -> PurposeEvaluation {
         guard let declared, declared.isEmpty == false else { return .missing }
         guard declared != unknownPurposeRef else { return .unknown }
-        guard PurposeRefSyntax.isValid(declared) else { return .invalidRef }
+        guard PurposeRefNotation.isValid(declared) else { return .invalidRef }
         guard allowed.isEmpty == false,
-              allowed.allSatisfy({ PurposeRefSyntax.isValid($0) && $0 != unknownPurposeRef }) else {
+              allowed.allSatisfy({ PurposeRefNotation.isValid($0) && $0 != unknownPurposeRef }) else {
             return .invalidCondition
         }
         return allowed.contains(declared) ? .allowed : .notAllowed
@@ -185,32 +185,5 @@ public extension Agreement {
 
     var nonPurposeConditions: [any Condition] {
         conditions.filter { ($0 is PurposeCondition) == false }
-    }
-}
-
-/// Syntax of a purpose ref, from `Book/haven_purpose_notation_v1.json`
-/// (`ref.pattern`, `ref.maxLength`, `ref.reservedFirstSegments`).
-/// Replaced by `PurposeRefNotation` when the shared notation lands in CellBase.
-enum PurposeRefSyntax {
-    static let scheme = "purpose://"
-    static let maxLength = 128
-    static let reservedFirstSegments: Set<String> = [
-        "candidate", "draft", "active", "retired", "unknown", "local", "tmp"
-    ]
-
-    static func isValid(_ ref: String) -> Bool {
-        guard ref.count <= maxLength, ref.hasPrefix(scheme) else { return false }
-        let name = ref.dropFirst(scheme.count)
-        let segments = name.split(separator: ".", omittingEmptySubsequences: false)
-        guard let first = segments.first, segments.allSatisfy(isValidSegment) else { return false }
-        return reservedFirstSegments.contains(String(first)) == false
-    }
-
-    private static func isValidSegment(_ segment: Substring) -> Bool {
-        let parts = segment.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.isEmpty == false else { return false }
-        return parts.allSatisfy { part in
-            part.isEmpty == false && part.unicodeScalars.allSatisfy { (97...122).contains($0.value) || (48...57).contains($0.value) }
-        }
     }
 }
