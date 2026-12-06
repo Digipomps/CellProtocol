@@ -33,7 +33,8 @@ public struct PurposeRefNotation {
     /// `nil` when `ref` has the canonical form, otherwise the reason.
     public static func checkSyntax(_ ref: String) -> PurposeRefNotationError? {
         guard ref.hasPrefix(scheme) else { return .init(.notAPurposeRef, ref) }
-        guard ref.count <= maxLength else { return .init(.tooLong, ref) }
+        // Length is counted in Unicode scalars, as the rule file says (`ref.maxLengthUnit`).
+        guard ref.unicodeScalars.count <= maxLength else { return .init(.tooLong, ref) }
         let name = ref.dropFirst(scheme.count)
         let segments = name.split(separator: ".", omittingEmptySubsequences: false)
         guard let first = segments.first, segments.allSatisfy(isValidSegment) else {
