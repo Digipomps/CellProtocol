@@ -1,0 +1,767 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.1-utkast",
+  "section": "DateInput",
+  "description": "Gregoriansk kalenderdato yyyy-MM-dd med eksplisitt bekreftelse.",
+  "cases": [
+    {
+      "name": "minimal-standardverdier",
+      "kind": "decode",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date"
+        }
+      },
+      "expect": {
+        "element": "DateInput",
+        "fields": {
+          "label": null,
+          "keypath": "sleep.date",
+          "actionKeypath": null,
+          "confirmTarget": "sleep.date",
+          "min": null,
+          "max": null,
+          "allowsEmpty": false
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "alle-felt",
+      "kind": "decode",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "expect": {
+        "element": "DateInput",
+        "fields": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "confirmTarget": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "minuteStep-paa-DateInput-ignoreres-som-ukjent-felt",
+      "kind": "decode",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false,
+          "minuteStep": 7
+        }
+      },
+      "expect": {
+        "element": "DateInput",
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "umulig-dato-som-max",
+      "kind": "decode",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-02-30",
+          "allowsEmpty": false
+        }
+      },
+      "expect": {
+        "element": "DateInput",
+        "configurationErrors": [
+          "invalidMax"
+        ]
+      }
+    },
+    {
+      "name": "min-etter-max",
+      "kind": "decode",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2026-12-31",
+          "max": "2024-01-01",
+          "allowsEmpty": false
+        }
+      },
+      "expect": {
+        "element": "DateInput",
+        "configurationErrors": [
+          "minGreaterThanMax"
+        ]
+      }
+    },
+    {
+      "name": "bekreft-gyldig",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2026-12-03",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setDate",
+        "payload": "2026-12-03"
+      }
+    },
+    {
+      "name": "skuddag-2024",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2024-02-29",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setDate",
+        "payload": "2024-02-29"
+      }
+    },
+    {
+      "name": "ikke-skuddag-2023",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2023-02-29",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "1900-er-ikke-skuddaar",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "1900-02-29",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "2000-er-skuddaar",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2000-02-29",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setDate",
+        "payload": "2000-02-29"
+      }
+    },
+    {
+      "name": "aar-0000-er-ugyldig",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "0000-01-01",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "aar-0001-og-9999-er-gyldige",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "9999-12-31",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setDate",
+        "payload": "9999-12-31"
+      }
+    },
+    {
+      "name": "tidspunkt-er-ugyldig",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2026-12-03T00:00",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "uten-nuller-er-ugyldig",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2026-1-3",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "under-min",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2023-12-31",
+      "expect": {
+        "accepted": false,
+        "error": "belowMin"
+      }
+    },
+    {
+      "name": "over-max",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2027-01-01",
+      "expect": {
+        "accepted": false,
+        "error": "aboveMax"
+      }
+    },
+    {
+      "name": "min-og-max-inklusive",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2024-01-01",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setDate",
+        "payload": "2024-01-01"
+      }
+    },
+    {
+      "name": "toemming-avvises-uten-allowsEmpty",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": null,
+      "expect": {
+        "accepted": false,
+        "error": "emptyNotAllowed"
+      }
+    },
+    {
+      "name": "toemming-sender-json-null-til-keypath",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": true
+        }
+      },
+      "candidate": null,
+      "expect": {
+        "accepted": true,
+        "target": "sleep.date",
+        "payload": null
+      }
+    },
+    {
+      "name": "konfigurasjonsfeil-sperrer",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-02-30",
+          "allowsEmpty": false
+        }
+      },
+      "candidate": "2025-01-01",
+      "expect": {
+        "accepted": false,
+        "error": "configuration"
+      }
+    },
+    {
+      "name": "kilde-mangler",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "expect": {
+        "state": "notLoaded"
+      }
+    },
+    {
+      "name": "kilde-null",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "source": null,
+      "expect": {
+        "state": "empty"
+      }
+    },
+    {
+      "name": "kilde-gyldig",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "source": "2025-06-15",
+      "expect": {
+        "state": "valid",
+        "value": "2025-06-15",
+        "local": "2025-06-15"
+      }
+    },
+    {
+      "name": "kilde-utenfor-grense-vises-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "source": "2020-01-01",
+      "expect": {
+        "state": "invalid",
+        "reason": "belowMin"
+      }
+    },
+    {
+      "name": "kilde-iso-tidspunkt-er-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "label": "Dato",
+          "keypath": "sleep.date",
+          "actionKeypath": "sleep.setDate",
+          "min": "2024-01-01",
+          "max": "2026-12-31",
+          "allowsEmpty": false
+        }
+      },
+      "source": "2025-06-15T22:00:00Z",
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      }
+    },
+    {
+      "name": "1.1-alle-nye-felt",
+      "kind": "decode",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "minKeypath": "plan.firstDay",
+          "maxKeypath": "plan.lastDay",
+          "timeZone": "user"
+        }
+      },
+      "expect": {
+        "element": "DateInput",
+        "fields": {
+          "minKeypath": "plan.firstDay",
+          "maxKeypath": "plan.lastDay",
+          "timeZone": "user",
+          "timeZoneMode": "user"
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "1.1-minKeypath-vinner-over-literal",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "min": "2024-01-01",
+          "minKeypath": "plan.firstDay"
+        }
+      },
+      "candidate": "2026-01-01",
+      "expect": {
+        "accepted": false,
+        "error": "belowMin"
+      },
+      "context": {
+        "values": {
+          "plan.firstDay": "2026-06-01"
+        }
+      }
+    },
+    {
+      "name": "1.1-minKeypath-ikke-lastet-sperrer",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "min": "2024-01-01",
+          "minKeypath": "plan.firstDay"
+        }
+      },
+      "candidate": "2026-07-01",
+      "expect": {
+        "accepted": false,
+        "error": "boundsNotLoaded"
+      },
+      "context": {
+        "values": {}
+      }
+    },
+    {
+      "name": "1.1-minKeypath-null-faller-tilbake",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "min": "2024-01-01",
+          "minKeypath": "plan.firstDay"
+        }
+      },
+      "candidate": "2025-01-01",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.date",
+        "payload": "2025-01-01"
+      },
+      "context": {
+        "values": {
+          "plan.firstDay": null
+        }
+      }
+    },
+    {
+      "name": "1.1-minKeypath-umulig-dato-er-konfigurasjonsfeil",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "min": "2024-01-01",
+          "minKeypath": "plan.firstDay"
+        }
+      },
+      "candidate": "2026-07-01",
+      "expect": {
+        "accepted": false,
+        "error": "configuration",
+        "configurationErrors": [
+          "invalidMinKeypathValue"
+        ]
+      },
+      "context": {
+        "values": {
+          "plan.firstDay": "2026-02-30"
+        }
+      }
+    },
+    {
+      "name": "1.1-user-oslo-start-paa-dagen-vinter",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "2026-12-04",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.date",
+        "payload": "2026-12-03T23:00:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-oslo-dagen-sommertid-starter",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "2026-03-29",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.date",
+        "payload": "2026-03-28T23:00:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-oslo-dagen-etter-sommertid",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "2026-03-30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.date",
+        "payload": "2026-03-29T22:00:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-oslo-dagen-sommertid-slutter",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "2026-10-25",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.date",
+        "payload": "2026-10-24T22:00:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-new-york",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "2026-12-04",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.date",
+        "payload": "2026-12-04T05:00:00Z"
+      },
+      "context": {
+        "userTimeZone": "America/New_York"
+      }
+    },
+    {
+      "name": "1.1-user-grenser-gjelder-lokal-dato",
+      "kind": "confirm",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user",
+          "min": "2026-03-30"
+        }
+      },
+      "candidate": "2026-03-29",
+      "expect": {
+        "accepted": false,
+        "error": "belowMin"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-kilde-vises-som-lokal-dato",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user"
+        }
+      },
+      "source": "2026-03-28T23:00:00Z",
+      "expect": {
+        "state": "valid",
+        "value": "2026-03-28T23:00:00Z",
+        "local": "2026-03-29"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-samme-oeyeblikk-annen-sone-annen-dato",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user"
+        }
+      },
+      "source": "2026-03-28T23:00:00Z",
+      "expect": {
+        "state": "valid",
+        "value": "2026-03-28T23:00:00Z",
+        "local": "2026-03-28"
+      },
+      "context": {
+        "userTimeZone": "America/New_York"
+      }
+    },
+    {
+      "name": "1.1-user-kilde-dato-uten-tid-er-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "sleep.date",
+          "timeZone": "user"
+        }
+      },
+      "source": "2026-03-29",
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    }
+  ]
+}
