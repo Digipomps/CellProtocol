@@ -121,7 +121,7 @@ def run_reads(c):
     st = ti_source(body, source, values)
     out = {"sourceState": st}
     if "candidate" in c:
-        out.update(ti_confirm(body, c["candidate"], values, st, c.get("decision") == "J"))
+        out.update(ti_confirm(body, c["candidate"], values, st, True))
     return out
 
 

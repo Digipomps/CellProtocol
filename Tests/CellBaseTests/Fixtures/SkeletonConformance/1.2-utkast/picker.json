@@ -2,7 +2,7 @@
   "format": "skeleton-conformance/1",
   "spec": "skeleton-spec/1.2-utkast",
   "section": "Picker liste og segmentert valg (8)",
-  "description": "Pickers listeoppførsel: nyttelast, mål, trykk, tilstand og presentationStyle. Tilfeller med «decision» venter på Kjetils valg og hoppes over til de er avgjort.",
+  "description": "Pickers listeoppførsel: nyttelast, mål, trykk, tilstand og presentationStyle.",
   "cases": [
     {
       "name": "decode-standard-er-menu-og-tomt-valg-tillatt",
@@ -127,9 +127,8 @@
       }
     },
     {
-      "name": "F-decode-uten-handling-sendes-til-tilstand",
+      "name": "decode-uten-handling-sendes-til-tilstand",
       "kind": "decode",
-      "decision": "F",
       "skeleton": {
         "Picker": {
           "label": "Humør",
@@ -530,9 +529,8 @@
       }
     },
     {
-      "name": "F-uten-handling-sendes-til-tilstand",
+      "name": "uten-handling-sendes-til-tilstand",
       "kind": "pickerTap",
-      "decision": "F",
       "skeleton": {
         "Picker": {
           "label": "Humør",
@@ -821,9 +819,8 @@
       }
     },
     {
-      "name": "G-tom-uten-tomt-valg-velger-ikke-foerste",
+      "name": "tom-uten-tomt-valg-velger-ikke-foerste",
       "kind": "pickerState",
-      "decision": "G",
       "skeleton": {
         "Picker": {
           "label": "Humør",

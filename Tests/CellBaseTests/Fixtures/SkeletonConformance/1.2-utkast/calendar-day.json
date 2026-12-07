@@ -612,9 +612,8 @@
       }
     },
     {
-      "name": "K-uten-sone-bruker-brukerens-sone",
+      "name": "uten-sone-bruker-brukerens-sone",
       "kind": "calendarDay",
-      "decision": "K",
       "spec": {
         "view": "day",
         "range": {
@@ -1037,9 +1036,8 @@
       }
     },
     {
-      "name": "H-trykk-innslag-indeks-er-kildeposisjon",
+      "name": "trykk-innslag-indeks-er-kildeposisjon",
       "kind": "calendarDay",
-      "decision": "H",
       "spec": {
         "view": "day",
         "timezone": "Europe/Oslo",

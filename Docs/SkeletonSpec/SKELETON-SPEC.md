@@ -6,7 +6,7 @@ Versjon: `skeleton-spec/1.2-utkast` (7. desember 2026). Status: **utkast**. Norm
 
 ### 1.2-utkast (7. desember 2026)
 
-Svar på Vegars forslag 2–7 (korrespondanse sekvens 68) og spørsmålene i sekvens 71, med Kjetils beslutninger A–E fra 7. desember 2026 (sekvens 72). Ingen renderer er endret for 1.2. Fixturene ligger i `Tests/CellBaseTests/Fixtures/SkeletonConformance/1.2-utkast/` og er kontrollert mot en egen referanseimplementasjon, ikke mot noen renderer.
+Svar på Vegars forslag 2–7 (korrespondanse sekvens 68) og spørsmålene i sekvens 71, med Kjetils beslutninger A–E (sekvens 72) og F–K fra 7. desember 2026. Ingen renderer er endret for 1.2. Fixturene ligger i `Tests/CellBaseTests/Fixtures/SkeletonConformance/1.2-utkast/` og er kontrollert mot en egen referanseimplementasjon, ikke mot noen renderer.
 
 1. **Åpne verdier** (1.4a, beslutning A): nye felt med et fast sett strengverdier leses som fri streng. Ukjent verdi eller feil JSON-type gir standardverdien. Gjelder `presentationStyle`, `display.layout` og `inputMode`.
 2. **Lesetilstand ved hver lesing** (2.4a): manglende nøkkel betyr *ikke lastet* ved hver lesing, ikke bare den første. Nye fixtures av typen `reads`.
@@ -19,14 +19,14 @@ Svar på Vegars forslag 2–7 (korrespondanse sekvens 68) og spørsmålene i sek
 9. **`autoDismissSeconds`** på `presentation` (avsnitt 13).
 10. Fixtureformatet har nye typer og feltet `decision` (5).
 
-**Åpne valg for Kjetil** (ikke avgjort; fixtures med `decision` hoppes over til de er avgjort):
+**Beslutninger F–K** (Kjetil, 7. desember 2026):
 
-| | Valg | Anbefaling | Hvorfor det må avgjøres |
+| | Spørsmål | Beslutning | Bakgrunn |
 |---|---|---|---|
 | F | Hvor Picker sender valget | Én gang til `selectionActionKeypath`, ellers til `selectionStateKeypath` | Swift sender i dag til begge, web bare til handlingen. Samme mønster som `actionKeypath ?? keypath` i TimeInput. |
 | G | Picker med `allowsEmptySelection: false` og tom tilstand | Viser ingen valgt verdi. Første valg velges ikke uten at noe sendes | Web velger i dag første rad i visningen uten å sende den. Det viser en verdi cellen ikke har. |
 | H | Rekkefølge og `index` for kalenderinnslag | `index` er plassen i `spec.occurrences`. Visningen sorteres etter start | Swift sorterer og sender indeksen i sortert liste, web sender plassen i kilden. Samme trykk gir ulik nyttelast. |
-| J | Tømming når kildeverdien ikke er lastet | Sperres med ny kode `sourceNotLoaded` | Uten sperren kan brukeren slette en verdi hen aldri har sett. Endrer utfallet for et eksisterende element og krever egentlig ny hovedversjon (1.6). Alternativet er BØR. |
+| J | Tømming når kildeverdien ikke er lastet | Sperres med ny kode `sourceNotLoaded` | Uten sperren kan brukeren slette en verdi hen aldri har sett. Regelen gjør et eksisterende element strengere. Etter 1.6 er det en endring av betydning, men Kjetil har valgt å ta den inn i 1.2 som SKAL. Ingen flate er avhengig av å kunne tømme et felt som ikke er lastet. |
 | K | Standardsone for `calendar` uten `timezone` | Brukerens sone (2.8) | Swift og web bruker i dag `UTC`. Et innslag kl. 07.00 i Oslo vises da som 06.00. |
 
 ### 1.1-utkast (4. desember 2026)
@@ -203,7 +203,7 @@ Bakgrunn: Kotlin-resolveren ga etter første lesing `null` for en manglende nøk
 - Brukeren redigerer et utkast. Å åpne velgeren, rulle, skrive og avbryte SKAL IKKE sende noe.
 - Bekreftelse er en eksplisitt handling (knapp eller tilsvarende). En vellykket bekreftelse SKAL sende **nøyaktig én** verdi til `actionKeypath`, eller til `keypath` når `actionKeypath` mangler. Verdien er strengen `"HH:mm"` (med `"user"`: et UTC-tidsstempel, 2.8), eller JSON `null` ved tømming.
 - Når `actionKeypath` er oppgitt, SKAL rendereren IKKE i tillegg skrive til `keypath`. Cellen bak `actionKeypath` validerer og publiserer bekreftet tilstand, som rendereren så leser fra `keypath`.
-- Tømming er bare tillatt når `allowsEmpty` er `true`. Ellers SKAL den avvises med `emptyNotAllowed`.
+- Tømming er bare tillatt når `allowsEmpty` er `true`. Ellers SKAL den avvises med `emptyNotAllowed`. Fra 1.2 er tømming heller ikke tillatt mens kildeverdien ikke er lastet (`sourceNotLoaded`, 2.6).
 - Null SKAL overleve hele skrivebanen som en verdi. En renderer SKAL IKKE gjøre `null` om til «ingen payload».
 
 ### 2.6 Validering ved bekreftelse
@@ -212,14 +212,13 @@ Kandidaten valideres i denne rekkefølgen, og første feil gjelder:
 
 1. konfigurasjonsfeil → `configuration`
 2. en grense fra keypath er ikke lastet → `boundsNotLoaded` (2.3a)
-3. tømming uten `allowsEmpty` → `emptyNotAllowed`
-4. format → `invalidFormat`
-5. under virksom min → `belowMin`
-6. over virksom max → `aboveMax`
-7. ikke på steg → `offStep`: minuttallet må være delelig med `minuteStep` (forankret på hel time, altså `minute % minuteStep == 0`).
-8. bare med `timeZone: "user"`: klokkeslettet finnes ikke den dagen i brukerens sone (sommertid) → `nonexistentLocalTime` (2.8)
-
-**Valg J (ikke avgjort):** tømming SKAL sperres med `sourceNotLoaded` når kildeverdien er `notLoaded` (2.4). Regelen kommer i så fall rett etter steg 2. Bekreftelse av en ny verdi er fortsatt tillatt, siden brukeren ser at verdien ikke er lastet.
+3. tømming mens kildeverdien er `notLoaded` (2.4, 2.4a) → `sourceNotLoaded` (ny i 1.2, beslutning J). Bekreftelse av en ny verdi er fortsatt tillatt, siden brukeren ser at verdien ikke er lastet.
+4. tømming uten `allowsEmpty` → `emptyNotAllowed`
+5. format → `invalidFormat`
+6. under virksom min → `belowMin`
+7. over virksom max → `aboveMax`
+8. ikke på steg → `offStep`: minuttallet må være delelig med `minuteStep` (forankret på hel time, altså `minute % minuteStep == 0`).
+9. bare med `timeZone: "user"`: klokkeslettet finnes ikke den dagen i brukerens sone (sommertid) → `nonexistentLocalTime` (2.8)
 
 En avvist bekreftelse SKAL vise en forståelig feil og beholde utkastet. Rendereren SKAL IKKE runde av eller flytte verdien til nærmeste gyldige. Validering SKAL gjelde både valg i velger og manuell inntasting. Deaktiverte valg i en native velger er ikke nok alene.
 
@@ -410,7 +409,7 @@ Fixturene for 1.2 ligger i undermappen `1.2-utkast/` og har `"spec": "skeleton-s
 
 `decode` utvides med feltene `presentationStyle`, `allowsEmptySelection`, `selectionMode`, `confirmTarget` og `optionLabels` for Picker, med `inputMode` for TextField og TextArea, og med Stepper.
 
-Et tilfelle med feltet `decision` (for eksempel `"decision": "F"`) viser hvordan et åpent valg i endringsloggen er tenkt løst. En runner SKAL hoppe over slike tilfeller til valget er avgjort og feltet er fjernet.
+Et tilfelle med feltet `decision` viser hvordan et åpent valg er tenkt løst, og en runner SKAL hoppe over det til valget er avgjort. I 1.2 er alle valg avgjort, så ingen tilfeller har feltet.
 
 ## 6. Elementer som ikke er normativt beskrevet ennå
 
@@ -511,7 +510,7 @@ Et valg sendes som en konvolutt, både i Swift og i web i dag:
 
 - `selectedIndex` er plassen i listen med valg. `selected` er hele valget (`"item"`) eller verdien på `selectionValueKeypath` (`"item_id"`).
 - Fjernet valg sendes som `{"selectionMode": "single", "trigger": "deselect", "selectedIndex": null, "selected": null}`. Null SKAL overleve skrivebanen (2.5).
-- **Mål (valg F, ikke avgjort):** konvolutten SKAL sendes nøyaktig én gang, til `selectionActionKeypath`, eller til `selectionStateKeypath` når `selectionActionKeypath` mangler. Uten noen av dem sendes ingenting. Fixturene kaller målet `confirmTarget`.
+- **Mål (beslutning F):** konvolutten SKAL sendes nøyaktig én gang, til `selectionActionKeypath`, eller til `selectionStateKeypath` når `selectionActionKeypath` mangler. Uten noen av dem sendes ingenting. Fixturene kaller målet `confirmTarget`.
 - Ett brukervalg gir høyst én sending. Å åpne menyen, bla eller avbryte sender ingenting.
 
 Med `presentationStyle: "menu"` (standard):
@@ -549,7 +548,7 @@ Rendereren leser `selectionStateKeypath` og finner valgt plass slik:
 
 En konvolutt med `deselect` gir altså `empty`. `unmatched` betyr at verdien ikke finnes blant valgene. Det vises som ingen valgt, og BØR gi diagnostikk.
 
-**Valg G (ikke avgjort):** rendereren SKAL IKKE vise et valg som ikke er lest fra tilstanden eller sendt. Med `allowsEmptySelection: false` og tilstand `empty` vises ingen valgt verdi, og «ingen valgt» er ikke et valg brukeren kan ta.
+**Beslutning G:** rendereren SKAL IKKE vise et valg som ikke er lest fra tilstanden eller sendt. Med `allowsEmptySelection: false` og tilstand `empty` vises ingen valgt verdi, og «ingen valgt» er ikke et valg brukeren kan ta.
 
 Swift godtar i dag bare konvolutten. Web godtar også en bar verdi. Tabellen følger web.
 
@@ -562,7 +561,7 @@ Gjelder `Visualization` med `kind: "calendar"`.
 | Felt | Type | Standard | Betydning |
 |---|---|---|---|
 | `view` | streng | `"agenda"` | `"day"`, `"week"`, `"month"` eller `"agenda"`. Avsnittet beskriver `"day"` normativt. De andre vises som liste. |
-| `timezone` | IANA-navn | brukerens sone (2.8, valg K) | Sonen innslagene vises i. Ukjent navn gir brukerens sone og diagnostikk `invalidTimezone`. |
+| `timezone` | IANA-navn | brukerens sone (2.8, beslutning K) | Sonen innslagene vises i. Ukjent navn gir brukerens sone og diagnostikk `invalidTimezone`. |
 | `range.startAt`, `range.endAt` | `yyyy-MM-dd` | ingen | Perioden. Med `view: "day"` er `range.startAt` dagen som vises. |
 | `occurrences` | liste | `[]` | Innslagene (9.2). |
 | `display.title` | streng | rendererens egen tekst | Overskrift. |
@@ -572,7 +571,7 @@ Gjelder `Visualization` med `kind: "calendar"`.
 | `display.dayEndHour` | heltall 1–24 | `24` | Aksens slutt. Må være større enn start. Ugyldige timer gir 0–24 og diagnostikk `invalidDayHours`. Over 24 er ugyldig i denne versjonen (beslutning B). |
 | `display.slotMinutes` | heltall som går opp i 60 | `30` | Lengden på en luke og på et innslag uten slutt. Ugyldig verdi gir 30 og diagnostikk `invalidSlotMinutes`. |
 
-**Valg K (ikke avgjort):** standardsonen blir brukerens sone. Swift og web bruker i dag `UTC`. For en flate uten `timezone` endrer det hva som vises.
+**Beslutning K:** standardsonen er brukerens sone. Swift og web bruker i dag `UTC`. For en flate uten `timezone` endrer det hva som vises.
 
 ### 9.2 Innslag
 
@@ -592,7 +591,7 @@ Gjelder `Visualization` med `kind: "calendar"`.
 
 ### 9.3 Rekkefølge
 
-Innslag vises sortert etter start, så slutt synkende, så plass i `occurrences`. **Valg H (ikke avgjort):** `index` i nyttelasten er plassen i `spec.occurrences`, ikke plassen i den sorterte visningen.
+Innslag vises sortert etter start, så slutt synkende, så plass i `occurrences`. **Beslutning H:** `index` i nyttelasten er plassen i `spec.occurrences`, ikke plassen i den sorterte visningen.
 
 ### 9.4 Tidsakse: `display.layout: "timeAxis"`
 

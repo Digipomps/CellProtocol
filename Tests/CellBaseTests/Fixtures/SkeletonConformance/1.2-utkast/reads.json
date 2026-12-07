@@ -186,9 +186,8 @@
       }
     },
     {
-      "name": "J-toemming-sperres-naar-kilden-ikke-er-lastet",
+      "name": "toemming-sperres-naar-kilden-ikke-er-lastet",
       "kind": "reads",
-      "decision": "J",
       "skeleton": {
         "TimeInput": {
           "keypath": "sleep.start",
