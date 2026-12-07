@@ -1,6 +1,6 @@
 {
  "schema": "haven.purpose-notation.v1.fixtures",
- "about": "Samsvarsfixtures. Hver implementasjon (Python, Swift/CellBase, Kotlin) skal gi samme resultat. Feilkoder: not-a-string, empty, not-a-purpose-ref, bad-syntax, too-long, reserved-first-segment, unmapped-commons-term, unknown, retired-without-successor.",
+ "about": "Samsvarsfixtures. Hver implementasjon (Python, Swift/CellBase, Kotlin) skal gi samme resultat. Feilkoder: not-a-string, empty, not-a-purpose-ref, bad-syntax, too-long, reserved-first-segment, unmapped-commons-term, unknown, retired-without-successor. Seksjonen syntax prøver bare formen (ingen trimming, ingen omskriving, uten register): ok eller en feilkode.",
  "registry": [
   {
    "purposeRef": "purpose://root",
@@ -240,6 +240,21 @@
   {
    "input": "",
    "error": "empty"
+  },
+  {
+   "input": "purpose://candidate.Game_Workshop",
+   "error": "bad-syntax",
+   "note": "ingen gjetting etter omskrivingen"
+  },
+  {
+   "input": "purpose://candidate.draft.x",
+   "error": "reserved-first-segment",
+   "note": "omskrevet ref er fortsatt reservert"
+  },
+  {
+   "input": "purpose://candidate.",
+   "error": "reserved-first-segment",
+   "note": "punktum til slutt fjernes; purpose://candidate er reservert"
   }
  ],
  "validateNode": [
@@ -463,6 +478,101 @@
     "status": "candidate",
     "scope": null
    }
+  }
+ ],
+ "syntax": [
+  {
+   "input": "purpose://exchange.buy",
+   "ok": true
+  },
+  {
+   "input": "purpose://root",
+   "ok": true
+  },
+  {
+   "input": "purpose://prompt.unknown",
+   "ok": true
+  },
+  {
+   "input": "purpose://a1-b2.c3",
+   "ok": true
+  },
+  {
+   "input": "purpose://root.child",
+   "ok": true,
+   "note": "root er ikke reservert som første ledd"
+  },
+  {
+   "input": "purpose://prompt.unknown.more",
+   "ok": true
+  },
+  {
+   "input": "purpose://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": true,
+   "note": "128 tegn"
+  },
+  {
+   "input": "",
+   "error": "not-a-purpose-ref"
+  },
+  {
+   "input": "purpose:create and manage",
+   "error": "not-a-purpose-ref"
+  },
+  {
+   "input": "purpose.perspective-management",
+   "error": "not-a-purpose-ref"
+  },
+  {
+   "input": " purpose://exchange.buy",
+   "error": "not-a-purpose-ref",
+   "note": "syntakssjekken trimmer ikke; det gjør normalize"
+  },
+  {
+   "input": "purpose://",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://exchange.buy ",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://-exchange",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://exchange-",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://exchange..buy",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://bytte.kjøp",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://candidate.x",
+   "error": "reserved-first-segment"
+  },
+  {
+   "input": "purpose://tmp",
+   "error": "reserved-first-segment"
+  },
+  {
+   "input": "purpose://unknown.more",
+   "error": "reserved-first-segment"
+  },
+  {
+   "input": "purpose://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "error": "too-long",
+   "note": "129 tegn"
+  },
+  {
+   "input": "purpose://éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "error": "too-long",
+   "note": "60 grafemer, 130 Unicode-skalarer: lengden måles i skalarer (ref.maxLengthUnit)"
   }
  ]
 }

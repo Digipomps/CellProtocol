@@ -35,12 +35,14 @@
     "scheme": "purpose://",
     "pattern": "^purpose://[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)*$",
     "maxLength": 128,
+    "maxLengthUnit": "unicodeScalars",
     "rules": [
       "Ref-en er et navn, ikke en sti. Punktum grupperer navn, men verktøy skal aldri utlede forelder fra ref-en. Forelder står bare i parentRef.",
       "Ref-en endres ikke når noden flyttes eller får ny status.",
       "Ingen statusord i ref-en: ikke candidate., draft., active. eller lignende som første ledd.",
       "Små bokstaver, tall og bindestrek i hvert ledd. Ingen skråstrek, understrek, kolon eller mellomrom.",
-      "Nye refs skal ikke gjenta forelderens navn som prefiks bare for å vise hierarki."
+      "Nye refs skal ikke gjenta forelderens navn som prefiks bare for å vise hierarki.",
+      "Lengden (maxLength) måles i Unicode-skalarer, ikke i grafemer eller byte (maxLengthUnit)."
     ],
     "reservedFirstSegments": [
       "candidate",
