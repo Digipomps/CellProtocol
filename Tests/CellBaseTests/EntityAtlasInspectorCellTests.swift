@@ -94,7 +94,7 @@ final class EntityAtlasInspectorCellTests: XCTestCase {
 
         let coverageResponse = try await cell.set(
             keypath: "atlas.query.coverage",
-            value: .string("purpose.local-graph-index"),
+            value: .string("purpose://local-graph-index"),
             requester: owner
         )
 

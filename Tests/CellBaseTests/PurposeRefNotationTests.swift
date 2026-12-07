@@ -26,6 +26,8 @@ final class PurposeRefNotationTests: XCTestCase {
         let ref = try XCTUnwrap(rule["ref"] as? [String: Any])
         XCTAssertEqual(ref["scheme"] as? String, PurposeRefNotation.scheme)
         XCTAssertEqual(ref["maxLength"] as? Int, PurposeRefNotation.maxLength)
+        XCTAssertEqual(ref["maxLengthUnit"] as? String, "unicodeScalars",
+                       "checkSyntax counts unicodeScalars; change both together.")
         XCTAssertEqual(Set(ref["reservedFirstSegments"] as? [String] ?? []), PurposeRefNotation.reservedFirstSegments)
         XCTAssertEqual(Set((ref["specialRefs"] as? [String: Any] ?? [:]).keys), PurposeRefNotation.specialRefs)
         XCTAssertEqual(ref["pattern"] as? String,
@@ -58,6 +60,32 @@ final class PurposeRefNotationTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// The `syntax` section: `checkSyntax` alone, no trimming, no legacy rewrite, no registry.
+    func testSyntaxFixtures() throws {
+        let fixtures = try loadJSON("haven_purpose_notation_v1.fixtures.json")
+        let cases = try XCTUnwrap(fixtures["syntax"] as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(cases.count, 20)
+        for testCase in cases {
+            let input = try XCTUnwrap(testCase["input"] as? String)
+            let error = PurposeRefNotation.checkSyntax(input)
+            if testCase["ok"] as? Bool == true {
+                XCTAssertNil(error, "input \(input)")
+                XCTAssertTrue(PurposeRefNotation.isValid(input), "input \(input)")
+            } else {
+                let expectedCode = try XCTUnwrap(testCase["error"] as? String, "input \(input)")
+                XCTAssertEqual(error?.code.rawValue, expectedCode, "input \(input)")
+                XCTAssertFalse(PurposeRefNotation.isValid(input), "input \(input)")
+            }
+        }
+    }
+
+    /// 60 × "e" + combining acute is 120 scalars but 60 characters: too long, because length counts scalars.
+    func testLengthCountsUnicodeScalarsNotCharacters() {
+        let ref = "purpose://" + String(repeating: "e\u{0301}", count: 60)
+        XCTAssertEqual(ref.count, 70)
+        XCTAssertEqual(PurposeRefNotation.checkSyntax(ref)?.code, .tooLong)
     }
 
     func testValidateNodeFixtures() throws {
