@@ -1,0 +1,849 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.2-utkast",
+  "section": "Picker liste og segmentert valg (8)",
+  "description": "Pickers listeoppførsel: nyttelast, mål, trykk, tilstand og presentationStyle. Tilfeller med «decision» venter på Kjetils valg og hoppes over til de er avgjort.",
+  "cases": [
+    {
+      "name": "decode-standard-er-menu-og-tomt-valg-tillatt",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "expect": {
+        "element": "Picker",
+        "fields": {
+          "presentationStyle": "menu",
+          "allowsEmptySelection": true,
+          "selectionMode": "single",
+          "confirmTarget": "score.set"
+        }
+      }
+    },
+    {
+      "name": "decode-segmented",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "presentationStyle": "segmented",
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "expect": {
+        "element": "Picker",
+        "fields": {
+          "presentationStyle": "segmented",
+          "allowsEmptySelection": true
+        }
+      }
+    },
+    {
+      "name": "decode-ukjent-stil-er-menu",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "presentationStyle": "wheel",
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "expect": {
+        "element": "Picker",
+        "fields": {
+          "presentationStyle": "menu"
+        }
+      }
+    },
+    {
+      "name": "decode-stil-med-feil-type-er-menu",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "presentationStyle": 5,
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "expect": {
+        "element": "Picker",
+        "fields": {
+          "presentationStyle": "menu"
+        }
+      }
+    },
+    {
+      "name": "decode-kind-vinner-over-stil",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "kind": "time",
+          "keypath": "sleep.start",
+          "presentationStyle": "segmented"
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "keypath": "sleep.start",
+          "confirmTarget": "sleep.start"
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "F-decode-uten-handling-sendes-til-tilstand",
+      "kind": "decode",
+      "decision": "F",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor"
+        }
+      },
+      "expect": {
+        "element": "Picker",
+        "fields": {
+          "confirmTarget": "score.humor"
+        }
+      }
+    },
+    {
+      "name": "decode-tall-som-valg",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "expect": {
+        "element": "Picker",
+        "fields": {
+          "optionLabels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "name": "decode-etikett-fra-objekt",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "elements": [
+            {
+              "id": "a",
+              "title": "Alfa"
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            }
+          ],
+          "selectionActionKeypath": "x.set"
+        }
+      },
+      "expect": {
+        "element": "Picker",
+        "fields": {
+          "optionLabels": [
+            "Alfa",
+            "Beta"
+          ]
+        }
+      }
+    },
+    {
+      "name": "decode-etikett-fra-optionLabelKeypath",
+      "kind": "decode",
+      "skeleton": {
+        "Picker": {
+          "elements": [
+            {
+              "id": "a",
+              "title": "Alfa"
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            }
+          ],
+          "optionLabelKeypath": "id",
+          "selectionActionKeypath": "x.set"
+        }
+      },
+      "expect": {
+        "element": "Picker",
+        "fields": {
+          "optionLabels": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    },
+    {
+      "name": "meny-velg-nytt",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "selectedIndex": 1,
+      "tapped": 2,
+      "expect": {
+        "sent": true,
+        "target": "score.set",
+        "payload": {
+          "selectionMode": "single",
+          "trigger": "select",
+          "selectedIndex": 2,
+          "selected": 3
+        }
+      }
+    },
+    {
+      "name": "meny-samme-igjen-sender-ingenting",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "selectedIndex": 2,
+      "tapped": 2,
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "meny-tomt-valg-sender-deselect",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "selectedIndex": 2,
+      "tapped": null,
+      "expect": {
+        "sent": true,
+        "target": "score.set",
+        "payload": {
+          "selectionMode": "single",
+          "trigger": "deselect",
+          "selectedIndex": null,
+          "selected": null
+        }
+      }
+    },
+    {
+      "name": "meny-tomt-valg-finnes-ikke-uten-allowsEmptySelection",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set",
+          "allowsEmptySelection": false
+        }
+      },
+      "selectedIndex": 2,
+      "tapped": null,
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "segment-trykk-ikke-valgt",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "presentationStyle": "segmented",
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "selectedIndex": 1,
+      "tapped": 2,
+      "expect": {
+        "sent": true,
+        "target": "score.set",
+        "payload": {
+          "selectionMode": "single",
+          "trigger": "select",
+          "selectedIndex": 2,
+          "selected": 3
+        }
+      }
+    },
+    {
+      "name": "segment-trykk-valgt-fjerner-valget",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "presentationStyle": "segmented",
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "selectedIndex": 2,
+      "tapped": 2,
+      "expect": {
+        "sent": true,
+        "target": "score.set",
+        "payload": {
+          "selectionMode": "single",
+          "trigger": "deselect",
+          "selectedIndex": null,
+          "selected": null
+        }
+      }
+    },
+    {
+      "name": "segment-trykk-valgt-uten-tomt-valg-sender-ingenting",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "presentationStyle": "segmented",
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set",
+          "allowsEmptySelection": false
+        }
+      },
+      "selectedIndex": 2,
+      "tapped": 2,
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "segment-foerste-valg-fra-ingenting",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "presentationStyle": "segmented",
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "selectedIndex": null,
+      "tapped": 0,
+      "expect": {
+        "sent": true,
+        "target": "score.set",
+        "payload": {
+          "selectionMode": "single",
+          "trigger": "select",
+          "selectedIndex": 0,
+          "selected": 1
+        }
+      }
+    },
+    {
+      "name": "item-id-sender-id",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "elements": [
+            {
+              "id": "a",
+              "title": "Alfa"
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            }
+          ],
+          "selectionPayloadMode": "item_id",
+          "selectionValueKeypath": "id",
+          "selectionActionKeypath": "x.set"
+        }
+      },
+      "selectedIndex": null,
+      "tapped": 1,
+      "expect": {
+        "sent": true,
+        "target": "x.set",
+        "payload": {
+          "selectionMode": "single",
+          "trigger": "select",
+          "selectedIndex": 1,
+          "selected": "b"
+        }
+      }
+    },
+    {
+      "name": "item-sender-hele-raden",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "elements": [
+            {
+              "id": "a",
+              "title": "Alfa"
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            }
+          ],
+          "selectionActionKeypath": "x.set"
+        }
+      },
+      "selectedIndex": null,
+      "tapped": 0,
+      "expect": {
+        "sent": true,
+        "target": "x.set",
+        "payload": {
+          "selectionMode": "single",
+          "trigger": "select",
+          "selectedIndex": 0,
+          "selected": {
+            "id": "a",
+            "title": "Alfa"
+          }
+        }
+      }
+    },
+    {
+      "name": "F-uten-handling-sendes-til-tilstand",
+      "kind": "pickerTap",
+      "decision": "F",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor"
+        }
+      },
+      "selectedIndex": null,
+      "tapped": 0,
+      "expect": {
+        "sent": true,
+        "target": "score.humor",
+        "payload": {
+          "selectionMode": "single",
+          "trigger": "select",
+          "selectedIndex": 0,
+          "selected": 1
+        }
+      }
+    },
+    {
+      "name": "uten-keypaths-sendes-ingenting",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "selectedIndex": null,
+      "tapped": 0,
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "ingen-valg-ingenting-aa-trykke",
+      "kind": "pickerTap",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [],
+          "presentationStyle": "segmented",
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "selectedIndex": null,
+      "tapped": 0,
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "tilstand-mangler-er-ikke-lastet",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "expect": {
+        "state": "notLoaded",
+        "selectedIndex": null
+      }
+    },
+    {
+      "name": "tilstand-null-er-tom",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "state": null,
+      "expect": {
+        "state": "empty",
+        "selectedIndex": null
+      }
+    },
+    {
+      "name": "tilstand-konvolutt-med-indeks",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "state": {
+        "selectionMode": "single",
+        "trigger": "select",
+        "selectedIndex": 3,
+        "selected": 4
+      },
+      "expect": {
+        "state": "selected",
+        "selectedIndex": 3
+      }
+    },
+    {
+      "name": "tilstand-konvolutt-med-bare-verdi",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "state": {
+        "selected": 4
+      },
+      "expect": {
+        "state": "selected",
+        "selectedIndex": 3
+      }
+    },
+    {
+      "name": "tilstand-bar-verdi",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "state": 4,
+      "expect": {
+        "state": "selected",
+        "selectedIndex": 3
+      }
+    },
+    {
+      "name": "tilstand-deselect-konvolutt-er-tom",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "state": {
+        "selectionMode": "single",
+        "trigger": "deselect",
+        "selectedIndex": null,
+        "selected": null
+      },
+      "expect": {
+        "state": "empty",
+        "selectedIndex": null
+      }
+    },
+    {
+      "name": "tilstand-ukjent-verdi-er-uten-treff",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "state": 9,
+      "expect": {
+        "state": "unmatched",
+        "selectedIndex": null
+      }
+    },
+    {
+      "name": "tilstand-indeks-utenfor-er-uten-treff",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set"
+        }
+      },
+      "state": {
+        "selectedIndex": 7
+      },
+      "expect": {
+        "state": "unmatched",
+        "selectedIndex": null
+      }
+    },
+    {
+      "name": "tilstand-item-id",
+      "kind": "pickerState",
+      "skeleton": {
+        "Picker": {
+          "elements": [
+            {
+              "id": "a",
+              "title": "Alfa"
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            }
+          ],
+          "selectionPayloadMode": "item_id",
+          "selectionValueKeypath": "id",
+          "selectionStateKeypath": "x.state"
+        }
+      },
+      "state": "b",
+      "expect": {
+        "state": "selected",
+        "selectedIndex": 1
+      }
+    },
+    {
+      "name": "G-tom-uten-tomt-valg-velger-ikke-foerste",
+      "kind": "pickerState",
+      "decision": "G",
+      "skeleton": {
+        "Picker": {
+          "label": "Humør",
+          "elements": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "selectionStateKeypath": "score.humor",
+          "selectionActionKeypath": "score.set",
+          "allowsEmptySelection": false
+        }
+      },
+      "state": null,
+      "expect": {
+        "state": "empty",
+        "selectedIndex": null
+      }
+    }
+  ]
+}

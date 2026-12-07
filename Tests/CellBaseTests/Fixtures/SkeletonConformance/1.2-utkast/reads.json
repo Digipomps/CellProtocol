@@ -1,0 +1,213 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.2-utkast",
+  "section": "Lesetilstand ved hver lesing (2.4a)",
+  "description": "Manglende nøkkel betyr ikke lastet ved hver lesing, ikke bare den første. Runneren SKAL sende lesingene gjennom samme lag som rendereren bruker til å lese og huske verdier.",
+  "cases": [
+    {
+      "name": "grense-lastet-saa-borte-er-ikke-lastet",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "maxKeypath": "sleep.latest"
+        }
+      },
+      "reads": [
+        {
+          "values": {
+            "sleep.latest": "22:00"
+          },
+          "source": "21:00"
+        },
+        {
+          "values": {},
+          "source": "21:00"
+        }
+      ],
+      "candidate": "23:00",
+      "expect": {
+        "sourceState": "valid",
+        "accepted": false,
+        "error": "boundsNotLoaded"
+      }
+    },
+    {
+      "name": "grense-null-saa-borte-er-ikke-lastet",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "maxKeypath": "sleep.latest"
+        }
+      },
+      "reads": [
+        {
+          "values": {
+            "sleep.latest": null
+          },
+          "source": "21:00"
+        },
+        {
+          "values": {},
+          "source": "21:00"
+        }
+      ],
+      "candidate": "07:00",
+      "expect": {
+        "sourceState": "valid",
+        "accepted": false,
+        "error": "boundsNotLoaded"
+      }
+    },
+    {
+      "name": "grense-borte-saa-tilbake-gjelder-igjen",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "maxKeypath": "sleep.latest"
+        }
+      },
+      "reads": [
+        {
+          "values": {
+            "sleep.latest": "22:00"
+          }
+        },
+        {
+          "values": {}
+        },
+        {
+          "values": {
+            "sleep.latest": "22:00"
+          }
+        }
+      ],
+      "candidate": "23:00",
+      "expect": {
+        "sourceState": "notLoaded",
+        "accepted": false,
+        "error": "aboveMax"
+      }
+    },
+    {
+      "name": "grense-endret-gjelder-ved-bekreftelse",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "maxKeypath": "sleep.latest"
+        }
+      },
+      "reads": [
+        {
+          "values": {
+            "sleep.latest": "23:30"
+          },
+          "source": "21:00"
+        },
+        {
+          "values": {
+            "sleep.latest": "22:00"
+          },
+          "source": "21:00"
+        }
+      ],
+      "candidate": "23:00",
+      "expect": {
+        "sourceState": "valid",
+        "accepted": false,
+        "error": "aboveMax"
+      }
+    },
+    {
+      "name": "kilde-lastet-saa-borte-er-ikke-lastet",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "reads": [
+        {
+          "source": "07:30"
+        },
+        {}
+      ],
+      "expect": {
+        "sourceState": "notLoaded"
+      }
+    },
+    {
+      "name": "kilde-null-saa-borte-er-ikke-lastet",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "reads": [
+        {
+          "source": null
+        },
+        {}
+      ],
+      "expect": {
+        "sourceState": "notLoaded"
+      }
+    },
+    {
+      "name": "kilde-borte-saa-null-er-tom",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "reads": [
+        {},
+        {
+          "source": null
+        }
+      ],
+      "expect": {
+        "sourceState": "empty"
+      }
+    },
+    {
+      "name": "J-toemming-sperres-naar-kilden-ikke-er-lastet",
+      "kind": "reads",
+      "decision": "J",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "reads": [
+        {
+          "source": "07:30"
+        },
+        {}
+      ],
+      "candidate": null,
+      "expect": {
+        "sourceState": "notLoaded",
+        "accepted": false,
+        "error": "sourceNotLoaded"
+      }
+    }
+  ]
+}

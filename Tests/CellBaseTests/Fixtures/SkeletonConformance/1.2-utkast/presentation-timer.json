@@ -1,0 +1,347 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.2-utkast",
+  "section": "Melding som lukker seg selv (13)",
+  "description": "autoDismissSeconds på presentation med kind overlay. Tider i sekunder. Nyttelasten til closeActionKeypath har reason «timeout».",
+  "cases": [
+    {
+      "name": "utloeper",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 6,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": [
+          {
+            "at": 6,
+            "target": "message.close",
+            "reason": "timeout"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "pause-ved-fokus",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 6,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        },
+        {
+          "at": 2,
+          "event": "focusStart"
+        },
+        {
+          "at": 4,
+          "event": "focusEnd"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": [
+          {
+            "at": 8,
+            "target": "message.close",
+            "reason": "timeout"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pause-ved-peker",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 6,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        },
+        {
+          "at": 5,
+          "event": "hoverStart"
+        },
+        {
+          "at": 9,
+          "event": "hoverEnd"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": [
+          {
+            "at": 10,
+            "target": "message.close",
+            "reason": "timeout"
+          }
+        ]
+      }
+    },
+    {
+      "name": "skjult-foer-utloep",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 6,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        },
+        {
+          "at": 3,
+          "event": "hidden"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": []
+      }
+    },
+    {
+      "name": "vist-paa-nytt-starter-paa-nytt",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 6,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        },
+        {
+          "at": 3,
+          "event": "hidden"
+        },
+        {
+          "at": 10,
+          "event": "shown"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": [
+          {
+            "at": 16,
+            "target": "message.close",
+            "reason": "timeout"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare-en-lukking-per-visning",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 6,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        }
+      ],
+      "until": 60,
+      "expect": {
+        "closes": [
+          {
+            "at": 6,
+            "target": "message.close",
+            "reason": "timeout"
+          }
+        ]
+      }
+    },
+    {
+      "name": "skjermleser-stopper-fristen",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 6,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "assistiveOn"
+        },
+        {
+          "at": 0,
+          "event": "shown"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": []
+      }
+    },
+    {
+      "name": "ugyldig-verdi",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 0,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": [],
+        "diagnostics": [
+          "invalidAutoDismiss"
+        ]
+      }
+    },
+    {
+      "name": "uten-lukkehandling",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "overlay",
+              "placement": "bottom",
+              "autoDismissSeconds": 6
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": [],
+        "diagnostics": [
+          "missingCloseAction"
+        ]
+      }
+    },
+    {
+      "name": "modal-ignoreres",
+      "kind": "presentationTimer",
+      "skeleton": {
+        "Text": {
+          "text": "Lagret",
+          "modifiers": {
+            "presentation": {
+              "kind": "modal",
+              "placement": "bottom",
+              "autoDismissSeconds": 6,
+              "closeActionKeypath": "message.close"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "at": 0,
+          "event": "shown"
+        }
+      ],
+      "until": 30,
+      "expect": {
+        "closes": [],
+        "diagnostics": []
+      }
+    }
+  ]
+}
