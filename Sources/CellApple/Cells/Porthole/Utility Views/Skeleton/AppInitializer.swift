@@ -252,6 +252,30 @@ public enum AppInitializer {
         )
         try await registerResolve(
             on: resolver,
+            name: "PlaceContext",
+            cellScope: .identityUnique,
+            persistency: .persistant,
+            identityDomain: "private",
+            type: PlaceContextCell.self
+        )
+        try await registerResolve(
+            on: resolver,
+            name: "SocialPresenceContext",
+            cellScope: .identityUnique,
+            persistency: .persistant,
+            identityDomain: "private",
+            type: SocialPresenceContextCell.self
+        )
+        try await registerResolve(
+            on: resolver,
+            name: "TimeRhythmContext",
+            cellScope: .identityUnique,
+            persistency: .persistant,
+            identityDomain: "private",
+            type: TimeRhythmContextCell.self
+        )
+        try await registerResolve(
+            on: resolver,
             name: "ContextFlowFilter",
             cellScope: .identityUnique,
             persistency: .persistant,
