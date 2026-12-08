@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
+
+import Foundation
+import XCTest
+@testable import CellBase
+
+/// test.compose.one-form and test.compose.evaluate in
+/// PDD_perspective-i-butler-tolkning_2026-12-06: the runtime reads the
+/// composition the register declares (Book 36) and has no notation of its own.
+final class PurposeCompositionDeclarationTests: XCTestCase {
+
+    private let members = ["purpose://a", "purpose://b", "purpose://c"]
+
+    private func context(_ fulfilled: [(String, TimeInterval)]) -> PurposeCompositionEvaluationContext {
+        PurposeCompositionEvaluationContext(
+            evaluatedAt: 1_000,
+            purposeResolutions: fulfilled.map { PurposeResolutionRecord(purposeRef: $0.0, resolvedAt: $0.1) }
+        )
+    }
+
+    private func declaration(_ json: String) throws -> PurposeCompositionDeclaration {
+        try JSONDecoder().decode(PurposeCompositionDeclaration.self, from: Data(json.utf8))
+    }
+
+    func testAllOfIsFulfilledOnlyWhenEveryMemberIs() throws {
+        let composition = try PurposeComposition(declaration: declaration(#"{"kind":"allOf"}"#), members: members)
+        XCTAssertEqual(composition, .allOf(members.map { .leaf($0) }))
+
+        let partial = composition.evaluate(in: context([("purpose://a", 10), ("purpose://c", 20)]))
+        XCTAssertEqual(partial.status, .partial)
+        XCTAssertEqual(partial.missingPurposeRefs, ["purpose://b"])
+
+        let done = composition.evaluate(in: context([("purpose://a", 10), ("purpose://b", 30), ("purpose://c", 20)]))
+        XCTAssertEqual(done.status, .satisfied)
+        XCTAssertEqual(done.completedAt, 30)
+    }
+
+    func testSequenceFollowsTheDefinedOrder() throws {
+        let composition = try PurposeComposition(declaration: declaration(#"{"kind":"sequence"}"#), members: members)
+        let inOrder = composition.evaluate(in: context([("purpose://a", 10), ("purpose://b", 20), ("purpose://c", 30)]))
+        XCTAssertEqual(inOrder.status, .satisfied)
+
+        let outOfOrder = composition.evaluate(in: context([("purpose://a", 30), ("purpose://b", 20), ("purpose://c", 40)]))
+        XCTAssertNotEqual(outOfOrder.status, .satisfied)
+        XCTAssertEqual(outOfOrder.blockingReason, "outOfOrderResolution")
+    }
+
+    func testAnyOfDefaultsToOneAndMinIsTheQuorum() throws {
+        let one = try PurposeComposition(declaration: declaration(#"{"kind":"anyOf"}"#), members: members)
+        XCTAssertEqual(one, .anyOf(members.map { .leaf($0) }))
+        XCTAssertEqual(one.evaluate(in: context([("purpose://b", 10)])).status, .satisfied)
+        XCTAssertEqual(one.evaluate(in: context([])).status, .unsatisfied)
+
+        let two = try PurposeComposition(declaration: declaration(#"{"kind":"anyOf","min":2}"#), members: members)
+        XCTAssertEqual(two, .atLeast(requiredCount: 2, children: members.map { .leaf($0) }))
+        XCTAssertNotEqual(two.evaluate(in: context([("purpose://b", 10)])).status, .satisfied)
+        XCTAssertEqual(two.evaluate(in: context([("purpose://b", 10), ("purpose://c", 20)])).status, .satisfied)
+    }
+
+    func testFirstOfIsSettledByTheFirstFulfilledMemberInOrder() throws {
+        let composition = try PurposeComposition(declaration: declaration(#"{"kind":"firstOf"}"#), members: members)
+        XCTAssertNil(composition.settledMember(in: context([])))
+        XCTAssertEqual(composition.evaluate(in: context([])).status, .unsatisfied)
+
+        let both = context([("purpose://c", 10), ("purpose://b", 20)])
+        XCTAssertEqual(composition.evaluate(in: both).status, .satisfied)
+        XCTAssertEqual(composition.settledMember(in: both), "purpose://b")
+    }
+
+    func testInvariantIsNotEvaluatedAtRuntime() throws {
+        let invariant = try declaration(#"{"kind":"invariant","over":"purpose://x"}"#)
+        XCTAssertThrowsError(try PurposeComposition(declaration: invariant, members: members)) { error in
+            XCTAssertEqual(error as? PurposeCompositionDeclarationError, .notEvaluatedAtRuntime("invariant"))
+        }
+    }
+
+    func testWhatTheRegisterRejectsIsRejectedHereToo() throws {
+        func error(_ json: String, _ members: [String]) -> PurposeCompositionDeclarationError? {
+            do {
+                _ = try PurposeComposition(declaration: declaration(json), members: members)
+                return nil
+            } catch {
+                return error as? PurposeCompositionDeclarationError
+            }
+        }
+        XCTAssertEqual(error(#"{"kind":"nOf"}"#, members), .unknownKind("nOf"))
+        XCTAssertEqual(error(#"{"kind":"allOf"}"#, []), .noMembers)
+        XCTAssertEqual(error(#"{"kind":"anyOf","min":4}"#, members), .minOutOfRange(min: 4, members: 3))
+        XCTAssertEqual(error(#"{"kind":"anyOf","min":0}"#, members), .minOutOfRange(min: 0, members: 3))
+        XCTAssertEqual(error(#"{"kind":"allOf","min":2}"#, members), .unexpectedField(kind: "allOf", field: "min"))
+        XCTAssertEqual(error(#"{"kind":"allOf","over":"purpose://x"}"#, members), .unexpectedField(kind: "allOf", field: "over"))
+        XCTAssertEqual(error(#"{"kind":"allOf"}"#, ["purpose://a", "purpose://a"]), .duplicateMember("purpose://a"))
+    }
+}
