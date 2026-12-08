@@ -2034,7 +2034,8 @@ public class CellResolver: CellResolverProtocol {
     private func emitCellWithReference(reference: String, identity: Identity) async throws -> Emit {
         if isUUID(reference) {
             if let cell = await loadCellFromMemory(uuid:reference) {
-                if cell.cellScope == .identityUnique {
+                await adoptEntityUniqueScopeIfRegistered(cell)
+                if cell.cellScope.isOwnerBound {
                     guard try await validatesIdentityUniqueDirectReferenceAccess(
                         cell,
                         requester: identity
@@ -2108,6 +2109,11 @@ public class CellResolver: CellResolverProtocol {
                 identity: identity
             )
             return emitter
+        case .entityUnique:
+            if let linked = try await emitLinkedEntityUniqueCell(reference: reference, resolve: resolve, identity: identity) {
+                return linked
+            }
+            fallthrough
         case .identityUnique:
             if let existingUUID = await auditor.loadIdentityCellUuid(
                 name: reference,
@@ -2772,7 +2778,7 @@ public class CellResolver: CellResolverProtocol {
     public func refreshNamedResolveOwnersFromCurrentVault() async {}
     
     public func registerNamedEmitCell(name: String, emitCell: Emit, scope: CellUsageScope = .scaffoldUnique /*, persistancy: Persistancy = .ephemeral */, identity: Identity) async throws {
-        if scope == .identityUnique {
+        if scope.isOwnerBound {
             guard case .valid = try await validateIdentityUniqueOwner(
                 emitCell,
                 requester: identity
@@ -2788,7 +2794,7 @@ public class CellResolver: CellResolverProtocol {
         case .scaffoldUnique:
             try? await auditor.registerReference(emitCell, endpoint: name)
             
-        case .identityUnique:
+        case .identityUnique, .entityUnique:
             try await auditor.registerPersonalReference(emitCell, endpoint: name, identity: identity)
         }
         let resolve = await auditor.loadNamedResolve(name)
@@ -2994,7 +3000,8 @@ public class CellResolver: CellResolverProtocol {
         case .unavailable:
             throw CellSetupError.persistedCellUnavailable
         }
-        if emitCell.cellScope == .identityUnique {
+        await adoptEntityUniqueScopeIfRegistered(emitCell)
+        if emitCell.cellScope.isOwnerBound {
             guard let requester else {
                 throw CellSetupError.ownerAuthorityUnavailable
             }
@@ -3112,10 +3119,107 @@ public class CellResolver: CellResolverProtocol {
         ) {
             return true
         }
+        if emitCell.cellScope == .entityUnique,
+           await requesterIsVerifiedSameEntity(asOwnerOf: emitCell, requester: requester) {
+            return true
+        }
         guard let generalCell = emitCell as? GeneralCell else {
             return false
         }
         return await generalCell.hasVerifiedAuthorizationContract(for: requester)
+    }
+
+    // MARK: entityUnique (PDD identitet-og-entitet-retting AP 4.1)
+
+    /// The identity whose personal references hold the entity's instance: the
+    /// requester itself, or the single owner it has a verified `same_entity`
+    /// link to for `domain`. Links to more than one owner are ambiguous and
+    /// fail closed (nil).
+    private func entityUniqueKeyIdentity(for requester: Identity, domain: String) async -> Identity? {
+        let owners = await IdentityLinkRegistry.shared.sameEntityOwnerUUIDs(
+            requesterUUID: requester.uuid,
+            requesterSigningKey: requester.publicSecureKey?.compressedKey,
+            domain: domain
+        )
+        switch owners.count {
+        case 0: return requester
+        case 1: return Identity(owners[0], displayName: "entity-owner", identityVault: nil)
+        default:
+            CellBase.diagnosticLog("entityUnique: requester linked to \(owners.count) owners; refused", domain: .resolver)
+            return nil
+        }
+    }
+
+    /// A link is evidence, checked again on every resolve: active `same_entity`
+    /// link to the cell's stored owner for the cell's domain, and proof that the
+    /// requester controls the linked key. Never used for identity-unique cells.
+    private func requesterIsVerifiedSameEntity(asOwnerOf cell: Emit, requester: Identity) async -> Bool {
+        guard cell.cellScope == .entityUnique,
+              let owner = try? await cell.getOwner(requester: requester),
+              owner.uuid != requester.uuid,
+              await IdentityLinkRegistry.shared.sameEntityLink(
+                ownerUUID: owner.uuid,
+                requesterUUID: requester.uuid,
+                requesterSigningKey: requester.publicSecureKey?.compressedKey,
+                domain: cell.identityDomain
+              ) != nil else {
+            return false
+        }
+        return await requesterProvesSigningControl(requester, domain: cell.identityDomain, resource: cell.uuid)
+    }
+
+    private func validatesEntityUniqueAccess(_ cell: Emit, requester: Identity) async throws -> Bool {
+        if case .valid = try await validateIdentityUniqueOwner(cell, requester: requester) {
+            return true
+        }
+        return await requesterIsVerifiedSameEntity(asOwnerOf: cell, requester: requester)
+    }
+
+    /// Cells persisted while their resolve was identity-unique keep that scope
+    /// in their data. When the registered resolve for the instance's name is now
+    /// entity-unique, the policy wins (one-way: entityUnique is never narrowed
+    /// back, and nothing else is widened).
+    private func adoptEntityUniqueScopeIfRegistered(_ cell: Emit) async {
+        guard cell.cellScope == .identityUnique,
+              let name = await auditor.personalCellName(for: cell.uuid),
+              let resolve = await auditor.loadNamedResolve(name),
+              resolve.cellScope == .entityUnique else {
+            return
+        }
+        cell.cellScope = .entityUnique
+    }
+
+    /// Named resolve for a requester that is linked to the entity's owner. Opens
+    /// only an instance the owner already has; a link never creates one.
+    /// Returns nil when the requester is the entity's owner itself.
+    private func emitLinkedEntityUniqueCell(reference: String, resolve: CellResolve?, identity: Identity) async throws -> Emit? {
+        guard let domain = resolve?.identityDomain else { throw CellResolverError.cellNotFound }
+        guard let key = await entityUniqueKeyIdentity(for: identity, domain: domain) else {
+            throw CellSetupError.ownerAuthorityUnavailable
+        }
+        guard key.uuid != identity.uuid else { return nil }
+        let cell: Emit
+        if let loaded = await auditor.loadIdentityCellInstance(name: reference, identity: key) {
+            cell = loaded
+        } else if let uuid = await auditor.loadIdentityCellUuid(name: reference, identity: key) {
+            switch await loadTypedEmitCellResult(with: uuid) {
+            case .loaded(let loaded): cell = loaded
+            case .missing: throw CellResolverError.cellNotFound
+            case .unavailable: throw CellSetupError.persistedCellUnavailable
+            }
+        } else {
+            throw CellResolverError.cellNotFound
+        }
+        if cell.cellScope == .identityUnique, resolve?.cellScope == .entityUnique {
+            cell.cellScope = .entityUnique
+        }
+        guard try await validatesEntityUniqueAccess(cell, requester: identity) else {
+            throw CellSetupError.ownerAuthorityUnavailable
+        }
+        _ = try await prepareCellForRuntime(cell)
+        try await auditor.registerPersonalReference(cell, endpoint: reference, identity: key)
+        await applyLifecycleTrackingIfNeeded(cell: cell, resolve: resolve, endpoint: reference, identity: identity)
+        return cell
     }
 
     /// Use the same scoped identity-origin envelope as GeneralCell. Bridge
@@ -3170,7 +3274,7 @@ public class CellResolver: CellResolverProtocol {
         case .unavailable:
             throw CellSetupError.persistedCellUnavailable
         }
-        if emitCell.cellScope == .identityUnique {
+        if emitCell.cellScope.isOwnerBound {
             throw CellSetupError.ownerAuthorityUnavailable
         }
         _ = try await prepareCellForRuntime(emitCell)

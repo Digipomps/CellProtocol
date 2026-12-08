@@ -21,8 +21,19 @@ public enum CellResolveInitMethod : Codable { //
 public enum CellUsageScope: String {
     case scaffoldUnique
     case template
-//        case entityUnique
+    /// One instance per entity (PDD identitet-og-entitet-retting AP 4.1).
+    /// The instance is keyed on the entity's owner identity. It opens for
+    /// that owner, or for an identity with a verified `same_entity` link to
+    /// the owner for the cell's domain that also proves its own key.
+    /// `identityUnique` keeps meaning one instance per identity: a link never
+    /// opens an identity-unique cell.
+    case entityUnique
     case identityUnique
+}
+
+extension CellUsageScope {
+    /// Scopes whose instances belong to an owner and are never shared by name.
+    public var isOwnerBound: Bool { self == .identityUnique || self == .entityUnique }
 }
 
 extension CellUsageScope: Codable {
