@@ -1,0 +1,578 @@
+{
+ "schema": "haven.purpose-notation.v1.fixtures",
+ "about": "Samsvarsfixtures. Hver implementasjon (Python, Swift/CellBase, Kotlin) skal gi samme resultat. Feilkoder: not-a-string, empty, not-a-purpose-ref, bad-syntax, too-long, reserved-first-segment, unmapped-commons-term, unknown, retired-without-successor. Seksjonen syntax prøver bare formen (ingen trimming, ingen omskriving, uten register): ok eller en feilkode.",
+ "registry": [
+  {
+   "purposeRef": "purpose://root",
+   "parentRef": null,
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "active",
+   "scope": "commons",
+   "matchingHints": {
+    "aliases": [
+     "likeverd"
+    ]
+   }
+  },
+  {
+   "purposeRef": "purpose://human-agency",
+   "parentRef": "purpose://root",
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "draft",
+   "scope": "commons"
+  },
+  {
+   "purposeRef": "purpose://exchange",
+   "parentRef": "purpose://human-agency",
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "candidate",
+   "scope": "protocol"
+  },
+  {
+   "purposeRef": "purpose://exchange.buy",
+   "parentRef": "purpose://exchange",
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "candidate",
+   "scope": "protocol"
+  },
+  {
+   "purposeRef": "purpose://game-workshop",
+   "parentRef": "purpose://human-agency",
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "candidate",
+   "scope": "personal",
+   "scopeName": "family-learning"
+  },
+  {
+   "purposeRef": "purpose://reservation.time-and-place",
+   "parentRef": "purpose://human-agency",
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "candidate",
+   "scope": "protocol",
+   "formerRefs": [
+    "purpose://arendalsuka.book-slot"
+   ]
+  },
+  {
+   "purposeRef": "purpose://palazzo.table.reserve",
+   "parentRef": "purpose://reservation.time-and-place",
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "candidate",
+   "scope": "domain",
+   "scopeName": "palazzo"
+  },
+  {
+   "purposeRef": "purpose://event.registration-old",
+   "parentRef": "purpose://human-agency",
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "retired",
+   "scope": "domain",
+   "scopeName": "conference",
+   "replacedBy": "purpose://reservation.time-and-place"
+  },
+  {
+   "purposeRef": "purpose://prompt.unknown",
+   "parentRef": "purpose://root",
+   "title": "t",
+   "summary": "s",
+   "goal": {
+    "goalRef": "goal.x",
+    "outcome": "o",
+    "successSignals": [
+     "s"
+    ],
+    "verifier": "v"
+   },
+   "status": "active",
+   "scope": "commons",
+   "matchingHints": {
+    "aliases": [
+     "ukjent"
+    ]
+   }
+  }
+ ],
+ "commons": {
+  "purpose.buy": "purpose://exchange.buy",
+  "purpose.human-equal-worth": "purpose://root"
+ },
+ "normalize": [
+  {
+   "input": "purpose://exchange.buy",
+   "ref": "purpose://exchange.buy"
+  },
+  {
+   "input": "  purpose://exchange.buy. ",
+   "ref": "purpose://exchange.buy"
+  },
+  {
+   "input": "purpose://candidate.game-workshop",
+   "ref": "purpose://game-workshop"
+  },
+  {
+   "input": "candidate.game-workshop",
+   "ref": "purpose://game-workshop"
+  },
+  {
+   "input": "purpose.buy",
+   "ref": "purpose://exchange.buy"
+  },
+  {
+   "input": "purpose.human-equal-worth",
+   "ref": "purpose://root"
+  },
+  {
+   "input": "purpose.sell",
+   "error": "unmapped-commons-term"
+  },
+  {
+   "input": "purpose://arendalsuka.book-slot",
+   "ref": "purpose://reservation.time-and-place"
+  },
+  {
+   "input": "purpose://event.registration-old",
+   "ref": "purpose://reservation.time-and-place"
+  },
+  {
+   "input": "purpose://haven/communicate",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://Project.Uppercase",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://under_score",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://draft.something",
+   "error": "reserved-first-segment"
+  },
+  {
+   "input": "purpose://unknown",
+   "error": "reserved-first-segment"
+  },
+  {
+   "input": "purpose://prompt.unknown",
+   "ref": "purpose://prompt.unknown"
+  },
+  {
+   "input": "purpose://not.in.registry",
+   "error": "unknown"
+  },
+  {
+   "input": "create and manage",
+   "error": "not-a-purpose-ref"
+  },
+  {
+   "input": "",
+   "error": "empty"
+  },
+  {
+   "input": "purpose://candidate.Game_Workshop",
+   "error": "bad-syntax",
+   "note": "ingen gjetting etter omskrivingen"
+  },
+  {
+   "input": "purpose://candidate.draft.x",
+   "error": "reserved-first-segment",
+   "note": "omskrevet ref er fortsatt reservert"
+  },
+  {
+   "input": "purpose://candidate.",
+   "error": "reserved-first-segment",
+   "note": "punktum til slutt fjernes; purpose://candidate er reservert"
+  }
+ ],
+ "validateNode": [
+  {
+   "name": "gyldig kandidat med scope",
+   "valid": true,
+   "node": {
+    "purposeRef": "purpose://exchange.sell",
+    "parentRef": "purpose://exchange",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "candidate",
+    "scope": "protocol"
+   }
+  },
+  {
+   "name": "mangler parentRef",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": null,
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "candidate",
+    "scope": "protocol"
+   }
+  },
+  {
+   "name": "forelder finnes ikke",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": "purpose://nope",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "candidate",
+    "scope": "protocol"
+   }
+  },
+  {
+   "name": "bredere scope enn forelder",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": "purpose://exchange",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "candidate",
+    "scope": "commons"
+   }
+  },
+  {
+   "name": "domain uten scopeName",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": "purpose://reservation.time-and-place",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "candidate",
+    "scope": "domain"
+   }
+  },
+  {
+   "name": "protocol med scopeName",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": "purpose://exchange",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "candidate",
+    "scope": "protocol",
+    "scopeName": "palazzo"
+   }
+  },
+  {
+   "name": "ukjent status",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": "purpose://exchange",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "proposed",
+    "scope": "protocol"
+   }
+  },
+  {
+   "name": "retired uten replacedBy",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": "purpose://exchange",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "retired",
+    "scope": "protocol"
+   }
+  },
+  {
+   "name": "active uten uttrykk",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": "purpose://exchange",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "active",
+    "scope": "protocol"
+   }
+  },
+  {
+   "name": "candidate-prefiks i ref",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://candidate.x",
+    "parentRef": "purpose://exchange",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "candidate",
+    "scope": "protocol"
+   }
+  },
+  {
+   "name": "mangler scope",
+   "valid": false,
+   "node": {
+    "purposeRef": "purpose://x",
+    "parentRef": "purpose://exchange",
+    "title": "t",
+    "summary": "s",
+    "goal": {
+     "goalRef": "goal.x",
+     "outcome": "o",
+     "successSignals": [
+      "s"
+     ],
+     "verifier": "v"
+    },
+    "status": "candidate",
+    "scope": null
+   }
+  }
+ ],
+ "syntax": [
+  {
+   "input": "purpose://exchange.buy",
+   "ok": true
+  },
+  {
+   "input": "purpose://root",
+   "ok": true
+  },
+  {
+   "input": "purpose://prompt.unknown",
+   "ok": true
+  },
+  {
+   "input": "purpose://a1-b2.c3",
+   "ok": true
+  },
+  {
+   "input": "purpose://root.child",
+   "ok": true,
+   "note": "root er ikke reservert som første ledd"
+  },
+  {
+   "input": "purpose://prompt.unknown.more",
+   "ok": true
+  },
+  {
+   "input": "purpose://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": true,
+   "note": "128 tegn"
+  },
+  {
+   "input": "",
+   "error": "not-a-purpose-ref"
+  },
+  {
+   "input": "purpose:create and manage",
+   "error": "not-a-purpose-ref"
+  },
+  {
+   "input": "purpose.perspective-management",
+   "error": "not-a-purpose-ref"
+  },
+  {
+   "input": " purpose://exchange.buy",
+   "error": "not-a-purpose-ref",
+   "note": "syntakssjekken trimmer ikke; det gjør normalize"
+  },
+  {
+   "input": "purpose://",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://exchange.buy ",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://-exchange",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://exchange-",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://exchange..buy",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://bytte.kjøp",
+   "error": "bad-syntax"
+  },
+  {
+   "input": "purpose://candidate.x",
+   "error": "reserved-first-segment"
+  },
+  {
+   "input": "purpose://tmp",
+   "error": "reserved-first-segment"
+  },
+  {
+   "input": "purpose://unknown.more",
+   "error": "reserved-first-segment"
+  },
+  {
+   "input": "purpose://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "error": "too-long",
+   "note": "129 tegn"
+  },
+  {
+   "input": "purpose://éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "error": "too-long",
+   "note": "60 grafemer, 130 Unicode-skalarer: lengden måles i skalarer (ref.maxLengthUnit)"
+  }
+ ]
+}
