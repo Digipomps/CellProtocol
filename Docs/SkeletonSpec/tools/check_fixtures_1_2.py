@@ -118,11 +118,26 @@ def run_reads(c):
     for r in c["reads"]:  # every read replaces what is known; nothing is remembered
         values = dict(r.get("values", {}))
         source = r["source"] if "source" in r else MISSING
+        if "sourceError" in r:  # a failed read is not loaded, whatever was read before (2.4a)
+            source = MISSING
     st = ti_source(body, source, values)
     out = {"sourceState": st}
     if "candidate" in c:
         out.update(ti_confirm(body, c["candidate"], values, st, True))
     return out
+
+
+READ_ERRORS = {"denied", "timeout", "closed"}
+
+
+def run_source(c):
+    # Only the read-error cases of 1.2 use kind "source"; the 1.1 rules otherwise apply.
+    name, body = unwrap(c["skeleton"])
+    if "sourceError" in c:
+        assert c["sourceError"] in READ_ERRORS, c["sourceError"]
+        return {"state": "notLoaded"}
+    assert name == "TimeInput", "run_source without sourceError covers TimeInput only"
+    return {"state": ti_source(body, c["source"] if "source" in c else MISSING, {})}
 
 
 # ------------------------------------------------------------------ Picker
@@ -508,7 +523,7 @@ def timer(c):
 
 
 RUN = {
-    "reads": run_reads, "pickerTap": picker_tap, "pickerState": picker_state, "calendarDay": calendar_day,
+    "reads": run_reads, "source": run_source, "pickerTap": picker_tap, "pickerState": picker_state, "calendarDay": calendar_day,
     "scrollTarget": scroll_target, "stepperTap": stepper, "presentationTimer": timer,
 }
 total = 0

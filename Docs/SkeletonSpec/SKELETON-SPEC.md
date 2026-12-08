@@ -18,6 +18,7 @@ Svar på Vegars forslag 2–7 (korrespondanse sekvens 68) og spørsmålene i sek
 8. **`inputMode`** på `TextField` og `TextArea` (avsnitt 12).
 9. **`autoDismissSeconds`** på `presentation` (avsnitt 13).
 10. Fixtureformatet har nye typer og feltet `decision` (5).
+11. **Lesing som feiler** (2.4a, tillegg 8. desember 2026, lovet Vegar i sekvens 81): en lesing som blir nektet, ikke får svar eller blir lukket, gir tilstanden *ikke lastet*. Den er aldri tom og aldri grunnlag for tømming (`sourceNotLoaded`). I fixturene uttrykkes den med `sourceError` (5.1). Ny fil `source-read-error.json` og to nye tilfeller i `reads.json`. Swift (`sourceState(_:readError:context:)`) og web (`skeleton-spec-rules.js`) kjører `source`-tilfellene. Ingen renderer leser ennå feilen fra sin egen lesekanal.
 
 **Beslutninger F–K** (Kjetil, 7. desember 2026):
 
@@ -194,6 +195,7 @@ Tilstandene i 2.3a og 2.4 gjelder **hver** lesing, ikke bare den første. Det gj
 - En nøkkel som manglet ved forrige lesing og nå er `null`, er tom.
 - En nøkkel som var lastet, og som mangler ved en senere lesing, er *ikke lastet* igjen. Rendereren SKAL IKKE gjøre den om til `null`, og SKAL IKKE fortsette å bruke den gamle verdien.
 - Kan en runtime ikke skille manglende nøkkel fra `null`, SKAL den regne verdien som ikke lastet. Det er den trygge feilen: bekreftelse sperres (`boundsNotLoaded`) til verdien kommer. Den motsatte feilen fjerner en grense uten varsel, og viser en verdi som ikke er lastet, som tom.
+- **En lesing som feiler, er ikke lastet** (tillegg 8. desember 2026). Det gjelder når lesingen blir nektet, ikke får svar innen runtimens frist, eller når forbindelsen lukkes før svaret kommer. Det gjelder også om runtimen har en verdi fra en tidligere lesing. Den verdien SKAL IKKE vises som gjeldende. En lesing som feiler, SKAL IKKE gi tilstanden `empty`, og den SKAL IKKE gjøres om til `null`. Tømming sperres derfor med `sourceNotLoaded` (2.6), mens bekreftelse av en ny verdi fortsatt er tillatt. En grense fra keypath som ikke kan leses, er ikke lastet (`boundsNotLoaded`, 2.3a). Feilen SKAL vises som *ikke lastet*, eventuelt med grunnen. Den er ingen konfigurasjonsfeil. En ny vellykket lesing gjelder igjen.
 - Fixtures av typen `reads` (5) sender lesingene i rekkefølge. Runneren SKAL kjøre dem gjennom samme lag som rendereren bruker til å lese og huske verdier, ikke bare gjennom den rene regelfunksjonen.
 
 Bakgrunn: Kotlin-resolveren ga etter første lesing `null` for en manglende nøkkel (sekvens 71). Med `allowsEmpty` kunne brukeren da tømme et felt som bare ikke var lastet, og scaffoldet ville lese `null` som en bevisst sletting.
@@ -399,13 +401,16 @@ Fixturene for 1.2 ligger i undermappen `1.2-utkast/` og har `"spec": "skeleton-s
 
 | `kind` | Inndata | `expect` |
 |---|---|---|
-| `reads` | `skeleton` (TimeInput/DateInput); `reads`: lesinger i rekkefølge, hver med `values` (som `context.values`) og eventuelt `source` (fraværende = ikke lastet); valgfritt `candidate` | `sourceState` etter siste lesing; med `candidate` også som `confirm` |
+| `reads` | `skeleton` (TimeInput/DateInput); `reads`: lesinger i rekkefølge, hver med `values` (som `context.values`), eventuelt `source` (fraværende = ikke lastet) og eventuelt `sourceError`; valgfritt `candidate` | `sourceState` etter siste lesing; med `candidate` også som `confirm` |
+| `source` | som i 1.1, pluss valgfritt `sourceError` | `state` (2.4). Med `sourceError` alltid `notLoaded` |
 | `pickerTap` | `skeleton`; `selectedIndex` (gjeldende, `null` = ingen); `tapped`: plass, eller `null` for «ingen valgt» | `sent`; ved ja `target` og `payload` |
 | `pickerState` | `skeleton`; `state` (fraværende = ikke lastet) | `state` (`notLoaded`/`empty`/`selected`/`unmatched`) og `selectedIndex` |
 | `calendarDay` | `spec`; valgfritt `context.userTimeZone`; valgfritt `tap`: `{"slot": "HH:mm"}` eller `{"occurrence": id}` | `layout`, `axisStartMinute`, `axisEndMinute`, `blocks` (`id`, `startMinute`, `endMinute`, `column`, `columns`, eventuelt `continues`) i rekkefølgen fra 9.3, `allDay` (id-er), `nonexistentRanges`, `diagnostics`, og ved trykk `payload` |
 | `scrollTarget` | `skeleton`; `values`; valgfritt `remembered`; for `List` også `rows` og `rowModifiers` | `target` (`{"path": [...]}` ned gjennom `elements`, `{"row": n}` for `List`, eller `null`) og `diagnostics` |
 | `stepperTap` | `skeleton`; `source` (fraværende = ikke lastet); `direction` (`up`/`down`) | `accepted`; ved ja `target` og `payloadText` (sammenlignes som tekst); ved nei `reason` og eventuelt `configurationErrors` |
 | `presentationTimer` | `skeleton`; `events` (`at` i sekunder, `event`: `shown`, `hidden`, `focusStart`, `focusEnd`, `hoverStart`, `hoverEnd`, `assistiveOn`); `until` | `closes` (`at`, `target`, `reason`) og `diagnostics` |
+
+**Lesefeil i fixturene.** `"sourceError": "denied" | "timeout" | "closed"` betyr at lesingen av `keypath` feilet: den ble nektet, fikk ikke svar, eller forbindelsen ble lukket. Feltet står på et `source`-tilfelle eller på én lesing i `reads`. Er det satt, er `source` i samme tilfelle eller lesing en gammel verdi runtimen kan ha husket. Den SKAL IKKE brukes. En runner SKAL kjenne de tre verdiene og feile på andre. En runtime trenger ikke skille mellom grunnene; alle tre gir `notLoaded`. Grunnen er med for at runtimen skal kunne vise den. Lesefeil for en grense fra keypath uttrykkes som før, med en nøkkel som mangler i `values`.
 
 `decode` utvides med feltene `presentationStyle`, `allowsEmptySelection`, `selectionMode`, `confirmTarget` og `optionLabels` for Picker, med `inputMode` for TextField og TextArea, og med Stepper.
 

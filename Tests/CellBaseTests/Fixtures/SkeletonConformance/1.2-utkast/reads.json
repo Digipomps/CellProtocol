@@ -207,6 +207,62 @@
         "accepted": false,
         "error": "sourceNotLoaded"
       }
+    },
+    {
+      "name": "kilde-lastet-saa-lesefeil-sperrer-toemming",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "reads": [
+        {
+          "values": {},
+          "source": "21:00"
+        },
+        {
+          "values": {},
+          "sourceError": "denied"
+        }
+      ],
+      "candidate": null,
+      "expect": {
+        "sourceState": "notLoaded",
+        "accepted": false,
+        "error": "sourceNotLoaded"
+      }
+    },
+    {
+      "name": "kilde-lastet-saa-lesefeil-ny-verdi-tillatt",
+      "kind": "reads",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "reads": [
+        {
+          "values": {},
+          "source": "21:00"
+        },
+        {
+          "values": {},
+          "source": "21:00",
+          "sourceError": "timeout"
+        }
+      ],
+      "candidate": "22:30",
+      "expect": {
+        "sourceState": "notLoaded",
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "22:30"
+      }
     }
   ]
 }
