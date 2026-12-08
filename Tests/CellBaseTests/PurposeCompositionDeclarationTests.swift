@@ -92,4 +92,71 @@ final class PurposeCompositionDeclarationTests: XCTestCase {
         XCTAssertEqual(error(#"{"kind":"allOf","over":"purpose://x"}"#, members), .unexpectedField(kind: "allOf", field: "over"))
         XCTAssertEqual(error(#"{"kind":"allOf"}"#, ["purpose://a", "purpose://a"]), .duplicateMember("purpose://a"))
     }
+
+    // MARK: - Parts elsewhere in the tree (Book 36 §3.7), shared fixtures
+
+    private struct MembersFixtures: Decodable {
+        struct Case: Decodable {
+            var name: String
+            var nodes: [PurposeCompositionNode]
+            var composed: String
+            var valid: Bool
+            var leafStates: [String: String]?
+            var expected: String?
+        }
+        var cases: [Case]
+    }
+
+    private func membersFixtures() throws -> MembersFixtures {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/PurposeComposition/haven_purpose_composition_members_v0.fixtures.json")
+        return try JSONDecoder().decode(MembersFixtures.self, from: Data(contentsOf: url))
+    }
+
+    /// The same cases `purpose_composition.py` runs. A green leaf is a
+    /// fulfilled purpose; a collection the register calls green is satisfied
+    /// here, and one it calls red or unverified is not.
+    func testSharedMembersFixturesAgreeWithTheRegister() throws {
+        let fixtures = try membersFixtures()
+        XCTAssertGreaterThanOrEqual(fixtures.cases.count, 12)
+        for fixture in fixtures.cases {
+            guard fixture.valid else {
+                XCTAssertThrowsError(
+                    try PurposeComposition.resolved(for: fixture.composed, in: fixture.nodes),
+                    fixture.name
+                ) { error in
+                    XCTAssertNotNil(error as? PurposeCompositionDeclarationError, fixture.name)
+                }
+                continue
+            }
+            let composition = try PurposeComposition.resolved(for: fixture.composed, in: fixture.nodes)
+            let green = (fixture.leafStates ?? [:]).filter { $0.value == "green" }.keys.sorted()
+            let status = composition.evaluate(in: context(green.map { ($0, TimeInterval(10)) })).status
+            XCTAssertEqual(status == .satisfied, fixture.expected == "green", fixture.name)
+        }
+    }
+
+    func testMembersAreReadFromTheDeclarationAndChangeNoParent() throws {
+        let nodes = [
+            PurposeCompositionNode(purposeRef: "purpose://r"),
+            PurposeCompositionNode(purposeRef: "purpose://r.a", parentRef: "purpose://r"),
+            PurposeCompositionNode(purposeRef: "purpose://r.b", parentRef: "purpose://r"),
+            PurposeCompositionNode(
+                purposeRef: "purpose://r.both",
+                parentRef: "purpose://r",
+                composition: try declaration(#"{"kind":"anyOf","min":2,"members":["purpose://r.a","purpose://r.b"]}"#)
+            ),
+        ]
+        let composition = try PurposeComposition.resolved(for: "purpose://r.both", in: nodes)
+        XCTAssertEqual(composition, .atLeast(requiredCount: 2, children: [.leaf("purpose://r.a"), .leaf("purpose://r.b")]))
+        XCTAssertEqual(nodes[1].parentRef, "purpose://r")
+
+        XCTAssertThrowsError(try PurposeComposition.resolved(for: "purpose://r", in: nodes)) { error in
+            XCTAssertEqual(error as? PurposeCompositionDeclarationError, .missingComposition("purpose://r"))
+        }
+        XCTAssertThrowsError(try PurposeComposition.resolved(for: "purpose://missing", in: nodes)) { error in
+            XCTAssertEqual(error as? PurposeCompositionDeclarationError, .unknownPurpose("purpose://missing"))
+        }
+    }
 }

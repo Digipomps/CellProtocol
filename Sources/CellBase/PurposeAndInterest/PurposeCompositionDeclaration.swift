@@ -19,11 +19,37 @@ public struct PurposeCompositionDeclaration: Codable, Equatable, Sendable {
     public var min: Int?
     /// `invariant` only: the collection the conditions hold over.
     public var over: String?
+    /// `allOf` and `anyOf` only (Book 36 §3.7): the parts, when they lie
+    /// elsewhere in the tree. Without it the parts are the node's own children.
+    /// Listing a part gives it no new parent and grants nothing.
+    public var members: [String]?
 
-    public init(kind: String, min: Int? = nil, over: String? = nil) {
+    public init(kind: String, min: Int? = nil, over: String? = nil, members: [String]? = nil) {
         self.kind = kind
         self.min = min
         self.over = over
+        self.members = members
+    }
+}
+
+/// A purpose node as the register lists it, with only the fields a
+/// composition is resolved from.
+public struct PurposeCompositionNode: Codable, Equatable, Sendable {
+    public var purposeRef: String
+    public var parentRef: String?
+    public var composition: PurposeCompositionDeclaration?
+    public var childOrder: [String]?
+
+    public init(
+        purposeRef: String,
+        parentRef: String? = nil,
+        composition: PurposeCompositionDeclaration? = nil,
+        childOrder: [String]? = nil
+    ) {
+        self.purposeRef = purposeRef
+        self.parentRef = parentRef
+        self.composition = composition
+        self.childOrder = childOrder
     }
 }
 
@@ -41,6 +67,20 @@ public enum PurposeCompositionDeclarationError: Error, Equatable, Sendable {
     case unexpectedField(kind: String, field: String)
     /// The same member is listed twice.
     case duplicateMember(String)
+    /// `members` belongs to `allOf` and `anyOf`; the ordered kinds follow the
+    /// node's own children.
+    case membersNotAllowed(kind: String)
+    /// A node has either children of its own or `members`, not both.
+    case membersWithChildren(String)
+    /// A part, or the purpose asked for, is not in the register.
+    case unknownPurpose(String)
+    /// The parts lead back to the purpose itself.
+    case cyclicMember(String)
+    /// A node with children declares no composition; there is no default.
+    case missingComposition(String)
+    /// `childOrder` must list every child exactly once, and `sequence` and
+    /// `firstOf` require it.
+    case childOrderMismatch(String)
 }
 
 public extension PurposeComposition {
@@ -50,7 +90,8 @@ public extension PurposeComposition {
     /// - Parameters:
     ///   - declaration: what the node declares.
     ///   - members: the purposes it is composed of, in their defined order
-    ///     (the node's children, or the members it lists).
+    ///     (the node's children, or the `members` it lists). `resolved(for:in:)`
+    ///     finds them from the register.
     ///
     /// `anyOf` with `min` above 1 is the quorum (`atLeast`). `firstOf` is an
     /// ordered `anyOf`: the first fulfilled member settles it, and
@@ -67,25 +108,94 @@ public extension PurposeComposition {
         if declaration.kind != "invariant", declaration.over != nil {
             throw PurposeCompositionDeclarationError.unexpectedField(kind: declaration.kind, field: "over")
         }
-        let leaves = members.map { PurposeComposition.leaf($0) }
+        self = try PurposeComposition.combined(declaration, parts: members.map { PurposeComposition.leaf($0) })
+    }
+
+    private static func combined(
+        _ declaration: PurposeCompositionDeclaration,
+        parts: [PurposeComposition]
+    ) throws -> PurposeComposition {
         switch declaration.kind {
         case "allOf":
-            self = .allOf(leaves)
+            return .allOf(parts)
         case "sequence":
-            self = .sequence(leaves)
+            return .sequence(parts)
         case "anyOf":
             let required = declaration.min ?? 1
-            guard required >= 1, required <= members.count else {
-                throw PurposeCompositionDeclarationError.minOutOfRange(min: required, members: members.count)
+            guard required >= 1, required <= parts.count else {
+                throw PurposeCompositionDeclarationError.minOutOfRange(min: required, members: parts.count)
             }
-            self = required == 1 ? .anyOf(leaves) : .atLeast(requiredCount: required, children: leaves)
+            return required == 1 ? .anyOf(parts) : .atLeast(requiredCount: required, children: parts)
         case "firstOf":
-            self = .anyOf(leaves)
+            return .anyOf(parts)
         case "invariant":
             throw PurposeCompositionDeclarationError.notEvaluatedAtRuntime(declaration.kind)
         default:
             throw PurposeCompositionDeclarationError.unknownKind(declaration.kind)
         }
+    }
+
+    /// The runtime composition for a purpose in the register, with its parts
+    /// resolved: the node's own children, or the `members` it lists, each
+    /// part itself resolved when it is a collection. A purpose without parts
+    /// is a leaf.
+    static func resolved(
+        for purposeRef: String,
+        in nodes: [PurposeCompositionNode]
+    ) throws -> PurposeComposition {
+        var byRef = [String: PurposeCompositionNode]()
+        var children = [String: [String]]()
+        for node in nodes {
+            byRef[node.purposeRef] = node
+            if let parent = node.parentRef {
+                children[parent, default: []].append(node.purposeRef)
+            }
+        }
+        return try resolve(purposeRef, byRef: byRef, children: children, path: [])
+    }
+
+    private static func resolve(
+        _ purposeRef: String,
+        byRef: [String: PurposeCompositionNode],
+        children: [String: [String]],
+        path: [String]
+    ) throws -> PurposeComposition {
+        guard let node = byRef[purposeRef] else {
+            throw PurposeCompositionDeclarationError.unknownPurpose(purposeRef)
+        }
+        let own = children[purposeRef] ?? []
+        guard let declaration = node.composition else {
+            guard own.isEmpty else { throw PurposeCompositionDeclarationError.missingComposition(purposeRef) }
+            return .leaf(purposeRef)
+        }
+        let parts: [String]
+        if let members = declaration.members {
+            guard declaration.kind == "allOf" || declaration.kind == "anyOf" else {
+                throw PurposeCompositionDeclarationError.membersNotAllowed(kind: declaration.kind)
+            }
+            guard own.isEmpty else { throw PurposeCompositionDeclarationError.membersWithChildren(purposeRef) }
+            parts = members
+        } else if let order = node.childOrder {
+            guard order.count == own.count, Set(order) == Set(own) else {
+                throw PurposeCompositionDeclarationError.childOrderMismatch(purposeRef)
+            }
+            parts = order
+        } else {
+            guard declaration.kind != "sequence", declaration.kind != "firstOf" else {
+                throw PurposeCompositionDeclarationError.childOrderMismatch(purposeRef)
+            }
+            parts = own
+        }
+        // Checks the declaration against its parts before any part is resolved.
+        _ = try PurposeComposition(declaration: declaration, members: parts)
+        let nextPath = path + [purposeRef]
+        let resolvedParts = try parts.map { part -> PurposeComposition in
+            guard nextPath.contains(part) == false else {
+                throw PurposeCompositionDeclarationError.cyclicMember(part)
+            }
+            return try resolve(part, byRef: byRef, children: children, path: nextPath)
+        }
+        return try combined(declaration, parts: resolvedParts)
     }
 
     /// For a `firstOf`: the first member, in the defined order, that is
