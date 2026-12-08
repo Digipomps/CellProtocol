@@ -3,7 +3,7 @@
   "createdAt": "2026-09-24",
   "reconciledAt": "2026-11-06",
   "reconciliationNote": "Avstemt mot Kjetils beslutninger 22.–25.09 (BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md, V2-BESLUTTET-FORM.md): uuid-nøkling gjennomgående, groups som egen rot med uvektede medlemslister, eierdefinerte navngitte lister under relations avvist. Forslag 01 er delvis innhentet av disse; 02–04 er fortsatt ubesvarte. Ingen melding fra Kjetil refererer til forslagene (korrespondanse seq 8, sendt 24.09).",
-  "status": "open-to-kjetil",
+  "status": "decided-by-kjetil-not-implemented",
   "appliedToTargetSchema": false,
   "documentation": "OPPDATERT-ETTER-GJENNOMGANG-2026-09-16.md#forslag-etter-scenariodiskusjon",
   "scenario": {
@@ -29,7 +29,8 @@
       "dependsOn": "Konferansen B er en entitet i relations.entities (uuid-nøklet, vedtatt 22.09) med en relasjonspost i relations.records som bærer As perspektivgraf om B.",
       "superseded": "Opprinnelig foreslått referanseregel «relationID = nodeIdentifier» og premisset «ingen ny rot for grupper» er innhentet av 22.09-beslutningene: alt nøkles på uuid, nodeIdentifier er alltid satt, og groups er egen rot. Referansen til B er dermed entitets-uuid, ikke relationID.",
       "stillOpen": "Selve nøklingen av conference per konferanse. Skjemaet har fortsatt én unøklet skive per 2026-11-06.",
-      "status": "partly-superseded-2026-09-22; keying still open"
+      "status": "decided-narrower",
+      "decision": "Ja, men smalere: deltakeren har én post per konferanse, conference.<konferanse-uuid>, med bare sitt eget (rolle, agendavalg, matchConsent, bevisreferanser og referanser til EntityRepresentasjoner). En EntityRepresentation skal ikke ligge under relasjonen."
     },
     {
       "id": "p2026-09-24-02",
@@ -37,7 +38,8 @@
       "title": "Utstedte celler registreres på konferanseskiven",
       "proposal": "Liste over celler konferansen har utstedt til eieren: cellReference (cell:///<uuid>, jf. Kjetil 27.09), issuedBy (konferansens entitets-uuid), utstedt/utløpt. Matchecellen er første bruk. Dette er strukturmetadata, ikke tilgang.",
       "openQuestion": "Forholdet til scaffoldPresence.mounts og bindings: samme informasjon skal ikke føres to steder (én source of truth, 22.09).",
-      "status": "proposed"
+      "status": "decided-moved",
+      "decision": "Flyttes til konferansens egen nøkkelsti surfaces; ligger ikke i deltakerposten."
     },
     {
       "id": "p2026-09-24-03",
@@ -46,7 +48,8 @@
       "proposal": "Eieren oppgir per konferanse hvilke egne identiteter (relations.identities-uuid-er) som kan matches mot andres kontaktlister, og for hvilke formål. Korrelasjon på tvers av identitetsdomener blir dermed et valg eieren tar, ikke noe A eller B regner seg fram til.",
       "relatedTo": "conference.consentRecords (ikke autoritativt samtykke, per Kjetil 16.09) og det åpne spørsmålet om når to identiteter er samme entitet (Kjetil 16.09; fortsatt uavklart i V2-BESLUTTET-FORM 25.09).",
       "privacyNote": "Konferanse-entiteten bør bare levere deltakere som har gitt dette samtykket, og bør levere hashede identitetsnøkler, ikke profiler. Da lærer matchecellen og eieren bare snittet. PSI er neste trinn hvis dette ikke er nok.",
-      "status": "proposed"
+      "status": "decided-yes",
+      "decision": "Ja, hos deltakeren (conference.<konferanse-uuid>.matchConsent). Plassen er reservert; innhold og samtykkeflyt hører til fase 5."
     },
     {
       "id": "p2026-09-24-04",
@@ -54,7 +57,8 @@
       "title": "Grant-betingelse «inclusion proof for entitet X»",
       "proposal": "Avtalekontrakten trenger en betingelsesform som krever at innehaver har et gyldig bevis i proofs.credentials med supports.entityRef = X og type medlemskap/inclusion, kombinerbar med en relasjonsregel (medlem av groups.<uuid>, eller origin.context = X). Grant-en på conference.<X>.agenda kan da bære publikumsregelen uten å materialisere en mottakerliste, og forblir riktig når nye relasjoner oppstår.",
       "notInInterestCondition": "InterestCondition (always, purposeSolvedWithin, metadataFreshness, all/any/not) beskriver kunnskap i grafen, ikke autorisasjon. Betingelsen hører hjemme i avtale-/grant-kontrakten som resolveren håndhever.",
-      "status": "proposed"
+      "status": "decided-yes",
+      "decision": "Ja. Konferansen utsteder deltakerbeviset."
     }
   ],
   "noSchemaChangeNeeded": [
@@ -70,5 +74,8 @@
       "path": "groups.<group-uuid>",
       "note": "Undergruppe A (f.eks. kollegaer) er en gruppe i groups-roten med uvektet members-liste over entitets-uuid-er (vedtatt 22.09). Den tidligere formuleringen «eierdefinert navngitt liste under relations» er avvist av samme beslutning."
     }
-  ]
+  ],
+  "decidedAt": "2026-11-21",
+  "answeredAt": "2026-11-24",
+  "decisionNote": "Kjetil avgjorde 21.11.2026 (brev seq 39, 24.11.2026): konferansen er en egen entitet eid av en arrangørgruppe og starter fra en felles mal. Modellen bor nå i CellProtocolDocuments Book/37_EntityData.md §7b og Book/conference_entity_template_v0.json, med fixtures og validator i Deliverables/PDD_konferanse-mal-eierskap_2026-11-21/. Målskjemaet EntityData.v2.schema.json i denne mappen er IKKE endret; Book 37 §7b erstatter den unøklede conference-skiva. Ingenting er implementert i Swift utover rotåpningen i CellProtocol PR #103 (EntityTemplateRoots). Innholdet i seq 39 er hentet fra Book 37 og andre økters sammendrag, ikke lest direkte i denne økten."
 }
