@@ -229,6 +229,12 @@ final class SkeletonEditingTests: XCTestCase {
         XCTAssertThrowsError(try SkeletonEditing.settingPurposeRef("bord", at: path("root.2.1"), in: root)) {
             XCTAssertEqual($0 as? SkeletonEditingError, .invalidPurposeRef("bord"))
         }
+        // F0: the notation decides, not the prefix; the legacy candidate form is written rewritten.
+        for bad in ["purpose://palazzo/table", "purpose://palazzo_table", "purpose://Palazzo.table", "purpose://candidate.x/y"] {
+            XCTAssertThrowsError(try SkeletonEditing.settingPurposeRef(bad, at: path("root.2.1"), in: root), bad)
+        }
+        let legacy = try SkeletonEditing.settingPurposeRef("purpose://candidate.palazzo.table.book", at: path("root.2.1"), in: root)
+        XCTAssertEqual(SkeletonEditing.purposeRef(of: SkeletonEditing.element(in: legacy, at: path("root.2.1"))!), "purpose://palazzo.table.book")
     }
 
     private func canonical(_ element: SkeletonElement) throws -> String {
