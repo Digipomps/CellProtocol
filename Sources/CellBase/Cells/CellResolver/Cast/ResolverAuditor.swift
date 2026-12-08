@@ -220,6 +220,14 @@ actor ResolverAuditor {
         return nil
     }
     
+    /// Name an owner-bound (identity- or entity-unique) instance is registered under.
+    func personalCellName(for uuid: String) -> String? {
+        for names in personalCellReferenceDict.values {
+            if let name = names.first(where: { $0.value == uuid })?.key { return name }
+        }
+        return nil
+    }
+
     func loadIdentityCellInstance(uuid: String? = nil, name: String, identity: Identity) -> Emit? {
         guard let uuid = personalCellReferenceDict[identity.uuid]?[name] else {
             return nil
