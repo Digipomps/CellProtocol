@@ -286,8 +286,10 @@ def calendar_day(c):
             if en <= st:
                 diags.append("endNotAfterStart")
                 en = None
-        if en is None:
-            en = st + timedelta(minutes=slot)
+        if en is None:  # 9.4 (Kjetil 9.12): no end lasts to the end of the shown day, 24:00 in its zone
+            en = day_end
+            if st >= day_end:
+                continue
         if en <= day_start or st >= day_end:
             continue
         cont = None

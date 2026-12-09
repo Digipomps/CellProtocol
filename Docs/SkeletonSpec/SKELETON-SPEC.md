@@ -19,6 +19,7 @@ Svar på Vegars forslag 2–7 (korrespondanse sekvens 68) og spørsmålene i sek
 9. **`autoDismissSeconds`** på `presentation` (avsnitt 13).
 10. Fixtureformatet har nye typer og feltet `decision` (5).
 11. **Lesing som feiler** (2.4a, tillegg 8. desember 2026, lovet Vegar i sekvens 81): en lesing som blir nektet, ikke får svar eller blir lukket, gir tilstanden *ikke lastet*. Den er aldri tom og aldri grunnlag for tømming (`sourceNotLoaded`). I fixturene uttrykkes den med `sourceError` (5.1). Ny fil `source-read-error.json` og to nye tilfeller i `reads.json`. Swift (`sourceState(_:readError:context:)`) og web (`skeleton-spec-rules.js`) kjører `source`-tilfellene. Ingen renderer leser ennå feilen fra sin egen lesekanal.
+12. **Innslag uten slutt i dagsplanen** (9.4, Kjetil 9. desember 2026): Uten `endAt` varer innslaget ut den viste dagen (24:00 i dagens sone), også på dager med sommertidsovergang. Starter det før dagen, dekker det hele dagen. Det er ikke heldag. Erstatter regelen «én luke lang», og `slotMinutes` styrer ikke lenger lengden på et innslag. Det samme gjelder `endAt` som ikke er etter `startAt` (`endNotAfterStart`). Fixturen `uten-slutt-faar-en-luke` er byttet ut med `uten-slutt-varer-ut-dagen` og fire nye tilfeller, blant dem dager på 23 og 25 timer. `ugyldig-luke-gir-30` tester nå luken med et trykk i rutenettet. `slutt-ikke-etter-start` har fått ny forventning.
 
 **Beslutninger F–K** (Kjetil, 7. desember 2026):
 
@@ -574,7 +575,7 @@ Gjelder `Visualization` med `kind: "calendar"`.
 | `display.layout` | streng (1.4a) | liste | `"timeAxis"` gir tidsakse (9.4). Alt annet gir liste. |
 | `display.dayStartHour` | heltall 0–23 | `0` | Aksens start i hele timer. |
 | `display.dayEndHour` | heltall 1–24 | `24` | Aksens slutt. Må være større enn start. Ugyldige timer gir 0–24 og diagnostikk `invalidDayHours`. Over 24 er ugyldig i denne versjonen (beslutning B). |
-| `display.slotMinutes` | heltall som går opp i 60 | `30` | Lengden på en luke og på et innslag uten slutt. Ugyldig verdi gir 30 og diagnostikk `invalidSlotMinutes`. |
+| `display.slotMinutes` | heltall som går opp i 60 | `30` | Lengden på en luke i rutenettet. Styrer ikke lengden på et innslag uten slutt (9.4). Ugyldig verdi gir 30 og diagnostikk `invalidSlotMinutes`. |
 
 **Beslutning K:** standardsonen er brukerens sone. Swift og web bruker i dag `UTC`. For en flate uten `timezone` endrer det hva som vises.
 
@@ -585,12 +586,12 @@ Gjelder `Visualization` med `kind: "calendar"`.
 | `id` | streng | nei | Identitet. Standard `occurrence-<plass>`. |
 | `title` | streng | nei | Tekst. Standard er rendererens egen tekst. |
 | `startAt` | RFC 3339 med forskyvning, eller `yyyy-MM-dd` | **ja** | Start. Bare dato betyr heldag. |
-| `endAt` | RFC 3339 med forskyvning | nei | Slutt, eksklusiv. |
+| `endAt` | RFC 3339 med forskyvning | nei | Slutt, eksklusiv. Uten `endAt` varer innslaget ut den viste dagen (9.4). |
 | `isAllDay` | bool | nei | Heldag uansett klokkeslett. |
 
 - Innslag uten `startAt` tegnes ikke.
 - `startAt` uten forskyvning (`2026-11-29T07:00:00`) er ugyldig: innslaget tegnes ikke, med diagnostikk `invalidOccurrence`.
-- `endAt` som ikke er etter `startAt`, behandles som manglende, med diagnostikk `endNotAfterStart`.
+- `endAt` som ikke er etter `startAt`, behandles som manglende, med diagnostikk `endNotAfterStart`. Innslaget varer da ut dagen (9.4).
 - Andre felt i innslaget ignoreres av rendereren, men sendes med i nyttelasten (9.5).
 - Swift og web leser i dag også `items`, `fallback.items`, `item.time.startAt` og flere alias. De er eldre skrivemåter og KAN leses, men er ikke en del av kontrakten.
 
@@ -611,7 +612,11 @@ Fortsettelse SKAL merkes synlig.
 
 **Heldag.** Innslag med `isAllDay: true` eller bare dato vises i en egen rad over aksen, i kilderekkefølge. De er ikke blokker.
 
-**Høyde.** Blokken går fra startminutt til sluttminutt. Uten slutt er den én luke lang. Det legges ikke på noen minstehøyde som endrer tidsbildet. Treffområdet KAN være større enn blokken, og BØR være minst 44 pt (Apple) eller 48 dp (Android).
+**Høyde.** Blokken går fra startminutt til sluttminutt.
+
+**Uten slutt** (Kjetil 9. desember 2026, erstatter «én luke»): Uten `endAt` varer innslaget til slutten av den viste dagen (24:00 i dagens sone). Starter det før dagen, dekker det hele dagen. Det er ikke et heldagsinnslag og vises ikke i heldagsraden. Slutten er 24:00 også på dager med sommertidsovergang (23 eller 25 timer), siden aksen er veggklokke (`endMinute` 1440). Blokken merkes ikke med `continues: "after"`, siden innslaget ikke fortsetter. Aksen utvides opp til 24:00 etter regelen over. `slotMinutes` styrer ikke lengden.
+
+Det legges ikke på noen minstehøyde som endrer tidsbildet. Treffområdet KAN være større enn blokken, og BØR være minst 44 pt (Apple) eller 48 dp (Android).
 
 **Sommertid.** Aksen viser veggklokketimer.
 - En time som ikke finnes (vår), merkes som ikke-eksisterende (`nonexistentRanges` i fixturene). Den kan ikke trykkes på.

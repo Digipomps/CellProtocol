@@ -274,7 +274,7 @@
       }
     },
     {
-      "name": "uten-slutt-faar-en-luke",
+      "name": "uten-slutt-varer-ut-dagen",
       "kind": "calendarDay",
       "spec": {
         "view": "day",
@@ -302,11 +302,190 @@
           {
             "id": "e1",
             "startMinute": 420,
-            "endMinute": 450,
+            "endMinute": 1440,
             "column": 0,
             "columns": 1
           }
         ],
+        "allDay": [],
+        "axisEndMinute": 1440,
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "uten-slutt-fra-dagen-foer-dekker-hele-dagen",
+      "kind": "calendarDay",
+      "spec": {
+        "view": "day",
+        "timezone": "Europe/Oslo",
+        "range": {
+          "startAt": "2026-11-29",
+          "endAt": "2026-11-29"
+        },
+        "display": {
+          "dayStartHour": 6,
+          "dayEndHour": 24,
+          "slotMinutes": 30,
+          "layout": "timeAxis"
+        },
+        "occurrences": [
+          {
+            "id": "e1",
+            "title": "e1",
+            "startAt": "2026-11-28T20:00:00+01:00"
+          }
+        ]
+      },
+      "expect": {
+        "blocks": [
+          {
+            "id": "e1",
+            "startMinute": 0,
+            "endMinute": 1440,
+            "column": 0,
+            "columns": 1,
+            "continues": "before"
+          }
+        ],
+        "allDay": [],
+        "axisStartMinute": 0,
+        "axisEndMinute": 1440,
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "uten-slutt-sommertid-vaar-23-timer",
+      "kind": "calendarDay",
+      "spec": {
+        "view": "day",
+        "timezone": "Europe/Oslo",
+        "range": {
+          "startAt": "2026-03-29",
+          "endAt": "2026-03-29"
+        },
+        "display": {
+          "dayStartHour": 6,
+          "dayEndHour": 24,
+          "slotMinutes": 30,
+          "layout": "timeAxis"
+        },
+        "occurrences": [
+          {
+            "id": "e1",
+            "title": "e1",
+            "startAt": "2026-03-29T01:30:00+01:00"
+          }
+        ]
+      },
+      "expect": {
+        "blocks": [
+          {
+            "id": "e1",
+            "startMinute": 90,
+            "endMinute": 1440,
+            "column": 0,
+            "columns": 1
+          }
+        ],
+        "allDay": [],
+        "nonexistentRanges": [
+          [
+            120,
+            180
+          ]
+        ],
+        "axisStartMinute": 60,
+        "axisEndMinute": 1440,
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "uten-slutt-sommertid-hoest-25-timer",
+      "kind": "calendarDay",
+      "spec": {
+        "view": "day",
+        "timezone": "Europe/Oslo",
+        "range": {
+          "startAt": "2026-10-25",
+          "endAt": "2026-10-25"
+        },
+        "display": {
+          "dayStartHour": 6,
+          "dayEndHour": 24,
+          "slotMinutes": 30,
+          "layout": "timeAxis"
+        },
+        "occurrences": [
+          {
+            "id": "e1",
+            "title": "e1",
+            "startAt": "2026-10-25T02:30:00+01:00"
+          }
+        ]
+      },
+      "expect": {
+        "blocks": [
+          {
+            "id": "e1",
+            "startMinute": 150,
+            "endMinute": 1440,
+            "column": 0,
+            "columns": 1
+          }
+        ],
+        "allDay": [],
+        "nonexistentRanges": [],
+        "axisStartMinute": 120,
+        "axisEndMinute": 1440,
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "trykk-luke-sent-paa-dagen-gir-innslag-uten-slutt",
+      "kind": "calendarDay",
+      "spec": {
+        "view": "day",
+        "timezone": "Europe/Oslo",
+        "range": {
+          "startAt": "2026-11-29",
+          "endAt": "2026-11-29"
+        },
+        "display": {
+          "dayStartHour": 6,
+          "dayEndHour": 24,
+          "slotMinutes": 30,
+          "layout": "timeAxis"
+        },
+        "occurrences": [
+          {
+            "id": "e1",
+            "title": "e1",
+            "startAt": "2026-11-29T07:00:00+01:00"
+          }
+        ]
+      },
+      "tap": {
+        "slot": "23:30"
+      },
+      "expect": {
+        "payload": {
+          "trigger": "visualization",
+          "visualizationKind": "calendar",
+          "interaction": "occurrence",
+          "index": 0,
+          "item": {
+            "id": "e1",
+            "title": "e1",
+            "startAt": "2026-11-29T07:00:00+01:00"
+          },
+          "occurrence": {
+            "id": "e1",
+            "title": "e1",
+            "startAt": "2026-11-29T07:00:00+01:00"
+          },
+          "id": "e1",
+          "label": "e1"
+        },
         "diagnostics": []
       }
     },
@@ -340,7 +519,7 @@
           {
             "id": "e1",
             "startMinute": 420,
-            "endMinute": 450,
+            "endMinute": 1440,
             "column": 0,
             "columns": 1
           }
@@ -871,9 +1050,13 @@
           {
             "id": "e1",
             "title": "e1",
-            "startAt": "2026-11-29T07:00:00+01:00"
+            "startAt": "2026-11-29T07:00:00+01:00",
+            "endAt": "2026-11-29T07:30:00+01:00"
           }
         ]
+      },
+      "tap": {
+        "slot": "08:00"
       },
       "expect": {
         "blocks": [
@@ -885,6 +1068,13 @@
             "columns": 1
           }
         ],
+        "payload": {
+          "trigger": "visualization",
+          "visualizationKind": "calendar",
+          "interaction": "slot",
+          "startAt": "2026-11-29T08:00:00+01:00",
+          "endAt": "2026-11-29T08:30:00+01:00"
+        },
         "diagnostics": [
           "invalidSlotMinutes"
         ]
