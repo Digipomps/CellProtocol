@@ -121,6 +121,36 @@ final class EntityUniqueResolverTests: XCTestCase {
         } catch CellSetupError.ownerAuthorityUnavailable {}
     }
 
+    /// F2: after a restart the registry is empty until the owner's EntityAnchor is loaded.
+    /// The resolver loads the owner's persisted anchor itself, so the agent is not refused.
+    func testLinkedIdentityIsAdmittedAfterRestartBeforeOwnerReturns() async throws {
+        let owner = await vault.makeIdentity(displayName: "kjetil-web")
+        let agent = await vault.makeIdentity(displayName: "haven-agent")
+        defer { Task { await IdentityLinkRegistry.shared.clear(ownerUUID: owner.uuid) } }
+        let name = try await register(.entityUnique)
+        let ownerCell = try await resolver.cellAtEndpoint(endpoint: "cell:///\(name)", requester: owner)
+        let completion = try await link(agent, to: owner)
+
+        let anchor = await LinkRestoringAnchorStub(owner: owner)
+        anchor.storedRecords = [completion.record]
+        anchor.storedOwnerUUID = owner.uuid
+        let previousUtility = CellBase.typedCellUtility
+        CellBase.typedCellUtility = SingleCellUtility(cell: anchor)
+        defer { CellBase.typedCellUtility = previousUtility }
+        try await resolver.replaceIdentityNamedCells(
+            [name: ownerCell.uuid, CellResolver.entityAnchorReferenceName: anchor.uuid],
+            requester: owner
+        )
+
+        await IdentityLinkRegistry.shared.clear(ownerUUID: owner.uuid)  // simulated restart
+        let hasLinksBefore = await IdentityLinkRegistry.shared.hasLoadedLinks(ownerUUID: owner.uuid)
+        XCTAssertFalse(hasLinksBefore)
+
+        let cold = try await resolver.cellAtEndpoint(endpoint: "cell:///\(ownerCell.uuid)", requester: agent)
+        XCTAssertEqual(cold.uuid, ownerCell.uuid)
+        XCTAssertEqual(anchor.restoreCount, 1, "the owner's anchor restored its own records once")
+    }
+
     // MARK: - Helpers (same envelope as IdentityLinkRegistryTests)
 
     private func makeVerifiedCompletion(
@@ -175,4 +205,26 @@ final class EntityUniqueResolverTests: XCTestCase {
             expectedPresentationChallenge: challenge, expectedPresentationDomain: "staging.haven.digipomps.org"
         )
     }
+}
+
+/// Stands in for EntityAnchorCell: restores its stored link records when made runtime ready.
+private final class LinkRestoringAnchorStub: GeneralCell {
+    var storedRecords: [IdentityLinkRecord] = []
+    var storedOwnerUUID = ""
+    private(set) var restoreCount = 0
+
+    override func installCellRuntimeBindingsForAccess() async throws {
+        restoreCount += 1
+        await IdentityLinkRegistry.shared.restore(ownerUUID: storedOwnerUUID, records: storedRecords)
+    }
+}
+
+private final class SingleCellUtility: TypedCellProtocol {
+    private let cell: Emit?
+    init(cell: Emit) { self.cell = cell }
+    required init(storage: CellStorage) { cell = nil }
+    func loadTypedEmitCell(with uuid: String) -> Emit? { cell?.uuid == uuid ? cell : nil }
+    func loadTypedEmitCell(at path: String) -> Emit? { cell }
+    func storeAsTypedCell(cellName: String, cell: Codable, uuid: String) {}
+    func storeAsTypedCell(cellName: String, cell: Codable, uuid: String, options: CellStorageWriteOptions) {}
 }
