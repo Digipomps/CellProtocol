@@ -3156,8 +3156,11 @@ public class CellResolver: CellResolverProtocol {
     private func requesterIsVerifiedSameEntity(asOwnerOf cell: Emit, requester: Identity) async -> Bool {
         guard cell.cellScope == .entityUnique,
               let owner = try? await cell.getOwner(requester: requester),
-              owner.uuid != requester.uuid,
-              await IdentityLinkRegistry.shared.sameEntityLink(
+              owner.uuid != requester.uuid else {
+            return false
+        }
+        await ensureIdentityLinksLoaded(ownerUUID: owner.uuid)
+        guard await IdentityLinkRegistry.shared.sameEntityLink(
                 ownerUUID: owner.uuid,
                 requesterUUID: requester.uuid,
                 requesterSigningKey: requester.publicSecureKey?.compressedKey,
@@ -3166,6 +3169,32 @@ public class CellResolver: CellResolverProtocol {
             return false
         }
         return await requesterProvesSigningControl(requester, domain: cell.identityDomain, resource: cell.uuid)
+    }
+
+    /// Name the owner's EntityAnchor is registered under in CellScaffold and Binding.
+    public static let entityAnchorReferenceName = "EntityAnchor"
+
+    /// After a restart the link registry is empty until the owner's EntityAnchor is
+    /// loaded, so a linked identity would be refused until the owner shows up. Load
+    /// the owner's persisted anchor once to let it restore its own validated link
+    /// records. Nothing is returned to the requester and no reference is registered;
+    /// the anchor's stored owner must be the owner of the entity-unique cell.
+    private func ensureIdentityLinksLoaded(ownerUUID: String) async {
+        guard await IdentityLinkRegistry.shared.hasLoadedLinks(ownerUUID: ownerUUID) == false else { return }
+        let owner = Identity(ownerUUID, displayName: "entity-owner", identityVault: nil)
+        let name = Self.entityAnchorReferenceName
+        let anchor: Emit
+        if let live = await auditor.loadIdentityCellInstance(name: name, identity: owner) {
+            anchor = live
+        } else if let uuid = await auditor.loadIdentityCellUuid(name: name, identity: owner),
+                  case .loaded(let loaded) = await loadTypedEmitCellResult(with: uuid) {
+            anchor = loaded
+        } else {
+            CellBase.diagnosticLog("entityUnique: no EntityAnchor for owner=\(ownerUUID); links not loaded", domain: .resolver)
+            return
+        }
+        guard (try? await anchor.getOwner(requester: owner))?.uuid == ownerUUID else { return }
+        _ = try? await prepareCellForRuntime(anchor)
     }
 
     private func validatesEntityUniqueAccess(_ cell: Emit, requester: Identity) async throws -> Bool {
