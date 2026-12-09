@@ -23,7 +23,7 @@ jobs:
   benchmark:
     name: bounded synthetic runtime matrix
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       RUNTIME_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       BENCHMARK_BUILD_JOBS: '2'

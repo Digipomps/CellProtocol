@@ -919,13 +919,7 @@ public enum PurposeBoundActionAuthorizer {
     }
 
     private static func purposeRefIsValid(_ value: String) -> Bool {
-        guard value.hasPrefix("purpose://"), opaqueRefIsValid(value) else { return false }
-        let body = value.dropFirst("purpose://".count)
-        guard let first = body.first,
-              "abcdefghijklmnopqrstuvwxyz0123456789".contains(first) else {
-            return false
-        }
-        return body.allSatisfy { "abcdefghijklmnopqrstuvwxyz0123456789._/-".contains($0) }
+        opaqueRefIsValid(value) && PurposeRefNotation.isAcceptedAsWritten(value)
     }
 
     private static func opaqueRefIsValid(_ value: String) -> Bool {

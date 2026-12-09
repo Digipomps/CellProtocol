@@ -394,9 +394,16 @@ public enum SkeletonEditing {
         at path: SkeletonEditPath,
         in root: SkeletonElement
     ) throws -> SkeletonElement {
-        if let purposeRef, purposeRef.hasPrefix("purpose://") == false {
-            throw SkeletonEditingError.invalidPurposeRef(purposeRef)
+        // New data: the notation's form; the legacy candidate form is written
+        // in its rewritten form.
+        var canonical: String?
+        if let purposeRef {
+            guard let ref = PurposeRefNotation.canonicalForNewData(purposeRef) else {
+                throw SkeletonEditingError.invalidPurposeRef(purposeRef)
+            }
+            canonical = ref
         }
+        let purposeRef = canonical
         return try updating(at: path, in: root) { element in
             let (key, body) = try jsonBody(of: element)
             var updated = body
