@@ -121,9 +121,13 @@ final class SkeletonConformanceTests: XCTestCase {
         let element = try decodeElement(testCase["skeleton"], name: name)
         let expect = try XCTUnwrap(testCase["expect"] as? [String: Any], name)
         let source: ValueType? = try testCase["source"].map { try Self.valueType($0) }
+        // skeleton-spec 1.2, 2.4a: "sourceError" marks a failed read.
+        let readError: SkeletonSourceReadError? = try (testCase["sourceError"] as? String).map {
+            try XCTUnwrap(SkeletonSourceReadError(rawValue: $0), "\(name): unknown sourceError \($0)")
+        }
 
         guard let rules = Self.rules(element) else { return XCTFail("\(name): source needs TimeInput or DateInput") }
-        let state = rules.sourceState(source, context: try Self.context(testCase["context"], name: name))
+        let state = rules.sourceState(source, readError: readError, context: try Self.context(testCase["context"], name: name))
         XCTAssertEqual(state.code, expect["state"] as? String, name)
         if case .valid(let value, let local) = state {
             XCTAssertEqual(value, expect["value"] as? String, name)
@@ -131,6 +135,23 @@ final class SkeletonConformanceTests: XCTestCase {
         }
         if case .invalid(_, let reason) = state {
             XCTAssertEqual(reason.code, expect["reason"] as? String, name)
+        }
+    }
+
+    /// skeleton-spec 1.2-utkast: the Swift renderer implements only the `source` cases of
+    /// 1.2 (read errors, 2.4a). The other 1.2 kinds are checked by
+    /// Docs/SkeletonSpec/tools/check_fixtures_1_2.py until a renderer implements them.
+    func testSpec12SourceReadErrorCases() throws {
+        let directory = Self.fixtureDirectory.appendingPathComponent("1.2-utkast", isDirectory: true)
+        let data = try Data(contentsOf: directory.appendingPathComponent("source-read-error.json"))
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(root["spec"] as? String, "skeleton-spec/1.2-utkast")
+        let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(cases.count, 4)
+        for testCase in cases {
+            let name = "1.2-utkast/source-read-error.json#\(testCase["name"] as? String ?? "?")"
+            XCTAssertEqual(testCase["kind"] as? String, "source", name)
+            try runSource(testCase, name: name)
         }
     }
 
