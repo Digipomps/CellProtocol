@@ -27,6 +27,11 @@ public enum OrganizationGenesisError: Error, Equatable, Sendable {
     case initialPolicyMustBeVersionOne
     case initialPolicyHasPredecessor
     case anchorMismatch
+    /// The seal names a founding role other than owner, and this founder does
+    /// not hold it in policy v1.
+    case founderLacksFoundingRole(String)
+    /// This member holds the founding role in policy v1 but is not a founder.
+    case foundingRoleHolderNotFounder(String)
 }
 
 public enum GovernancePolicyChainError: Error, Equatable, Sendable {
@@ -39,6 +44,17 @@ public enum GovernancePolicyChainError: Error, Equatable, Sendable {
     case payloadIsNotTheNewPolicy
     case amendmentRuleNotUsed(expected: String, used: String)
     case approvalsRefused(GovernanceEvaluationError)
+    /// An owner change (`owner.add`, `owner.remove`, `owner.leave`) differs
+    /// from the version it replaces in more than the members.
+    case ownerChangeAltersPolicy
+    /// An owner change must add or take out exactly one member whose only
+    /// role is owner, and leave every other member as it was.
+    case ownerChangeNotOneOwner
+    /// `owner.leave` is approved by the owner who leaves, and by nobody else.
+    case leaverMustApproveAlone(String)
+    /// A new owner is an owner from the moment the change was proposed and
+    /// until taken out: `validFrom` not after the proposal, no `validUntil`.
+    case newOwnerValidityRefused(String)
 }
 
 /// One founder's signature over the seal's canonical payload.
@@ -68,6 +84,11 @@ public struct OrganizationGenesisSeal: Codable, Equatable, Sendable, CanonicalPa
     public var founders: [IdentityPublicKeyDescriptor]
     public var sealedAt: String
     public var signatures: [OrganizationFounderSignature]
+    /// The role the founders hold in policy v1. Nil is owner: the founders are
+    /// exactly the owners. Another role founds a group whose founder is not one
+    /// of its owners, for example an inviter who lets the owners in afterwards.
+    /// Nil leaves the encoding, and so every existing seal hash, unchanged.
+    public var founderRole: OrganizationRole?
 
     public init(
         version: Int = 1,
@@ -78,7 +99,8 @@ public struct OrganizationGenesisSeal: Codable, Equatable, Sendable, CanonicalPa
         custodianKey: IdentityPublicKeyDescriptor,
         founders: [IdentityPublicKeyDescriptor],
         sealedAt: String,
-        signatures: [OrganizationFounderSignature] = []
+        signatures: [OrganizationFounderSignature] = [],
+        founderRole: OrganizationRole? = nil
     ) {
         self.version = version
         self.kind = .organization
@@ -90,6 +112,7 @@ public struct OrganizationGenesisSeal: Codable, Equatable, Sendable, CanonicalPa
         self.founders = founders
         self.sealedAt = sealedAt
         self.signatures = signatures
+        self.founderRole = founderRole
     }
 
     public func canonicalPayloadData() throws -> Data {
@@ -118,7 +141,9 @@ public struct OrganizationGenesisSeal: Codable, Equatable, Sendable, CanonicalPa
     }
 
     /// Fails closed. Every founder has signed, nobody else has, the policy is
-    /// v1 with no predecessor, and the founders are exactly its owners.
+    /// v1 with no predecessor, and the founders are exactly its owners. With a
+    /// founding role other than owner the founders are exactly the members who
+    /// hold that role, and still nobody is an owner in v1 without having signed.
     public func verify(initialPolicy: GovernancePolicy) throws {
         guard kind == .organization, founders.isEmpty == false else {
             throw OrganizationGenesisError.noFounders
@@ -128,8 +153,19 @@ public struct OrganizationGenesisSeal: Codable, Equatable, Sendable, CanonicalPa
         guard try initialPolicy.policyHash() == initialPolicyHash else { throw OrganizationGenesisError.policyHashMismatch }
 
         let owners = initialPolicy.owners
-        for founder in founders where owners.contains(founder) == false {
-            throw OrganizationGenesisError.founderNotOwner(founder.uuid)
+        let foundingRole = founderRole ?? .owner
+        if foundingRole == .owner {
+            for founder in founders where owners.contains(founder) == false {
+                throw OrganizationGenesisError.founderNotOwner(founder.uuid)
+            }
+        } else {
+            let holders = initialPolicy.members.filter { $0.roles.contains(foundingRole) }.map(\.identity)
+            for founder in founders where holders.contains(founder) == false {
+                throw OrganizationGenesisError.founderLacksFoundingRole(founder.uuid)
+            }
+            for holder in holders where founders.contains(holder) == false {
+                throw OrganizationGenesisError.foundingRoleHolderNotFounder(holder.uuid)
+            }
         }
         for owner in owners where founders.contains(owner) == false {
             throw OrganizationGenesisError.ownerNotFounder(owner.uuid)
@@ -241,7 +277,11 @@ public enum GovernancePolicyChain {
         guard proposal.organizationAnchorID == organizationAnchorID else {
             throw GovernancePolicyChainError.proposalNotForThisOrganization
         }
-        guard proposal.actionClass == OrganizationActionClass.policyAmend else {
+        // A step is either an amendment, which may change anything and must
+        // satisfy the amendment rule, or an owner change, which may change
+        // nothing but one owner and must satisfy a rule that names its class.
+        let isOwnerChange = OrganizationActionClass.ownerActions.contains(proposal.actionClass)
+        guard isOwnerChange || proposal.actionClass == OrganizationActionClass.policyAmend else {
             throw GovernancePolicyChainError.proposalIsNotAnAmendment(proposal.actionClass)
         }
         guard proposal.policyHash == (try current.policyHash()) else {
@@ -249,6 +289,9 @@ public enum GovernancePolicyChain {
         }
         guard proposal.payloadHash == (try next.policyHash()) else {
             throw GovernancePolicyChainError.payloadIsNotTheNewPolicy
+        }
+        if isOwnerChange {
+            try OwnerChange.verify(replacing: current, with: next, bundle: amendment.bundle)
         }
         // Evaluated at the moment of the newest approval, so a chain stays
         // verifiable after its proposals expire.
@@ -262,7 +305,7 @@ public enum GovernancePolicyChain {
         } catch let error as GovernanceEvaluationError {
             throw GovernancePolicyChainError.approvalsRefused(error)
         }
-        guard evaluation.ruleID == current.amendmentRuleID else {
+        guard isOwnerChange || evaluation.ruleID == current.amendmentRuleID else {
             throw GovernancePolicyChainError.amendmentRuleNotUsed(expected: current.amendmentRuleID, used: evaluation.ruleID)
         }
     }

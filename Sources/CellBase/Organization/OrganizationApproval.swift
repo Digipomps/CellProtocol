@@ -35,6 +35,11 @@ public struct OrganizationActionProposal: Codable, Equatable, Sendable, Canonica
     public var expiresAt: String
     public var nonce: Data
     public var proposer: IdentityPublicKeyDescriptor
+    /// The roles a `role.issue` or `role.revoke` concerns, sorted, when the
+    /// policy has a rule that gives some roles only (`SigningRule.roleScope`).
+    /// The approvers sign it with the rest; the vault checks it against the
+    /// payload before it signs. Nil leaves the encoding unchanged.
+    public var subjectRoles: [String]?
 
     public init(
         version: Int = 1,
@@ -49,7 +54,8 @@ public struct OrganizationActionProposal: Codable, Equatable, Sendable, Canonica
         createdAt: String,
         expiresAt: String,
         nonce: Data,
-        proposer: IdentityPublicKeyDescriptor
+        proposer: IdentityPublicKeyDescriptor,
+        subjectRoles: [String]? = nil
     ) {
         self.version = version
         self.proposalID = proposalID
@@ -64,6 +70,7 @@ public struct OrganizationActionProposal: Codable, Equatable, Sendable, Canonica
         self.expiresAt = expiresAt
         self.nonce = nonce
         self.proposer = proposer
+        self.subjectRoles = subjectRoles
     }
 
     public func canonicalPayloadData() throws -> Data {

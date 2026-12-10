@@ -36,6 +36,9 @@ public struct OrganizationRole: RawRepresentable, Codable, Hashable, Sendable {
     /// May admit and revoke members of a group, nothing else
     /// (purpose://candidate.medlemsbevis-gruppe.moderator-admits).
     public static let moderator = OrganizationRole(rawValue: "moderator")
+    /// Founds an informal group and lets its owners in without being one of
+    /// them. Holds whatever the policy's rules give the role, nothing more.
+    public static let inviter = OrganizationRole(rawValue: "inviter")
 }
 
 public struct OrganizationMember: Codable, Equatable, Sendable {
@@ -81,10 +84,16 @@ public struct ActionLimits: Codable, Equatable, Sendable {
 public struct RoleCount: Codable, Equatable, Sendable {
     public var role: OrganizationRole
     public var minimum: Int
+    /// When true: every member who holds `role` when the decision is made, and
+    /// never fewer than `minimum`. The number follows the members, so a rule
+    /// can say "all owners" and stay the same rule when an owner is added or
+    /// removed. Nil is the fixed count above and leaves the encoding unchanged.
+    public var everyHolder: Bool?
 
-    public init(role: OrganizationRole, minimum: Int) {
+    public init(role: OrganizationRole, minimum: Int, everyHolder: Bool? = nil) {
         self.role = role
         self.minimum = minimum
+        self.everyHolder = everyHolder
     }
 }
 
@@ -109,6 +118,11 @@ public struct SigningRule: Codable, Equatable, Sendable {
     public var excludedActions: [String]
     public var limits: ActionLimits?
     public var requiresFreshAuth: Bool
+    /// The role credentials this rule may give and take back (`role.issue`,
+    /// `role.revoke`). Nil is any role. With a scope, the rule covers those two
+    /// actions only when every role concerned is listed; its other action
+    /// classes are not affected. Nil leaves the encoding unchanged.
+    public var roleScope: [String]?
 
     public init(
         ruleID: String,
@@ -116,7 +130,8 @@ public struct SigningRule: Codable, Equatable, Sendable {
         actionClasses: [String],
         excludedActions: [String] = [],
         limits: ActionLimits? = nil,
-        requiresFreshAuth: Bool = false
+        requiresFreshAuth: Bool = false,
+        roleScope: [String]? = nil
     ) {
         self.ruleID = ruleID
         self.anyOf = anyOf
@@ -124,6 +139,7 @@ public struct SigningRule: Codable, Equatable, Sendable {
         self.excludedActions = excludedActions
         self.limits = limits
         self.requiresFreshAuth = requiresFreshAuth
+        self.roleScope = roleScope
     }
 }
 
@@ -147,6 +163,11 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
     public var amendmentRuleID: String
     public var evidence: [PolicyEvidenceReference]
     public var validFrom: String
+    /// When set, the vault signs access to a cell the organization owns
+    /// (`cell.admit`) only for a member who holds this role in the policy in
+    /// force, whoever approves. The members list is then the whole list of who
+    /// can be let in. Nil is no such limit and leaves the encoding unchanged.
+    public var cellAccessRole: OrganizationRole?
 
     public init(
         policyID: String,
@@ -156,7 +177,8 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
         rules: [SigningRule],
         amendmentRuleID: String,
         evidence: [PolicyEvidenceReference] = [],
-        validFrom: String
+        validFrom: String,
+        cellAccessRole: OrganizationRole? = nil
     ) {
         self.policyID = policyID
         self.version = version
@@ -166,6 +188,7 @@ public struct GovernancePolicy: Codable, Equatable, Sendable, CanonicalPayloadSi
         self.amendmentRuleID = amendmentRuleID
         self.evidence = evidence
         self.validFrom = validFrom
+        self.cellAccessRole = cellAccessRole
     }
 
     public func canonicalPayloadData() throws -> Data {

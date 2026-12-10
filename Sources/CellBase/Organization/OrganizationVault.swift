@@ -75,6 +75,9 @@ public enum OrganizationVaultError: Error, Equatable, Sendable {
     case notAMembershipCredential(String)
     /// Nobody may admit themselves: the credential's subject is among the approvers.
     case approverIsSubject
+    /// The proposal names other roles than the credential or the newly revoked
+    /// credentials carry.
+    case subjectRolesDoNotMatchPayload
 }
 
 /// Why a stored vault state was not adopted. Restoring fails closed: a vault
@@ -102,6 +105,9 @@ public enum OrganizationVaultSnapshotError: Error, Equatable, Sendable {
     /// A credential was signed under an action class that does not match its
     /// role, or a member approved their own admission.
     case membershipNotBackedByApprovals(String)
+    /// A `cell.admit` or `cell.remove` entry has no stored contract or
+    /// revocation that is what the entry says was approved and signed.
+    case cellAccessDoesNotMatchJournal
 }
 
 /// Everything a vault must remember across a restart, except the key. The
@@ -137,6 +143,9 @@ public struct OrganizationVaultSnapshot: Codable, @unchecked Sendable {
     /// Issued credentials, ordered by id.
     public var issued: [VCClaim]
     public var statusList: OrganizationRoleStatusList?
+    /// The contracts and revocations signed for cells, in journal order. Nil
+    /// when there are none, which leaves the encoding as it was.
+    public var cellAccess: [OrganizationCellAccessRecord]?
 
     public init(
         schema: String = OrganizationVaultSnapshot.currentSchema,
@@ -148,7 +157,8 @@ public struct OrganizationVaultSnapshot: Codable, @unchecked Sendable {
         journalSignatures: [Data],
         bundles: [ApprovalBundle],
         issued: [VCClaim],
-        statusList: OrganizationRoleStatusList?
+        statusList: OrganizationRoleStatusList?,
+        cellAccess: [OrganizationCellAccessRecord]? = nil
     ) {
         self.schema = schema
         self.seal = seal
@@ -160,6 +170,7 @@ public struct OrganizationVaultSnapshot: Codable, @unchecked Sendable {
         self.bundles = bundles
         self.issued = issued
         self.statusList = statusList
+        self.cellAccess = cellAccess
     }
 }
 
@@ -207,6 +218,7 @@ public actor OrganizationVault {
         var bundles: [ApprovalBundle] = []
         var issued: [String: VCClaim] = [:]
         var statusList: OrganizationRoleStatusList?
+        var cellAccess: [OrganizationCellAccessRecord] = []
     }
     private var state: State
     private var usedNonces = Set<Data>()
@@ -360,7 +372,8 @@ public actor OrganizationVault {
                   evaluation.ruleID == entry.ruleID, evaluation.approverUUIDs == entry.approverUUIDs else {
                 throw unbacked
             }
-            if entry.actionClass == OrganizationActionClass.policyAmend {
+            if entry.actionClass == OrganizationActionClass.policyAmend
+                || OrganizationActionClass.ownerActions.contains(entry.actionClass) {
                 guard let amendment = pendingAmendments.popFirst(), amendment.bundle == bundle,
                       entry.payloadHash == (try amendment.policy.policyHash()),
                       entry.signatureHash == OrganizationHashing.sha256(Data()) else {
@@ -370,6 +383,19 @@ public actor OrganizationVault {
             }
         }
         guard pendingAmendments.isEmpty, inForce == current else { throw OrganizationVaultError.snapshotRefused(.amendmentsDoNotMatchJournal) }
+
+        // Every contract and revocation signed for a cell is stored with what
+        // was approved, one per journal entry and in the same order.
+        let cellEntries = snapshot.journal.filter { OrganizationActionClass.cellActions.contains($0.actionClass) }
+        let cellRecords = snapshot.cellAccess ?? []
+        guard cellRecords.count == cellEntries.count else {
+            throw OrganizationVaultError.snapshotRefused(.cellAccessDoesNotMatchJournal)
+        }
+        for (record, entry) in zip(cellRecords, cellEntries) {
+            guard await record.matches(entry, custodianKey: seal.custodianKey) else {
+                throw OrganizationVaultError.snapshotRefused(.cellAccessDoesNotMatchJournal)
+            }
+        }
 
         // The status list is the latest one the journal knows, signed by the
         // custodian key. Its sequence counts the lists the vault has signed.
@@ -417,6 +443,12 @@ public actor OrganizationVault {
                   policyHashes.contains(named) else {
                 throw OrganizationVaultError.snapshotRefused(.credentialUnderUnknownPolicy(claim.id))
             }
+            // Where the approvers named the role, it is the credential's role.
+            if entry.actionClass == OrganizationActionClass.roleIssue,
+               let named = snapshot.bundles[entry.sequence - 2].proposal.subjectRoles,
+               named != [OrganizationRoleCredential.role(of: claim) ?? Self.unknownRole] {
+                throw OrganizationVaultError.snapshotRefused(.credentialsDoNotMatchJournal)
+            }
             // A membership credential was signed under membership.admit and no
             // other credential was; nobody approved their own admission.
             let isMembership = OrganizationRoleCredential.isMembership(claim)
@@ -438,7 +470,7 @@ public actor OrganizationVault {
         self.state = State(
             amendments: snapshot.amendments, policy: current, journal: snapshot.journal,
             journalSignatures: snapshot.journalSignatures, bundles: snapshot.bundles,
-            issued: issued, statusList: list)
+            issued: issued, statusList: list, cellAccess: cellRecords)
         self.usedNonces = nonces
     }
 
@@ -455,7 +487,8 @@ public actor OrganizationVault {
             amendments: state.amendments, journal: state.journal, journalSignatures: state.journalSignatures,
             bundles: state.bundles,
             issued: state.issued.values.map { $0.detached() }.sorted { $0.id < $1.id },
-            statusList: state.statusList)
+            statusList: state.statusList,
+            cellAccess: state.cellAccess.isEmpty ? nil : state.cellAccess)
     }
 
     /// What the custodian signs for a journal entry. The tag keeps the
@@ -492,7 +525,7 @@ public actor OrganizationVault {
             payloadSummary: OrganizationRoleCredential.summary(of: credential, displayName: displayName),
             audience: seal.anchorID, createdAt: IdentityLinkProtocolService.iso8601(now),
             expiresAt: IdentityLinkProtocolService.iso8601(now.addingTimeInterval(lifetime)),
-            nonce: Data(UUID().uuidString.utf8), proposer: proposer)
+            nonce: Data(UUID().uuidString.utf8), proposer: proposer, subjectRoles: namedRoles([role]))
         return (proposal, credential)
     }
 
@@ -563,7 +596,8 @@ public actor OrganizationVault {
             payloadSummary: list.summary(displayName: displayName, newlyRevoked: newly),
             audience: seal.anchorID, createdAt: IdentityLinkProtocolService.iso8601(now),
             expiresAt: IdentityLinkProtocolService.iso8601(now.addingTimeInterval(lifetime)),
-            nonce: Data(UUID().uuidString.utf8), proposer: proposer)
+            nonce: Data(UUID().uuidString.utf8), proposer: proposer,
+            subjectRoles: actionClass == OrganizationActionClass.roleRevoke ? namedRoles(roles(ofCredentials: newly)) : nil)
         return (proposal, list)
     }
 
@@ -611,8 +645,17 @@ public actor OrganizationVault {
         defer { busy = false }
         let payloadHash = try OrganizationRoleCredential.payloadHash(of: credential)
         let summary = OrganizationRoleCredential.summary(of: credential, displayName: displayName)
+        if actionClass == OrganizationActionClass.roleIssue, let named = bundle.proposal.subjectRoles,
+           named != [OrganizationRoleCredential.role(of: credential) ?? Self.unknownRole] {
+            throw OrganizationVaultError.subjectRolesDoNotMatchPayload
+        }
         let evaluation = try admit(bundle, actionClass: actionClass,
                                    payloadHash: payloadHash, summary: summary, now: now)
+        if actionClass == OrganizationActionClass.roleIssue,
+           state.policy.rules.contains(where: { $0.ruleID == evaluation.ruleID && $0.roleScope != nil }),
+           OrganizationRoleCredential.isPlain(credential, credentialType: credentialType) == false {
+            throw OrganizationVaultError.refused(.roleOutsideRuleScope(ruleID: evaluation.ruleID))
+        }
         // A fresh approval of a credential that is already signed would put a
         // second signature behind one id.
         guard state.issued[credential.id] == nil else { throw OrganizationVaultError.credentialAlreadyIssued(credential.id) }
@@ -659,6 +702,10 @@ public actor OrganizationVault {
               previous.isSubset(of: Set(list.revokedCredentialIDs)) else {
             throw OrganizationVaultError.payloadDoesNotMatchApprovedHash
         }
+        if actionClass == OrganizationActionClass.roleRevoke, let named = bundle.proposal.subjectRoles,
+           named != Array(Set(roles(ofCredentials: newly))).sorted() {
+            throw OrganizationVaultError.subjectRolesDoNotMatchPayload
+        }
         let evaluation = try admit(bundle, actionClass: actionClass,
                                    payloadHash: try list.payloadHash(),
                                    summary: list.summary(displayName: displayName, newlyRevoked: newly), now: now)
@@ -695,6 +742,172 @@ public actor OrganizationVault {
         try await commit(adopted, nonce: bundle.proposal.nonce)
     }
 
+    // MARK: Owners and cells
+    //
+    // purpose://candidate.gruppeeid-celle.membership-changes-by-rule
+    // purpose://candidate.gruppeeid-celle.members-have-access
+
+    /// A proposal to add or take out one owner (`owner.add`, `owner.remove`,
+    /// `owner.leave`). `next` is the policy in force with that one change;
+    /// see `GovernancePolicy.addingOwner` and `removingOwner`.
+    public func proposeOwnerChange(
+        next: GovernancePolicy,
+        actionClass: String,
+        proposer: IdentityPublicKeyDescriptor,
+        now: Date = Date(),
+        lifetime: TimeInterval = 7 * 86_400
+    ) throws -> OrganizationActionProposal {
+        OrganizationActionProposal(
+            organizationAnchorID: seal.anchorID, policyHash: try policy.policyHash(),
+            actionClass: actionClass, payloadHash: try next.policyHash(),
+            payloadSummary: OwnerChange.summary(replacing: policy, with: next, actionClass: actionClass),
+            audience: seal.anchorID, createdAt: IdentityLinkProtocolService.iso8601(now),
+            expiresAt: IdentityLinkProtocolService.iso8601(now.addingTimeInterval(lifetime)),
+            nonce: Data(UUID().uuidString.utf8), proposer: proposer)
+    }
+
+    /// Adopts the next policy version if it changes one owner and nothing
+    /// else, and the bundle satisfies a rule that names the action class.
+    public func changeOwners(to next: GovernancePolicy, bundle: ApprovalBundle, now: Date = Date()) async throws {
+        try begin()
+        defer { busy = false }
+        let actionClass = bundle.proposal.actionClass
+        guard OrganizationActionClass.ownerActions.contains(actionClass) else {
+            throw OrganizationVaultError.actionClassMismatch(expected: "owner.*", found: actionClass)
+        }
+        let step = GovernancePolicyAmendment(policy: next, bundle: bundle)
+        do {
+            try GovernancePolicyChain.verify(step: step, replacing: state.policy, organizationAnchorID: seal.anchorID)
+        } catch let error as GovernancePolicyChainError {
+            throw OrganizationVaultError.amendment(error)
+        }
+        let evaluation = try admit(bundle, actionClass: actionClass, payloadHash: try next.policyHash(),
+                                   summary: OwnerChange.summary(replacing: state.policy, with: next, actionClass: actionClass),
+                                   now: now)
+        var adopted = state
+        try await record(in: &adopted, bundle: bundle, evaluation: evaluation, payloadHash: try next.policyHash(),
+                         signature: Data(), now: now)
+        adopted.amendments.append(step)
+        adopted.policy = next
+        try await commit(adopted, nonce: bundle.proposal.nonce)
+    }
+
+    /// A proposal to let `subject` into a cell this organization owns.
+    /// `agreementData` is the encoded Agreement the contract will carry.
+    public func proposeCellAdmission(
+        agreementData: Data,
+        subject: IdentityPublicKeyDescriptor,
+        cellUUID: String,
+        domain: String,
+        proposer: IdentityPublicKeyDescriptor,
+        now: Date = Date(),
+        lifetime: TimeInterval = 7 * 86_400
+    ) throws -> OrganizationActionProposal {
+        try requireCellAccess(for: subject, at: now)
+        let admission = try OrganizationCellAdmission.describing(
+            agreementData: agreementData, subject: subject, cellUUID: cellUUID, domain: domain,
+            organizationAnchorID: seal.anchorID, custodianKey: seal.custodianKey).admission
+        return OrganizationActionProposal(
+            organizationAnchorID: seal.anchorID, policyHash: try policy.policyHash(),
+            actionClass: OrganizationActionClass.cellAdmit, payloadHash: try admission.payloadHash(),
+            payloadSummary: admission.summary(displayName: displayName),
+            audience: seal.anchorID, createdAt: IdentityLinkProtocolService.iso8601(now),
+            expiresAt: IdentityLinkProtocolService.iso8601(now.addingTimeInterval(lifetime)),
+            nonce: Data(UUID().uuidString.utf8), proposer: proposer)
+    }
+
+    /// Signs the contract with the organization key if the bundle binds the
+    /// organization. Returns the encoded Contract, issued at `now`, for the
+    /// subject to present to the cell.
+    public func admitToCell(
+        agreementData: Data,
+        subject: IdentityPublicKeyDescriptor,
+        cellUUID: String,
+        domain: String,
+        bundle: ApprovalBundle,
+        now: Date = Date()
+    ) async throws -> Data {
+        try begin()
+        defer { busy = false }
+        try requireCellAccess(for: subject, at: now)
+        let (admission, agreement) = try OrganizationCellAdmission.describing(
+            agreementData: agreementData, subject: subject, cellUUID: cellUUID, domain: domain,
+            organizationAnchorID: seal.anchorID, custodianKey: seal.custodianKey)
+        // An admission proposed before the subject was last taken out of this
+        // cell is spent, however long the proposal itself would have lasted.
+        // Proposal times are whole seconds, so one from the same second as the
+        // removal counts as older.
+        let removals = state.cellAccess.compactMap { $0.removalTime(cellUUID: cellUUID, subjectUUID: subject.uuid) }
+        if let removedAt = removals.max() {
+            guard let proposedAt = ISO8601DateFormatter().date(from: bundle.proposal.createdAt), proposedAt > removedAt else {
+                throw OrganizationCellAccessError.admissionOlderThanRemoval
+            }
+        }
+        let payloadHash = try admission.payloadHash()
+        let evaluation = try admit(bundle, actionClass: OrganizationActionClass.cellAdmit, payloadHash: payloadHash,
+                                   summary: admission.summary(displayName: displayName), now: now)
+        let contract = try await Contract.signed(
+            agreement: agreement, issuer: try await custodian.signingIdentity(),
+            subject: IdentityLinkProtocolService.identity(from: subject),
+            domain: domain, issuedAt: now, targetCellUUID: cellUUID)
+        let document = try JSONEncoder().encode(contract)
+        var next = state
+        try await record(in: &next, bundle: bundle, evaluation: evaluation, payloadHash: payloadHash,
+                         signature: contract.signature ?? Data(), now: now)
+        let stored = OrganizationCellAccessRecord(sequence: next.journal.count, admission: admission, removal: nil, document: document)
+        // What a restart will check, checked now: nothing is handed out that
+        // the vault could not account for afterwards.
+        guard let entry = next.journal.last, await stored.matches(entry, custodianKey: seal.custodianKey) else {
+            throw OrganizationCellAccessError.signedDocumentNotAccountable
+        }
+        next.cellAccess.append(stored)
+        try await commit(next, nonce: bundle.proposal.nonce)
+        return document
+    }
+
+    /// A proposal to revoke a contract this organization's key has signed.
+    public func proposeCellRemoval(
+        contractData: Data,
+        proposer: IdentityPublicKeyDescriptor,
+        now: Date = Date(),
+        lifetime: TimeInterval = 7 * 86_400
+    ) async throws -> OrganizationActionProposal {
+        let removal = try await OrganizationCellRemoval.describing(
+            contractData: contractData, organizationAnchorID: seal.anchorID, custodianKey: seal.custodianKey).removal
+        return OrganizationActionProposal(
+            organizationAnchorID: seal.anchorID, policyHash: try policy.policyHash(),
+            actionClass: OrganizationActionClass.cellRemove, payloadHash: try removal.payloadHash(),
+            payloadSummary: removal.summary(displayName: displayName),
+            audience: seal.anchorID, createdAt: IdentityLinkProtocolService.iso8601(now),
+            expiresAt: IdentityLinkProtocolService.iso8601(now.addingTimeInterval(lifetime)),
+            nonce: Data(UUID().uuidString.utf8), proposer: proposer)
+    }
+
+    /// Signs the revocation with the organization key if the bundle binds the
+    /// organization. Returns the encoded ContractRevocation, issued at `now`.
+    public func removeFromCell(contractData: Data, bundle: ApprovalBundle, now: Date = Date()) async throws -> Data {
+        try begin()
+        defer { busy = false }
+        let (removal, contract) = try await OrganizationCellRemoval.describing(
+            contractData: contractData, organizationAnchorID: seal.anchorID, custodianKey: seal.custodianKey)
+        let payloadHash = try removal.payloadHash()
+        let evaluation = try admit(bundle, actionClass: OrganizationActionClass.cellRemove, payloadHash: payloadHash,
+                                   summary: removal.summary(displayName: displayName), now: now)
+        let revocation = try await ContractRevocation.signed(
+            contract: contract, owner: try await custodian.signingIdentity(), at: now)
+        let document = try JSONEncoder().encode(revocation)
+        var next = state
+        try await record(in: &next, bundle: bundle, evaluation: evaluation, payloadHash: payloadHash,
+                         signature: revocation.signature ?? Data(), now: now)
+        let stored = OrganizationCellAccessRecord(sequence: next.journal.count, admission: nil, removal: removal, document: document)
+        guard let entry = next.journal.last, await stored.matches(entry, custodianKey: seal.custodianKey) else {
+            throw OrganizationCellAccessError.signedDocumentNotAccountable
+        }
+        next.cellAccess.append(stored)
+        try await commit(next, nonce: bundle.proposal.nonce)
+        return document
+    }
+
     /// The whole chain still verifies from genesis.
     public func verifyChain() throws -> GovernancePolicy {
         try GovernancePolicyChain.verify(seal: seal, initialPolicy: initialPolicy, amendments: state.amendments)
@@ -715,10 +928,37 @@ public actor OrganizationVault {
 
     private static let genesisRuleID = "genesis"
     private static let genesisSummary = "Tom statusliste ved opprettelsen"
-    private static let approvedActionClasses: Set<String> = [
+    private static let approvedActionClasses: Set<String> = Set([
         OrganizationActionClass.roleIssue, OrganizationActionClass.roleRevoke, OrganizationActionClass.policyAmend,
         OrganizationActionClass.membershipAdmit, OrganizationActionClass.membershipRevoke,
-    ]
+    ] + OrganizationActionClass.ownerActions + OrganizationActionClass.cellActions)
+
+    /// A role no scope lists, for a credential whose role cannot be read.
+    private static let unknownRole = ""
+
+    /// The roles to name in a proposal: sorted and without repeats, and only
+    /// when the policy in force has a rule that gives some roles only.
+    private func namedRoles(_ roles: [String]) -> [String]? {
+        state.policy.rules.contains(where: { $0.roleScope != nil }) ? Array(Set(roles)).sorted() : nil
+    }
+
+    private func roles(ofCredentials ids: [String]) -> [String] {
+        ids.map { state.issued[$0].flatMap(OrganizationRoleCredential.role(of:)) ?? Self.unknownRole }
+    }
+
+    /// With `cellAccessRole` set, only a member who holds it at `now` may be let in.
+    private func requireCellAccess(for subject: IdentityPublicKeyDescriptor, at now: Date) throws {
+        guard let role = state.policy.cellAccessRole else { return }
+        let formatter = ISO8601DateFormatter()
+        guard state.policy.members.contains(where: { member in
+            guard member.roles.contains(role), OwnerChange.same(member.identity, subject),
+                  let from = formatter.date(from: member.validFrom), from <= now else { return false }
+            guard let until = member.validUntil else { return true }
+            return formatter.date(from: until).map { now <= $0 } ?? false
+        }) else {
+            throw OrganizationCellAccessError.subjectNotEligible
+        }
+    }
 
     /// True when one of the bundle's approvers is the credential's subject.
     static func subjectIsAmongApprovers(_ claim: VCClaim, bundle: ApprovalBundle) -> Bool {
