@@ -78,7 +78,7 @@ extension PerspectiveCell {
             self.contextState = candidate
             self.contextSources.removeValue(forKey: sourceID)
             await self.contextGate.leave()
-            await self.detachAndWait(label: "context:" + sourceID, requester: owner)
+            await self.detachAndWait(label: "context:" + sourceID, requester: await self.contextBindingIdentity(fallback: owner))
             do { try await self.disconnectContextSource(sourceID) }
             catch { await self.contextConnectionGate.leave(); return ContextCodec.error(error) }
             await self.contextConnectionGate.leave()
@@ -114,7 +114,14 @@ extension PerspectiveCell {
             try await connectContextSourcesInScope(requester: requester)
         }
     }
-    private func connectContextSourcesInScope(requester: Identity) async throws {
+    /// The stored owner is a public snapshot without a vault, so an owner-only
+    /// source denies it. Bind as the live owner when its vault can prove the key;
+    /// otherwise keep the snapshot and let the source refuse (fail closed).
+    private func contextBindingIdentity(fallback: Identity) async -> Identity {
+        await verifiedRuntimeOwnerIdentity() ?? fallback
+    }
+    private func connectContextSourcesInScope(requester storedRequester: Identity) async throws {
+        let requester = await contextBindingIdentity(fallback: storedRequester)
         await contextConnectionGate.enter()
         do {
             await contextGate.enter()
