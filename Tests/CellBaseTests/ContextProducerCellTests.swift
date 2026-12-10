@@ -6,7 +6,7 @@ import Combine
 #else
 import OpenCombine
 #endif
-@testable import CellBase
+@_spi(HAVENRuntime) @testable import CellBase
 @testable import CellApple
 
 final class ContextProducerCellTests: XCTestCase {
