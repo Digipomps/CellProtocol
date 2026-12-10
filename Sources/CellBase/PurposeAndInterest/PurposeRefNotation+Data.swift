@@ -61,4 +61,24 @@ extension PurposeRefNotation {
         }
         return (valid, invalid)
     }
+
+    /// Whether a stored or received ref is acceptable exactly as written: the
+    /// notation's form, or exactly the legacy `purpose://candidate.<rest>` form
+    /// whose rewrite has the notation's form. Nothing is trimmed, so a signed
+    /// value is judged as it stands. Validators use this instead of their own
+    /// prefix checks or patterns (F0).
+    public static func isAcceptedAsWritten(_ ref: String) -> Bool {
+        if isValid(ref) { return true }
+        let legacy = scheme + "candidate."
+        guard ref.hasPrefix(legacy), let rewritten = normalizeLegacy(ref) else { return false }
+        return rewritten == scheme + ref.dropFirst(legacy.count)
+    }
+
+    /// A ref for new data: the notation's form as written, or the exact legacy
+    /// candidate form rewritten to it. `nil` for everything else.
+    public static func canonicalForNewData(_ ref: String) -> String? {
+        if isValid(ref) { return ref }
+        guard isAcceptedAsWritten(ref) else { return nil }
+        return normalizeLegacy(ref)
+    }
 }

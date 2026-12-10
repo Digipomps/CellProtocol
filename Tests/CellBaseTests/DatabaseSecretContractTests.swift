@@ -44,6 +44,15 @@ final class DatabaseSecretContractTests: XCTestCase {
         var scope = try XCTUnwrap(object["scope"] as? [String: Any]); scope["filename"] = "other.sqlite"; object["scope"] = scope
         let tampered = try JSONDecoder().decode(DatabaseServiceRequest.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertThrowsError(try tampered.validate())
+
+        // F0: the request's purpose must follow the purpose notation, not just start with purpose://.
+        for purpose in ["purpose://contract/test", "purpose://contract_test", "purpose://Contract.test"] {
+            do {
+                _ = try await DatabaseServiceRequest.signed(record: record, filename: "graph.sqlite",
+                    purpose: purpose, audience: "trusted-runtime", runtime: owner, recipient: p)
+                XCTFail("accepted \(purpose)")
+            } catch {}
+        }
     }
     func testTransportRejectsUnsafeEndpoints() throws {
         for value in ["http://example.com/secrets", "https://user:password@example.com/secrets", "https://example.com/secrets?key=x", "https://example.com/secrets#ref"] {
