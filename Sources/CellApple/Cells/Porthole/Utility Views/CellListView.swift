@@ -30,6 +30,7 @@ struct CellListView: View {
     var skeletonList: SkeletonList
     @State var valueTypeList: ValueTypeList = ValueTypeList()
     @State private var selectedIndices = Set<Int>()
+    @State private var listRequesterID: String?
     @State private var treeExpansion = SkeletonListTreeExpansion()
     @Environment(\.skeletonRenderData) private var renderData
     @Environment(\.skeletonNativeActionScope) private var actionScope
@@ -250,14 +251,24 @@ struct CellListView: View {
         }
         .task(id: refreshTaskID()) {
             if isTree { treeExpansion = seededTreeExpansion }
-            guard rowElements == nil else { return }
-            // Clear before awaiting a new read: an identity change or failed
-            // authorization must not leave the previous requester's rows visible.
-            valueTypeList = []
+            guard rowElements == nil, !Task.isCancelled else { return }
             let requester = await viewModel.executionRequesterIdentity()
-            if let elementsList = try? await skeletonList.getElements(in: dataContext, requester: requester, allowCellFallback: actionScope == nil),
-               !Task.isCancelled {
+            guard !Task.isCancelled else { return }
+            if listRequesterID != requester?.uuid {
+                // Retain row state during ordinary refreshes, but never expose
+                // the previous requester's rows while another identity loads.
+                valueTypeList = []
+                selectedIndices = []
+                listRequesterID = requester?.uuid
+            }
+            do {
+                let elementsList = try await skeletonList.getElements(in: dataContext, requester: requester, allowCellFallback: actionScope == nil)
+                guard !Task.isCancelled else { return }
                 valueTypeList = elementsList
+            } catch {
+                guard !Task.isCancelled else { return }
+                valueTypeList = []
+                CellBase.diagnosticLog("Skeleton list read failed", domain: .skeleton)
             }
         }
     }
