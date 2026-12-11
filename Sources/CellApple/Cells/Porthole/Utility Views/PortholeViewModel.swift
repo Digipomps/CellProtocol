@@ -66,6 +66,13 @@ public class PortholeViewModel: ObservableObject {
     var initializationTask: Task<Void, Never>?
     
     var portholeCell: OrchestratorCell?
+    /// Isolated native skeleton hosts supply their requester explicitly and do
+    /// not bootstrap the process-wide vault, resolver or Porthole cell.
+    /// Internal so production app entry points retain the ordinary bootstrap.
+    init(requesterIdentity: Identity?) {
+        currentRequesterIdentity = requesterIdentity
+    }
+
     public init() {
         print("*************** Init Porthole view model! **********************")
         initializationTask = Task {
