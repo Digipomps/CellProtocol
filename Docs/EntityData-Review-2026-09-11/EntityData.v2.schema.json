@@ -2187,7 +2187,8 @@
         "correspondence",
         "conference",
         "introduction",
-        "manual"
+        "manual",
+        "chat-mention"
       ]
     },
     "EntityRelationChannelKind": {
@@ -2225,7 +2226,8 @@
         "vc.presented",
         "vc.issued",
         "contact-request.received",
-        "note.added"
+        "note.added",
+        "mention.observed"
       ]
     },
     "EntityRelationInteractionPolicyMode": {
@@ -2691,6 +2693,10 @@
         },
         "sourceCell": {
           "type": "string"
+        },
+        "sourceChronicleRef": {
+          "type": "string",
+          "description": "Id of the ordinary chronicle entry for the source message (reference, not a copy). Added 2026-12-11."
         }
       },
       "required": [

@@ -187,6 +187,98 @@ final class EntityRelationRecordV1Tests: XCTestCase {
         }
     }
 
+    // MARK: Mentions in chats (PDD fang-ideer-og-personer, WP1)
+
+    /// A person named in a chat becomes a mention event that points at the
+    /// message's own ordinary chronicle entry. One batch carries the message
+    /// entry and the event; the event holds the reference, not the text.
+    func testAMentionPointsAtTheMessageEntryAndCarriesNoText() throws {
+        let messageID = "chat-msg-3f9a1c"
+        let event = EntityRelationInteractionEvent(
+            id: "m-1", relationID: "testperson-a", kind: .mentionObserved,
+            at: Date(timeIntervalSince1970: 1_796_900_000),
+            summary: "Testperson A sa ...", purposeRef: "purpose://candidate.fang-ideer-og-personer.personer",
+            sourceCell: "FangstInnboksCell", sourceChronicleRef: messageID
+        )
+        XCTAssertNil(event.summary, "a mention under the metadata policy keeps no text")
+        XCTAssertEqual(event.kind.rawValue, "mention.observed")
+
+        let envelope = EntityBatchPersistEnvelope(
+            schema: EntityRelationRecordV1.envelopeSchema,
+            mutations: [
+                EntityBatchPersistMutation(
+                    keypath: "chronicle[id=\(messageID)]",
+                    value: .object([
+                        "id": .string(messageID),
+                        "source": .string("claude-prosjekt"),
+                        "sourceID": .string("claude:chan_x:cmsg_y"),
+                        "at": .float(1_796_900_000)
+                    ])
+                ),
+                EntityBatchPersistMutation(
+                    keypath: EntityRelationRecordV1.chronicleKeypath(relationID: "testperson-a", eventID: "m-1"),
+                    value: EntityRelationCodec.value(event)
+                )
+            ]
+        )
+        XCTAssertNoThrow(try EntityRelationRecordV1.validatePersistenceEnvelope(envelope))
+
+        let decoded = try XCTUnwrap(EntityRelationCodec.decode(
+            EntityRelationInteractionEvent.self, from: EntityRelationCodec.value(event)))
+        XCTAssertEqual(decoded.sourceChronicleRef, messageID)
+    }
+
+    func testAMentionMayNotPointAtARelationEventOrAtFreeText() {
+        for bad in ["relation-event-testperson-b-m-9", "ikke en id", ""] {
+            let event = EntityRelationInteractionEvent(
+                id: "m-2", relationID: "testperson-a", kind: .mentionObserved, at: Date(),
+                sourceCell: "FangstInnboksCell", sourceChronicleRef: bad
+            )
+            XCTAssertThrowsError(try EntityRelationRecordV1.validate(event), "ref '\(bad)' must be refused")
+        }
+    }
+
+    /// Events written before the field existed decode unchanged and encode
+    /// without it, so stored events still compare equal on replay.
+    func testAnEventWithoutASourceRefKeepsItsStoredShape() throws {
+        let event = EntityRelationInteractionEvent(
+            id: "ev-legacy", relationID: "testperson-a", kind: .messageSent, at: Date(timeIntervalSince1970: 1_786_000_000),
+            channel: .havenChat, direction: .outbound, sourceCell: "BindingPersonalChatHubCell"
+        )
+        guard case let .object(object) = EntityRelationCodec.value(event) else {
+            return XCTFail("event must encode as an object")
+        }
+        XCTAssertNil(object["sourceChronicleRef"])
+    }
+
+    func testThreeMentionsInThreeChatsCountOnOneRecord() {
+        var record = Self.vegar()
+        let originalChannels = record.channels
+        let originalTrust = record.standing.trust
+        for n in 1...3 {
+            let event = EntityRelationInteractionEvent(
+                id: "m-\(n)", relationID: record.relationID, kind: .mentionObserved,
+                at: Date(timeIntervalSince1970: 1_796_900_000 + Double(n)),
+                sourceCell: "FangstInnboksCell", sourceChronicleRef: "chat-msg-\(n)"
+            )
+            record = record.applying(event, chronicleRef: EntityRelationRecordV1.chronicleKeypath(relationID: record.relationID, eventID: "m-\(n)"))
+        }
+        XCTAssertEqual(record.interactions.byKind["mention.observed"], 3)
+        XCTAssertEqual(record.interactions.lastKind, "mention.observed")
+        XCTAssertEqual(record.channels, originalChannels, "a mention is not contact: no channel changes")
+        XCTAssertEqual(record.standing.trust, originalTrust, "a mention is not contact: trust unchanged")
+    }
+
+    func testChatMentionIsAnOriginAndMentionIsAnInteractionKindInTheSchema() throws {
+        guard case let .object(schema) = EntityRelationRecordV1.schemaValue(),
+              case let .list(origins)? = schema["originKinds"],
+              case let .list(kinds)? = schema["interactionKinds"] else {
+            return XCTFail("schema must list origin and interaction kinds")
+        }
+        XCTAssertTrue(origins.contains(.string("chat-mention")))
+        XCTAssertTrue(kinds.contains(.string("mention.observed")))
+    }
+
     // MARK: Reach
 
     func testReachableChannelsPreferAConversationOverAnAddress() {

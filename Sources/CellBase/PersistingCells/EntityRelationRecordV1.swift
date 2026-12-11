@@ -26,6 +26,9 @@ public enum EntityRelationOriginKind: String, Codable, CaseIterable, Sendable {
     case conference
     case introduction
     case manual
+    /// The person was named in a chat or a thread I took part in (Claude
+    /// project, Codex session, Butler). Inferred, not declared by them.
+    case chatMention = "chat-mention"
 }
 
 /// Where the tie came from, and when it entered my entity. `context` is the
@@ -460,6 +463,9 @@ public enum EntityRelationInteractionKind: String, Codable, CaseIterable, Sendab
     case vcIssued = "vc.issued"
     case contactRequestReceived = "contact-request.received"
     case noteAdded = "note.added"
+    /// The person was mentioned in a message. The message itself is a
+    /// separate, ordinary chronicle entry; `sourceChronicleRef` points at it.
+    case mentionObserved = "mention.observed"
 }
 
 public enum EntityRelationInteractionPolicyMode: String, Codable, CaseIterable, Sendable {
@@ -487,6 +493,10 @@ public struct EntityRelationInteractionEvent: Codable, Equatable, Sendable {
     public var evidenceID: String?
     public var purposeRef: String
     public var sourceCell: String
+    /// Id of the ordinary chronicle entry (`chronicle[id=<ref>]`) that
+    /// stands for the source message, e.g. a chat message. A reference, never
+    /// a copy: the message text does not travel with the event.
+    public var sourceChronicleRef: String?
 
     public init(
         id: String,
@@ -499,7 +509,8 @@ public struct EntityRelationInteractionEvent: Codable, Equatable, Sendable {
         summary: String? = nil,
         evidenceID: String? = nil,
         purposeRef: String = "purpose://contact.communication",
-        sourceCell: String
+        sourceCell: String,
+        sourceChronicleRef: String? = nil
     ) {
         self.id = id
         self.schema = EntityRelationRecordV1.eventSchema
@@ -514,11 +525,13 @@ public struct EntityRelationInteractionEvent: Codable, Equatable, Sendable {
         self.evidenceID = evidenceID
         self.purposeRef = purposeRef
         self.sourceCell = sourceCell
+        self.sourceChronicleRef = sourceChronicleRef
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, eventID, schema, relationID, kind, at, channel, direction
         case contentMode, summary, evidenceID, purposeRef, sourceCell
+        case sourceChronicleRef
     }
 
     public init(from decoder: Decoder) throws {
@@ -545,6 +558,7 @@ public struct EntityRelationInteractionEvent: Codable, Equatable, Sendable {
         evidenceID = try c.decodeIfPresent(String.self, forKey: .evidenceID)
         purposeRef = try c.decode(String.self, forKey: .purposeRef)
         sourceCell = try c.decode(String.self, forKey: .sourceCell)
+        sourceChronicleRef = try c.decodeIfPresent(String.self, forKey: .sourceChronicleRef)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -566,6 +580,7 @@ public struct EntityRelationInteractionEvent: Codable, Equatable, Sendable {
         try c.encodeIfPresent(evidenceID, forKey: .evidenceID)
         try c.encode(purposeRef, forKey: .purposeRef)
         try c.encode(sourceCell, forKey: .sourceCell)
+        try c.encodeIfPresent(sourceChronicleRef, forKey: .sourceChronicleRef)
     }
 }
 
@@ -753,6 +768,14 @@ public enum EntityRelationRecordV1 {
         }
         if let summary = event.summary, summary.utf8.count > 2_000 {
             throw EntityRelationRecordErrorV1.invalidStringField("summary")
+        }
+        if let ref = event.sourceChronicleRef {
+            // Must name an ordinary chronicle entry. A relation event may not
+            // point at another relation event, and the ref is an id, not text.
+            try validateIdentifier(ref)
+            guard !ref.hasPrefix(chronicleIDPrefix) else {
+                throw EntityRelationRecordErrorV1.relationBindingMismatch
+            }
         }
     }
 
