@@ -1,7 +1,7 @@
 {
   "status": "decision-target-draft",
-  "updatedAt": "2026-09-25",
-  "decisionsAsOf": "2026-09-25",
+  "updatedAt": "2026-11-21",
+  "decisionsAsOf": "2026-11-21",
   "schema": "EntityData.v2.schema.json",
   "graphSchema": "EntityRepresentation.v2.schema.json",
   "example": "EntityData.v2.example.json",
@@ -13,13 +13,14 @@
     "apply_decisions_2026_09_22.py",
     "apply_decisions_2026_09_23.py",
     "apply_decisions_2026_09_23_groups.py",
-    "apply_decisions_2026_09_25_skills.py"
+    "apply_decisions_2026_09_25_skills.py",
+    "apply_decisions_2026_11_21_conference.py"
   ],
-  "buildCommand": "python -B apply_decisions_2026_09_25_skills.py",
-  "validationCommand": "python -B validate_decisions_2026_09_25_skills.py",
-  "proposals": "proposals-2026-09-24.json",
+  "buildCommand": "python -B apply_decisions_2026_11_21_conference.py",
+  "validationCommand": "python -B validate_decisions_2026_11_21_conference.py",
   "runtimeBaseline": "EntityData.review.schema.json",
   "runtimeUpdated": false,
   "dataMigrated": false,
-  "published": false
+  "published": false,
+  "proposals": "proposals-2026-09-24.json"
 }

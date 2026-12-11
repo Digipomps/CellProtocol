@@ -4,7 +4,7 @@
   "reconciledAt": "2026-11-06",
   "reconciliationNote": "Avstemt mot Kjetils beslutninger 22.–25.09 (BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md, V2-BESLUTTET-FORM.md): uuid-nøkling gjennomgående, groups som egen rot med uvektede medlemslister, eierdefinerte navngitte lister under relations avvist. Forslag 01 er delvis innhentet av disse; 02–04 er fortsatt ubesvarte. Ingen melding fra Kjetil refererer til forslagene (korrespondanse seq 8, sendt 24.09).",
   "status": "decided-by-kjetil-not-implemented",
-  "appliedToTargetSchema": false,
+  "appliedToTargetSchema": true,
   "documentation": "OPPDATERT-ETTER-GJENNOMGANG-2026-09-16.md#forslag-etter-scenariodiskusjon",
   "scenario": {
     "summary": "Person A deltar på konferanse B. A vil dele egen agenda med et utvalg av egne kontakter (undergruppe A, f.eks. kollegaer), men bare med dem som også er deltakere på B, samt med nye relasjoner som oppstår på B underveis.",
