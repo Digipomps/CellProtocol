@@ -236,6 +236,12 @@ final class SkeletonNativeTreeListTests: XCTestCase {
         try await host.settle()
         XCTAssertTrue(host.texts.contains("Authenticated surface"), "Positive control: header uses the surface requester")
         XCTAssertTrue(host.texts.contains("Surface pairing action"), "The List must use the same requester as the header")
+        host.model.rememberRequesterIdentity(nil)
+        try await host.settle()
+        XCTAssertFalse(host.texts.contains("Surface pairing action"), "Removing the requester clears previously authorized rows")
+        host.model.rememberRequesterIdentity(surface)
+        try await host.settle()
+        XCTAssertTrue(host.texts.contains("Surface pairing action"), "Restoring the requester reloads without a new window or mutation")
         XCTAssertTrue(host.requests.isEmpty)
     }
 
@@ -260,6 +266,8 @@ final class SkeletonNativeTreeListTests: XCTestCase {
         let list = SkeletonList(keypath: "entityExtension.state.toolAgentRows", flowElementSkeleton: SkeletonVStack(elements: [
             .Text(SkeletonText(keypath: "label"))
         ]))
+        let legacyRows = try await list.getElements()
+        XCTAssertEqual(ValueType.list(legacyRows), rows, "The legacy non-surface API keeps its existing contract")
         let host = TreeListHost(element: .List(list), data: .object([:]), width: 390)
         defer { host.close() }
         try await host.settle()

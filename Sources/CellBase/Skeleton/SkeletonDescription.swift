@@ -2989,25 +2989,33 @@ public struct SkeletonList: Codable, Identifiable {
     
     
     // Is this the wrong place for this method?
+    /// Compatibility entry point for callers that have no surface requester.
+    /// Native surfaces must use the explicit-requester overload below.
     public func getElements() async throws -> ValueTypeList {
-        if let resolver = CellBase.defaultCellResolver,
-           let vault = CellBase.defaultIdentityVault,
-           let requester = await vault.identity(for: "private", makeNewIfNotFound: false),
-           let keypath = self.keypath,
-           let cellURL = try? urlFromKeypath(keypath: keypath)
-        {
-        
-            let inititalElements = try await resolver.get(from: cellURL, requester: requester)
-            guard case .list(let valueTypeList) = inititalElements else {
-                CellBase.diagnosticLog("Skeleton list expected List value from \(cellURL)", domain: .skeleton)
-                return ValueTypeList()
-            }
-            return valueTypeList
+        guard CellBase.defaultCellResolver != nil,
+              let vault = CellBase.defaultIdentityVault,
+              let requester = await vault.identity(for: "private", makeNewIfNotFound: false) else {
+            return ValueTypeList()
         }
-        
-        return ValueTypeList()
+        return try await getElements(requester: requester)
     }
-    
+
+    /// Reads through the normal resolver and authorization with the surface's
+    /// requester. Never substitutes an identity from the process-wide vault.
+    public func getElements(requester: Identity) async throws -> ValueTypeList {
+        guard let resolver = CellBase.defaultCellResolver,
+              let keypath = self.keypath,
+              let cellURL = try? urlFromKeypath(keypath: keypath) else {
+            return ValueTypeList()
+        }
+        let initialElements = try await resolver.get(from: cellURL, requester: requester)
+        guard case .list(let rows) = initialElements else {
+            CellBase.diagnosticLog("Skeleton list expected List value from \(cellURL)", domain: .skeleton)
+            return ValueTypeList()
+        }
+        return rows
+    }
+
     public func encode(to encoder: any Encoder) throws {
         try validateSelectionConfiguration()
         

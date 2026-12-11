@@ -51,6 +51,19 @@ public extension SkeletonList {
     }
 }
 
+public extension SkeletonList {
+    /// Cell-backed native Lists retain the active surface requester. An absent
+    /// requester permits snapshot data only, never ambient private-vault reads.
+    func getElements(in context: SkeletonRenderDataContext, requester: Identity?, allowCellFallback: Bool = true) async throws -> ValueTypeList {
+        if let value = context.resolve(keypath) {
+            if case .list(let rows) = value { return rows }
+            return []
+        }
+        guard allowCellFallback, let requester else { return [] }
+        return try await getElements(requester: requester)
+    }
+}
+
 public struct SkeletonNativeMountMetadata: Equatable {
     public let instanceID: String
     public let componentID: String

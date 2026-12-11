@@ -251,7 +251,11 @@ struct CellListView: View {
         .task(id: refreshTaskID()) {
             if isTree { treeExpansion = seededTreeExpansion }
             guard rowElements == nil else { return }
-            if let elementsList = try? await skeletonList.getElements(in: dataContext, allowCellFallback: actionScope == nil),
+            // Clear before awaiting a new read: an identity change or failed
+            // authorization must not leave the previous requester's rows visible.
+            valueTypeList = []
+            let requester = await viewModel.executionRequesterIdentity()
+            if let elementsList = try? await skeletonList.getElements(in: dataContext, requester: requester, allowCellFallback: actionScope == nil),
                !Task.isCancelled {
                 valueTypeList = elementsList
             }
@@ -286,7 +290,8 @@ struct CellListView: View {
         let topic = skeletonList.topic ?? "__no_topic__"
         let keypath = skeletonList.keypath ?? "__no_keypath__"
         let revision = skeletonList.topic == nil ? String(viewModel.localMutationVersion) : "shared"
-        return "\(topic)::\(keypath)::\(revision)::\(dataContext.signature)::\(skeletonList.expandedStateKeypath ?? "")"
+        let requesterID = viewModel.currentRequesterIdentity?.uuid ?? "__no_requester__"
+        return "\(topic)::\(keypath)::\(revision)::\(requesterID)::\(dataContext.signature)::\(skeletonList.expandedStateKeypath ?? "")"
     }
 
     private func toggleTreeRow(_ row: SkeletonListTreeRow) {
