@@ -221,7 +221,7 @@ final class AppleSigningKeyCacheTests: XCTestCase {
         do {
             _ = try await vault.signMessageForVaultIdentity(messageData: Data("message".utf8), vaultIdentity: stored)
             XCTFail("A new key must not sign as the old fingerprint")
-        } catch IdentityVaultError.signingFailed {
+        } catch CellApple.IdentityVaultError.signingFailed {
             // Expected: proof is refused until the identity is reconciled.
         }
     }
