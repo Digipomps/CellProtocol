@@ -155,7 +155,14 @@ Beviskontrakten, `Purpose.goal`, vekter, relasjoner og grupper er uendret fra
 undergruppesteget. De delte `$defs` er identiske i de to gjeldende skjemaene.
 De øvrige spesialiserte undertrærne i `proofs` er bevart.
 Åpne detaljer om endpoints, scaffold-tilstedeværelse, identitetslikhet
-og wire-eksponering er fortsatt uavklart.
+og wire-eksponering er fortsatt uavklart. De fire konferanseforslagene fra 24.09
+i [proposals-2026-09-24.json](proposals-2026-09-24.json) er avgjort av Kjetil 21.11
+(brev 24.11): `conference` nøkles per konferanse-uuid med bare deltakerens eget,
+`cells[]` flyttes til konferansens `surfaces`, `matchConsent` og grant-betingelsen
+med medlemskapsbevis er ja. Modellen står i CellProtocolDocuments Book 37 §7b og
+erstatter den unøklede `conference`-skiva i dette skjemaet; skjemaet her er ikke
+endret og viser fortsatt den gamle formen.
+Kortversjon i [SAMMENDRAG-KONFERANSEDELING-2026-09-24.md](SAMMENDRAG-KONFERANSEDELING-2026-09-24.md).
 [16.09-notatet](OPPDATERT-ETTER-GJENNOMGANG-2026-09-16.md) beskriver det historiske
 mellomsteget; det er ikke en konkurrerende gjeldende målform.
 
