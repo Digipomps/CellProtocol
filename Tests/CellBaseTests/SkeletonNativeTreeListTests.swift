@@ -202,6 +202,69 @@ final class SkeletonNativeTreeListTests: XCTestCase {
     }
 
     @MainActor
+    func testRootBoundListInsideVerticalScrollShowsConditionalActionAfterRefresh() async throws {
+        // HD-0658: the actual entity-extension surface has a ScrollView, cards,
+        // and root-bound Lists whose row kind controls the pairing action.
+        // An inner unbounded ScrollView must not collapse those rows to zero.
+        for width: CGFloat in [390, 760] {
+            let button = SkeletonButton(keypath: "fixture.pair", label: "Pair test agent", payload: .bool(true))
+            var pairing = SkeletonVStack(elements: [.Button(button)], spacing: 0)
+            var visibility = SkeletonModifiers()
+            visibility.visibility = SkeletonVisibilityRule(when: SkeletonCondition(scope: .item, keypath: "kind", equals: .string("pairing")))
+            pairing.modifiers = visibility
+            let list = SkeletonList(keypath: "rows", flowElementSkeleton: SkeletonVStack(elements: [.VStack(pairing)]))
+            let page = SkeletonElement.ScrollView(SkeletonScrollView(axis: "vertical", elements: [
+                .VStack(SkeletonVStack(elements: [
+                    .Text(SkeletonText(text: "Agent card")), .List(list), .Text(SkeletonText(text: "Next card"))
+                ]))
+            ]))
+            let host = TreeListHost(element: page, data: .object(["rows": .list([])]), width: width)
+            defer { host.close() }
+            try await host.settle()
+            XCTAssertFalse(host.texts.contains("Pair test agent"))
+            host.snapshot.data = .object(["rows": .list([.object(["kind": .string("pairing")])])])
+            try await host.settle()
+            let identifier = "skeleton.button.\(button.id.uuidString)"
+            let frame = try host.frame(of: identifier)
+            XCTAssertGreaterThan(frame.height, 12)
+            XCTAssertTrue(host.visibleFrame.intersects(frame), "The action must be visible, not only present in AX")
+            XCTAssertFalse(frame.intersects(try host.frame(ofText: "Next card")))
+            XCTAssertTrue(host.requests.isEmpty, "Loading a pairing row must never authorize anything")
+            try host.press(identifier)
+            try await host.settle()
+            XCTAssertEqual(host.requests.count, 1, "Only the explicit fixture button press dispatches")
+            host.snapshot.data = .object(["rows": .list([])])
+            try await host.settle()
+            XCTAssertFalse(host.texts.contains("Pair test agent"))
+            XCTAssertEqual(host.requests.count, 1)
+        }
+    }
+
+    @MainActor
+    func testExplicitHeightListInsideVerticalScrollRetainsScrollableViewport() async throws {
+        var list = SkeletonList(keypath: "rows", flowElementSkeleton: SkeletonVStack(elements: [
+            .Text(SkeletonText(keypath: "label"))
+        ]))
+        var modifiers = SkeletonModifiers()
+        modifiers.height = 120
+        list.modifiers = modifiers
+        let rows = (0..<30).map { ValueType.object(["label": .string("bounded row \($0)")]) }
+        let page = SkeletonElement.ScrollView(SkeletonScrollView(axis: "vertical", elements: [.List(list)]))
+        let host = TreeListHost(element: page, data: .object(["rows": .list(rows)]), width: 390)
+        defer { host.close() }
+        try await host.settle()
+        let viewport = try host.scrollViewport(height: 120)
+        XCTAssertGreaterThan(try XCTUnwrap(viewport.documentView).bounds.height, 120)
+        viewport.contentView.scroll(to: NSPoint(x: 0, y: viewport.documentView!.bounds.maxY - viewport.contentView.bounds.height))
+        viewport.reflectScrolledClipView(viewport.contentView)
+        try await host.settle()
+        let lastRow = try host.frame(ofText: "bounded row 29")
+        let viewportFrame = try XCTUnwrap(viewport.window).convertToScreen(viewport.contentView.convert(viewport.contentView.bounds, to: nil))
+        XCTAssertTrue(viewportFrame.intersects(lastRow), "Overflow rows must remain reachable by scrolling")
+        XCTAssertTrue(host.requests.isEmpty)
+    }
+
+    @MainActor
     func testOpenRowStaysOpenOnReload() async throws {
         let article = try fixture("SkeletonListArticleReaction", as: ArticleFixture.self)
         let host = TreeListHost(element: article.skeleton, data: article.data, width: 390)
@@ -391,7 +454,7 @@ private struct TreeListTestSurface: View {
 @MainActor
 private final class TreeListHost {
     let snapshot: TreeListSnapshot
-    let model = PortholeViewModel()
+    let model = PortholeViewModel(requesterIdentity: nil)
     private(set) var requests: [SkeletonNativeActionRequest] = []
     private var host: NSHostingView<TreeListTestSurface>!
     private let window: NSWindow
@@ -474,6 +537,19 @@ private final class TreeListHost {
                 || attribute($0, "accessibilityLabel") as? String == text
         }, "Missing text \(text)")
         return try accessibilityFrame(node)
+    }
+
+    var visibleFrame: CGRect { window.frame }
+
+    func scrollViewport(height: CGFloat) throws -> NSScrollView {
+        var scrolls: [NSScrollView] = []
+        func walk(_ view: NSView) {
+            if let scroll = view as? NSScrollView { scrolls.append(scroll) }
+            view.subviews.forEach(walk)
+        }
+        walk(host)
+        return try XCTUnwrap(scrolls.first { abs($0.contentView.bounds.height - height) < 2 },
+                             "No explicit viewport of height \(height); found \(scrolls.map { $0.contentView.bounds.height })")
     }
 
     private func accessibilityFrame(_ node: NSObject) throws -> CGRect {
