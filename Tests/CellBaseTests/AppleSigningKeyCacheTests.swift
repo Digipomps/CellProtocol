@@ -6,6 +6,7 @@ import Security
 import LocalAuthentication
 @testable import CellApple
 @testable import CellBase
+import enum CellApple.IdentityVaultError
 
 final class AppleSigningKeyCacheTests: XCTestCase {
     private func key() throws -> SecKey {
@@ -221,7 +222,7 @@ final class AppleSigningKeyCacheTests: XCTestCase {
         do {
             _ = try await vault.signMessageForVaultIdentity(messageData: Data("message".utf8), vaultIdentity: stored)
             XCTFail("A new key must not sign as the old fingerprint")
-        } catch CellApple.IdentityVaultError.signingFailed {
+        } catch IdentityVaultError.signingFailed {
             // Expected: proof is refused until the identity is reconciled.
         }
     }
