@@ -7,6 +7,7 @@ internal final class CellRuntimeEnvironment: @unchecked Sendable {
     private let lock = NSLock()
 
     private var storedDefaultIdentityVault: IdentityVaultProtocol?
+    private var storedIdentityVaultGeneration: UInt64 = 0
     private var storedDefaultScopedSecretProvider: ScopedSecretProviderProtocol?
     private var storedDefaultCellResolver: CellResolverProtocol?
     private var storedDocumentRootPath: String?
@@ -37,9 +38,22 @@ internal final class CellRuntimeEnvironment: @unchecked Sendable {
             let oldValue = withLock {
                 let oldValue = storedDefaultIdentityVault
                 storedDefaultIdentityVault = newValue
+                storedIdentityVaultGeneration &+= 1
                 return oldValue
             }
             _ = oldValue
+        }
+    }
+
+    var identityVaultSnapshot: (vault: IdentityVaultProtocol?, generation: UInt64) {
+        withLock { (storedDefaultIdentityVault, storedIdentityVaultGeneration) }
+    }
+
+    func withIdentityVaultGeneration(_ generation: UInt64, _ body: () -> Void) -> Bool {
+        withLock {
+            guard storedIdentityVaultGeneration == generation else { return false }
+            body()
+            return true
         }
     }
 

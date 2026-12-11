@@ -41,7 +41,16 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     private static let nonceLength = 12
     private static let tagLength = 16
     private static let scopedSecretTagPrefix = "cell.scoped.secret.v1."
-    var context = LAContext()
+    var context = LAContext() {
+        didSet { invalidateSigningKeyCache() }
+    }
+    private var signingKeyCache = SigningKeyReferenceCache()
+    private var signingCacheVaultGeneration = CellBase.identityVaultGeneration
+    private var healthySigningIdentities: [String: UInt64] = [:]
+    private let signingKeyReader: (String, LAContext) throws -> SecKey?
+    private var persistsIdentities = true
+    private var didReadSigningMetadata: (() -> Void)?
+    var signingKeyReadCount: Int { signingKeyCache.readCount }
     var identities: [VaultIdentity]?
     private var mainSecret: Data?
     private var testHostKeychainFallbackData = [String: Data]()
@@ -84,7 +93,24 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     }
     
     
-   private init() {}
+    private init() {
+        signingKeyReader = Self.readKeychainPrivateKey
+    }
+
+    /// Internal dependency seam: tests supply nonpersistent keys and never
+    /// need the owner's keychain or an authentication prompt.
+    init(signingKeyReader: @escaping (String, LAContext) throws -> SecKey?, identities: [VaultIdentity], didReadSigningMetadata: (() -> Void)? = nil) {
+        self.signingKeyReader = signingKeyReader
+        self.didReadSigningMetadata = didReadSigningMetadata
+        persistsIdentities = false
+        for identity in identities {
+            identitiesUUIDDictionary[identity.uuid] = identity
+            if let domain = identity.identityContext {
+                identitiesDictionary[domain] = identity.uuid
+            }
+        }
+        initialized = true
+    }
 
     private func makeAuthenticationContext() -> LAContext {
         let context = LAContext()
@@ -133,14 +159,28 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
         initializationTask = nil
     }
 
-    private func hasSigningKeyMaterial(_ vaultIdentity: VaultIdentity) -> Bool {
-        let hasPublicKey = resolvedSigningPublicKey(for: vaultIdentity)?.isEmpty == false
+    /// Explicit boundary for keychain changes made outside this vault. The
+    /// authentication context and default-vault generation also clear caches.
+    public func invalidateSigningKeyCache() {
+        signingKeyCache.removeAll()
+        healthySigningIdentities.removeAll()
+        signingCacheVaultGeneration = CellBase.identityVaultGeneration
+    }
+
+    private func prepareSigningKeyCache() {
+        if signingCacheVaultGeneration != CellBase.identityVaultGeneration {
+            invalidateSigningKeyCache()
+        }
+    }
+
+    private func hasSigningKeyMaterial(_ vaultIdentity: VaultIdentity) throws -> Bool {
+        let hasPublicKey = try resolvedSigningPublicKey(for: vaultIdentity)?.isEmpty == false
         guard hasPublicKey else {
             return false
         }
 
         if let applicationTag = normalizedApplicationTag(vaultIdentity.privateKeyApplicationTag),
-           (try? keychainPrivateKey(for: applicationTag)) != nil {
+           try keychainPrivateKey(for: applicationTag) != nil {
             return true
         }
 
@@ -172,12 +212,10 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
         return publicKeyData
     }
 
-    private func resolvedSigningPublicKey(for vaultIdentity: VaultIdentity) -> Data? {
+    private func resolvedSigningPublicKey(for vaultIdentity: VaultIdentity) throws -> Data? {
         if let applicationTag = normalizedApplicationTag(vaultIdentity.privateKeyApplicationTag),
-           let keychainPrivateKey = try? keychainPrivateKey(for: applicationTag),
-           let publicKeyData = publicKeyData(for: keychainPrivateKey),
-           publicKeyData.isEmpty == false {
-            return publicKeyData
+           let entry = try signingKeyEntry(for: applicationTag) {
+            return entry.publicKey
         }
 
         if vaultIdentity.privateKey.isEmpty == false,
@@ -200,10 +238,10 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     }
 
     @discardableResult
-    private func reconcileSigningMetadataIfNeeded(_ vaultIdentity: inout VaultIdentity) -> Bool {
+    private func reconcileSigningMetadataIfNeeded(_ vaultIdentity: inout VaultIdentity) throws -> Bool {
         var updated = false
 
-        if let canonicalPublicKey = resolvedSigningPublicKey(for: vaultIdentity),
+        if let canonicalPublicKey = try resolvedSigningPublicKey(for: vaultIdentity),
            vaultIdentity.publicKey != canonicalPublicKey {
             vaultIdentity.publicKey = canonicalPublicKey
             updated = true
@@ -220,11 +258,27 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     private func healedVaultIdentityIfNeeded(
         _ vaultIdentity: VaultIdentity,
         saveAfterHealing: Bool = true
-    ) async -> VaultIdentity {
+    ) async throws -> VaultIdentity {
+        prepareSigningKeyCache()
+        let signingTag = normalizedApplicationTag(vaultIdentity.privateKeyApplicationTag)
+        let checkedRevision = try signingTag.map { try SigningKeyMutations.revision(for: $0) }
+        if let checkedRevision, healthySigningIdentities[vaultIdentity.uuid] == checkedRevision {
+            return vaultIdentity
+        }
         var reconciledVaultIdentity = vaultIdentity
-        let metadataUpdated = reconcileSigningMetadataIfNeeded(&reconciledVaultIdentity)
+        let metadataUpdated = try reconcileSigningMetadataIfNeeded(&reconciledVaultIdentity)
+        didReadSigningMetadata?()
 
-        guard hasSigningKeyMaterial(reconciledVaultIdentity) == false else {
+        let hasMaterial = try hasSigningKeyMaterial(reconciledVaultIdentity)
+        if let signingTag, let checkedRevision {
+            guard try SigningKeyMutations.revision(for: signingTag) == checkedRevision else {
+                throw SigningKeyCacheError.keyChanged
+            }
+        }
+        guard hasMaterial == false else {
+            if let checkedRevision {
+                healthySigningIdentities[reconciledVaultIdentity.uuid] = checkedRevision
+            }
             if metadataUpdated {
                 identitiesUUIDDictionary[reconciledVaultIdentity.uuid] = reconciledVaultIdentity
                 if let identityContext = reconciledVaultIdentity.identityContext {
@@ -237,6 +291,8 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
             return reconciledVaultIdentity
         }
 
+        // The injected fixture is memory-only, including failure paths.
+        guard persistsIdentities else { throw IdentityVaultError.noKey }
         var regeneratedIdentity = Identity(
             reconciledVaultIdentity.uuid,
             displayName: reconciledVaultIdentity.displayName,
@@ -263,27 +319,40 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
 
     
     public func addIdentity(identity: inout Identity, for identityContext: String) async {
+        do {
+            try await addIdentityCheckingSigningMaterial(identity: &identity, for: identityContext)
+        } catch {
+            CellBase.diagnosticLog("Identity update refused after signing-key lookup failed: \(error)", domain: .identity)
+        }
+    }
+
+    private func addIdentityCheckingSigningMaterial(identity: inout Identity, for identityContext: String) async throws {
+        defer { healthySigningIdentities.removeValue(forKey: identity.uuid) }
         identity.identityVault = self
         identity.homeVaultReference = vaultReference
         if let targetUUid = identitiesDictionary[identityContext] {
             if targetUUid == identity.uuid, var vaultIdentity = identitiesUUIDDictionary[targetUUid] {
-                vaultIdentity = await healedVaultIdentityIfNeeded(vaultIdentity, saveAfterHealing: false)
+                vaultIdentity = try await healedVaultIdentityIfNeeded(vaultIdentity, saveAfterHealing: false)
                 vaultIdentity.update(with: identity)
+                healthySigningIdentities.removeValue(forKey: identity.uuid)
                 vaultIdentity.identityContext = identityContext
                 identitiesUUIDDictionary[targetUUid] = vaultIdentity
                 identity.publicSecureKey = vaultIdentity.publicSecureKey
                 identity.publicKeyAgreementSecureKey = vaultIdentity.publicKeyAgreementSecureKey
             } else if var existingVaultIdentity = identitiesUUIDDictionary[identity.uuid] {
-                existingVaultIdentity = await healedVaultIdentityIfNeeded(existingVaultIdentity, saveAfterHealing: false)
+                existingVaultIdentity = try await healedVaultIdentityIfNeeded(existingVaultIdentity, saveAfterHealing: false)
                 existingVaultIdentity.update(with: identity)
+                healthySigningIdentities.removeValue(forKey: identity.uuid)
                 existingVaultIdentity.identityContext = identityContext
                 rebindIdentityContexts(from: targetUUid, to: identity.uuid)
                 identitiesUUIDDictionary[identity.uuid] = existingVaultIdentity
                 identitiesUUIDDictionary.removeValue(forKey: targetUUid)
                 identity.publicSecureKey = existingVaultIdentity.publicSecureKey
                 identity.publicKeyAgreementSecureKey = existingVaultIdentity.publicKeyAgreementSecureKey
-            } else if var reboundVaultIdentity = identitiesUUIDDictionary.removeValue(forKey: targetUUid) {
-                reboundVaultIdentity = await healedVaultIdentityIfNeeded(reboundVaultIdentity, saveAfterHealing: false)
+            } else if var reboundVaultIdentity = identitiesUUIDDictionary[targetUUid] {
+                reboundVaultIdentity = try await healedVaultIdentityIfNeeded(reboundVaultIdentity, saveAfterHealing: false)
+                identitiesUUIDDictionary.removeValue(forKey: targetUUid)
+                healthySigningIdentities.removeValue(forKey: targetUUid)
                 reboundVaultIdentity.uuid = identity.uuid
                 if identity.displayName.isEmpty == false {
                     reboundVaultIdentity.displayName = identity.displayName
@@ -322,6 +391,7 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     }
     
     func saveIdentities() async {
+        guard persistsIdentities else { return }
         let identities = Array(identitiesUUIDDictionary.values)
         do {
             let serializedIdentites = try JSONEncoder().encode(identities)
@@ -365,7 +435,13 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
         }
         if let targetUUid = identitiesDictionary[identityContext] {
             if let currentVaultIdentity =  identitiesUUIDDictionary[targetUUid] {
-                let healedVaultIdentity = await healedVaultIdentityIfNeeded(currentVaultIdentity)
+                let healedVaultIdentity: VaultIdentity
+                do {
+                    healedVaultIdentity = try await healedVaultIdentityIfNeeded(currentVaultIdentity)
+                } catch {
+                    CellBase.diagnosticLog("Identity lookup failed: \(error)", domain: .identity)
+                    return nil
+                }
                 // Testing / Playing
                 let identity = healedVaultIdentity.identity
                 identity.identityVault = self
@@ -387,7 +463,13 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
         guard let currentVaultIdentity = identitiesUUIDDictionary[uuid] else {
             return nil
         }
-        let healedVaultIdentity = await healedVaultIdentityIfNeeded(currentVaultIdentity)
+        let healedVaultIdentity: VaultIdentity
+        do {
+            healedVaultIdentity = try await healedVaultIdentityIfNeeded(currentVaultIdentity)
+        } catch {
+            CellBase.diagnosticLog("Identity lookup failed: \(error)", domain: .identity)
+            return nil
+        }
         let identity = healedVaultIdentity.identity
         identity.identityVault = self
         identity.homeVaultReference = vaultReference
@@ -402,6 +484,7 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     }
     
     public func saveIdentity(_ identity: Identity) async {
+        healthySigningIdentities.removeValue(forKey: identity.uuid)
         identity.identityVault = self
         identity.homeVaultReference = vaultReference
         if var vaultIdentity = vaultIdentityWithUUID(identity.uuid) {
@@ -514,6 +597,8 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
             }
 
             CellBase.diagnosticLog("Identity Vault loaded \(identitiesDictionary.count) identities", domain: .identity)
+            let signingTags = Set(identities.compactMap { normalizedApplicationTag($0.privateKeyApplicationTag) })
+            CellBase.diagnosticLog("Signing-key inventory: identities=\(identities.count), uniqueTags=\(signingTags.count)", domain: .identity)
         }
 
         if self.initializer != nil {
@@ -653,7 +738,25 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     }
 
     private func keychainPrivateKey(for applicationTag: String) throws -> SecKey? {
+        try signingKeyEntry(for: applicationTag)?.key
+    }
+
+    private func signingKeyEntry(for applicationTag: String) throws -> SigningKeyReferenceCache.Entry? {
+        prepareSigningKeyCache()
         let context = self.context
+        let reader = signingKeyReader
+        let previousReads = signingKeyCache.readCount
+        defer {
+            if signingKeyCache.readCount != previousReads {
+                CellBase.diagnosticLog("Signing-key cache: reads=\(signingKeyCache.readCount), retainedReferences=\(signingKeyCache.count)", domain: .identity)
+            }
+        }
+        return try signingKeyCache.entry(for: applicationTag) {
+            try reader(applicationTag, context)
+        }
+    }
+
+    private static func readKeychainPrivateKey(for applicationTag: String, context: LAContext) throws -> SecKey? {
         context.localizedCancelTitle = "Use Passcode"
         context.touchIDAuthenticationAllowableReuseDuration = LATouchIDAuthenticationMaximumAllowableReuseDuration
 
@@ -679,6 +782,8 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     }
 
     private func storePrivateKeyReference(_ privateKey: SecKey, applicationTag: String) throws {
+        SigningKeyMutations.begin(applicationTag)
+        defer { SigningKeyMutations.end(applicationTag) }
         let tagData = Data(applicationTag.utf8)
         let access = SecAccessControlCreateWithFlags(
             nil,
@@ -847,6 +952,7 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
     
     
     func saveIdentities(jsonData: Data) async throws {
+        guard persistsIdentities else { return }
         if mainSecret == nil {
             mainSecret = try await scopedSecretData(tag: tag, minimumLength: 32)
         }
@@ -923,102 +1029,111 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
 
         for index in migrated.indices {
             var identity = migrated[index]
-            var scrubbedIdentity = false
-            var metadataUpdated = false
+            do {
+                // Resolve signing material before any migration can create keys.
+                // A denied/cancelled read must leave the persisted identity alone.
+                let signingLookupTag = identity.privateKeyApplicationTag ?? legacyPrivateKeyApplicationTag(for: identity.uuid)
+                let existingSigningKey = try keychainPrivateKey(for: signingLookupTag)
+                var scrubbedIdentity = false
+                var metadataUpdated = false
 
-            if identity.keyAgreementPrivateKeyApplicationTag == nil &&
-                identity.keyAgreementPublicKey.isEmpty &&
-                identity.keyAgreementPrivateKey.isEmpty {
-                let keyAgreementMaterial = VaultIdentity.makeKeyAgreementKeyMaterial(for: identity.uuid)
-                identity.keyAgreementPublicKey = keyAgreementMaterial.publicKey
-                identity.keyAgreementPrivateKey = keyAgreementMaterial.privateKey
-                identity.keyAgreementPrivateKeyApplicationTag = keyAgreementMaterial.privateKeyApplicationTag
-                identity.publicKeyAgreementSecureKey = keyAgreementMaterial.publicSecureKey
-                identity.privateKeyAgreementSecureKey = keyAgreementMaterial.privateSecureKey
-                needsMigration = true
-            }
-
-            if let existingTag = identity.privateKeyApplicationTag,
-               (try? keychainPrivateKey(for: existingTag)) != nil {
-                if !identity.privateKey.isEmpty {
-                    identity.privateKey = Data()
-                    scrubbedIdentity = true
-                }
-                if let scrubbedPrivateSecureKey = identity.privateSecureKey?.removingPrivateMaterial(),
-                   identity.privateSecureKey?.compressedKey != nil {
-                    identity.privateSecureKey = scrubbedPrivateSecureKey
-                    scrubbedIdentity = true
-                }
-                metadataUpdated = reconcileSigningMetadataIfNeeded(&identity)
-                if scrubbedIdentity || metadataUpdated {
-                    migrated[index] = identity
+                if identity.keyAgreementPrivateKeyApplicationTag == nil &&
+                    identity.keyAgreementPublicKey.isEmpty &&
+                    identity.keyAgreementPrivateKey.isEmpty {
+                    let keyAgreementMaterial = VaultIdentity.makeKeyAgreementKeyMaterial(for: identity.uuid)
+                    identity.keyAgreementPublicKey = keyAgreementMaterial.publicKey
+                    identity.keyAgreementPrivateKey = keyAgreementMaterial.privateKey
+                    identity.keyAgreementPrivateKeyApplicationTag = keyAgreementMaterial.privateKeyApplicationTag
+                    identity.publicKeyAgreementSecureKey = keyAgreementMaterial.publicSecureKey
+                    identity.privateKeyAgreementSecureKey = keyAgreementMaterial.privateSecureKey
                     needsMigration = true
                 }
-                continue
-            }
 
-            if identity.privateKeyApplicationTag == nil {
-                let legacyTag = legacyPrivateKeyApplicationTag(for: identity.uuid)
-                if (try? keychainPrivateKey(for: legacyTag)) != nil {
-                    identity.privateKeyApplicationTag = legacyTag
+                if identity.privateKeyApplicationTag != nil, existingSigningKey != nil {
                     if !identity.privateKey.isEmpty {
                         identity.privateKey = Data()
+                        scrubbedIdentity = true
                     }
-                    identity.privateSecureKey = identity.privateSecureKey?.removingPrivateMaterial()
-                    _ = reconcileSigningMetadataIfNeeded(&identity)
-                    migrated[index] = identity
-                    needsMigration = true
+                    if let scrubbedPrivateSecureKey = identity.privateSecureKey?.removingPrivateMaterial(),
+                       identity.privateSecureKey?.compressedKey != nil {
+                        identity.privateSecureKey = scrubbedPrivateSecureKey
+                        scrubbedIdentity = true
+                    }
+                    metadataUpdated = try reconcileSigningMetadataIfNeeded(&identity)
+                    if scrubbedIdentity || metadataUpdated {
+                        migrated[index] = identity
+                        needsMigration = true
+                    }
                     continue
                 }
-            }
 
-            guard !identity.privateKey.isEmpty else {
-                continue
-            }
-
-            let targetTag = identity.privateKeyApplicationTag ?? managedPrivateKeyApplicationTag(for: identity.uuid)
-            do {
-                try importPrivateKeyToKeychainIfNeeded(privateKeyData: identity.privateKey, applicationTag: targetTag)
-                identity.privateKeyApplicationTag = targetTag
-                identity.privateKey = Data()
-                identity.privateSecureKey = identity.privateSecureKey?.removingPrivateMaterial()
-                _ = reconcileSigningMetadataIfNeeded(&identity)
-                migrated[index] = identity
-                needsMigration = true
-            } catch {
-                // Keep legacy embedded private key material if migration failed.
-                CellBase.diagnosticLog("Apple vault private-key migration skipped for \(identity.uuid): \(error)", domain: .identity)
-            }
-
-            if let applicationTag = identity.keyAgreementPrivateKeyApplicationTag,
-               (try? keychainData(for: applicationTag)) != nil {
-                if !identity.keyAgreementPrivateKey.isEmpty {
-                    identity.keyAgreementPrivateKey = Data()
-                    scrubbedIdentity = true
+                if identity.privateKeyApplicationTag == nil {
+                    let legacyTag = legacyPrivateKeyApplicationTag(for: identity.uuid)
+                    if existingSigningKey != nil {
+                        identity.privateKeyApplicationTag = legacyTag
+                        if !identity.privateKey.isEmpty {
+                            identity.privateKey = Data()
+                        }
+                        identity.privateSecureKey = identity.privateSecureKey?.removingPrivateMaterial()
+                        _ = try reconcileSigningMetadataIfNeeded(&identity)
+                        migrated[index] = identity
+                        needsMigration = true
+                        continue
+                    }
                 }
-                metadataUpdated = identity.normalizeKeyAgreementMetadata() || metadataUpdated
-                if scrubbedIdentity || metadataUpdated {
-                    migrated[index] = identity
-                    needsMigration = true
-                }
-                continue
-            }
 
-            if !identity.keyAgreementPrivateKey.isEmpty {
-                let targetTag = identity.keyAgreementPrivateKeyApplicationTag ?? managedKeyAgreementPrivateKeyApplicationTag(for: identity.uuid)
+                guard !identity.privateKey.isEmpty else {
+                    continue
+                }
+
+                let targetTag = identity.privateKeyApplicationTag ?? managedPrivateKeyApplicationTag(for: identity.uuid)
                 do {
-                    try importKeyAgreementPrivateKeyToKeychainIfNeeded(
-                        privateKeyData: identity.keyAgreementPrivateKey,
-                        applicationTag: targetTag
-                    )
-                    identity.keyAgreementPrivateKeyApplicationTag = targetTag
-                    identity.keyAgreementPrivateKey = Data()
-                    _ = identity.normalizeKeyAgreementMetadata()
+                    try importPrivateKeyToKeychainIfNeeded(privateKeyData: identity.privateKey, applicationTag: targetTag)
+                    identity.privateKeyApplicationTag = targetTag
+                    identity.privateKey = Data()
+                    identity.privateSecureKey = identity.privateSecureKey?.removingPrivateMaterial()
+                    _ = try reconcileSigningMetadataIfNeeded(&identity)
                     migrated[index] = identity
                     needsMigration = true
                 } catch {
-                    CellBase.diagnosticLog("Apple vault key-agreement migration skipped for \(identity.uuid): \(error)", domain: .identity)
+                    // Keep legacy embedded private key material if migration failed.
+                    CellBase.diagnosticLog("Apple vault private-key migration skipped for \(identity.uuid): \(error)", domain: .identity)
                 }
+
+                if let applicationTag = identity.keyAgreementPrivateKeyApplicationTag,
+                   (try? keychainData(for: applicationTag)) != nil {
+                    if !identity.keyAgreementPrivateKey.isEmpty {
+                        identity.keyAgreementPrivateKey = Data()
+                        scrubbedIdentity = true
+                    }
+                    metadataUpdated = identity.normalizeKeyAgreementMetadata() || metadataUpdated
+                    if scrubbedIdentity || metadataUpdated {
+                        migrated[index] = identity
+                        needsMigration = true
+                    }
+                    continue
+                }
+
+                if !identity.keyAgreementPrivateKey.isEmpty {
+                    let targetTag = identity.keyAgreementPrivateKeyApplicationTag ?? managedKeyAgreementPrivateKeyApplicationTag(for: identity.uuid)
+                    do {
+                        try importKeyAgreementPrivateKeyToKeychainIfNeeded(
+                            privateKeyData: identity.keyAgreementPrivateKey,
+                            applicationTag: targetTag
+                        )
+                        identity.keyAgreementPrivateKeyApplicationTag = targetTag
+                        identity.keyAgreementPrivateKey = Data()
+                        _ = identity.normalizeKeyAgreementMetadata()
+                        migrated[index] = identity
+                        needsMigration = true
+                    } catch {
+                        CellBase.diagnosticLog("Apple vault key-agreement migration skipped for \(identity.uuid): \(error)", domain: .identity)
+                    }
+                }
+            } catch {
+                // Authentication/cancellation errors are not missing keys.
+                // Retain the stored record and retry on a later explicit use.
+                CellBase.diagnosticLog("Apple vault signing-key migration deferred: \(error)", domain: .identity)
             }
         }
 
@@ -1147,8 +1262,12 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
         var error: Unmanaged<CFError>?
         let privateKey: SecKey
         if let privateKeyApplicationTag = vaultIdentity.privateKeyApplicationTag,
-           let keychainPrivateKey = try keychainPrivateKey(for: privateKeyApplicationTag) {
-            privateKey = keychainPrivateKey
+           let entry = try signingKeyEntry(for: privateKeyApplicationTag) {
+            let expectedPublicKey = vaultIdentity.publicSecureKey?.compressedKey ?? vaultIdentity.publicKey
+            guard entry.publicKey == expectedPublicKey else {
+                throw IdentityVaultError.signingFailed
+            }
+            privateKey = entry.key
         } else if !vaultIdentity.privateKey.isEmpty {
             privateKey = try restorePrivateKeyFromExternalRepresentation(privateKeyData: vaultIdentity.privateKey)
         } else if let legacyPrivateKeyData = vaultIdentity.privateSecureKey?.compressedKey {
@@ -1161,7 +1280,12 @@ public actor IdentityVault: IdentityVaultProtocol, ScopedSecretProviderProtocol,
                                                     algorithm,
                                                     messageData as CFData,
                                                     &error) as Data? else {
-                                                        throw error!.takeRetainedValue() as Error
+            if let tag = vaultIdentity.privateKeyApplicationTag {
+                signingKeyCache.remove(tag)
+                healthySigningIdentities.removeValue(forKey: vaultIdentity.uuid)
+            }
+            if let error { throw error.takeRetainedValue() as Error }
+            throw IdentityVaultError.signingFailed
         }
         return signature as Data
         
@@ -1353,6 +1477,8 @@ func managedKeyAgreementPrivateKeyApplicationTag(for domainString: String) -> St
 
 func createKeyPairForDomainv2(domainString: String) throws -> (publicKey: Data, privateKey: Data)  {
     let tagString = legacyPrivateKeyApplicationTag(for: domainString)
+    SigningKeyMutations.begin(tagString)
+    defer { SigningKeyMutations.end(tagString) }
     let tag = tagString.data(using: .utf8)!
     let attributes: [String: Any] =
         [
@@ -1401,6 +1527,8 @@ func createKeyPairForDomainv2(domainString: String) throws -> (publicKey: Data, 
 
 func createKeyPairForDomainv4(domainString: String) throws -> (publicKey: Data, privateKeyApplicationTag: String)  {
     let tagString = managedPrivateKeyApplicationTag(for: domainString)
+    SigningKeyMutations.begin(tagString)
+    defer { SigningKeyMutations.end(tagString) }
     let tag = tagString.data(using: .utf8)!
     let access = SecAccessControlCreateWithFlags(
         nil,

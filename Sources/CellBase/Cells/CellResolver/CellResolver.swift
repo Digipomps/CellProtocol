@@ -188,6 +188,7 @@ public class CellResolver: CellResolverProtocol {
     }
     private let remoteBridgeConnectionPool = BridgeConnectionPool()
     var auditor = ResolverAuditor()
+    private let namedOwnerRefresh = NamedResolveOwnerRefresh()
     
     var connectCellCancellables = [String : AnyCancellable]() // used by push item
     private let stateLock = NSLock()
@@ -2720,19 +2721,13 @@ public class CellResolver: CellResolverProtocol {
     }
 
     public func refreshNamedResolveOwnersFromCurrentVault() async {
-        guard let identityVault = CellBase.defaultIdentityVault else {
-            return
-        }
-        let resolves = await auditor.namedResolves()
-        for resolve in resolves {
-            guard let identity = await identityVault.identity(
-                for: resolve.identityDomain,
-                makeNewIfNotFound: true
-            ) else {
-                continue
-            }
-            resolve.owner = identity
-        }
+        await namedOwnerRefresh.refresh(auditor: auditor, onlyIfNeeded: false)
+    }
+
+    /// Bootstrap entry: repeat only after the default vault was assigned or a
+    /// prior lookup failed. Explicit refresh remains available after registration.
+    public func refreshNamedResolveOwnersFromCurrentVaultIfNeeded() async {
+        await namedOwnerRefresh.refresh(auditor: auditor, onlyIfNeeded: true)
     }
     
     public func registerNamedEmitCell(name: String, emitCell: Emit, scope: CellUsageScope = .scaffoldUnique /*, persistancy: Persistancy = .ephemeral */, identity: Identity) async throws {

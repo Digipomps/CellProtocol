@@ -41,6 +41,20 @@ public struct CellBase {
         set { runtimeEnvironment.defaultIdentityVault = newValue }
     }
 
+    /// Changes on every explicit default-vault assignment, including A → B → A.
+    /// Cache lifetime only; this value never confers signing authority.
+    public static var identityVaultGeneration: UInt64 {
+        runtimeEnvironment.identityVaultSnapshot.generation
+    }
+
+    static var identityVaultSnapshot: (vault: IdentityVaultProtocol?, generation: UInt64) {
+        runtimeEnvironment.identityVaultSnapshot
+    }
+
+    static func withIdentityVaultGeneration(_ generation: UInt64, _ body: () -> Void) -> Bool {
+        runtimeEnvironment.withIdentityVaultGeneration(generation, body)
+    }
+
     public static var defaultScopedSecretProvider: ScopedSecretProviderProtocol? {
         get { runtimeEnvironment.defaultScopedSecretProvider }
         set { runtimeEnvironment.defaultScopedSecretProvider = newValue }

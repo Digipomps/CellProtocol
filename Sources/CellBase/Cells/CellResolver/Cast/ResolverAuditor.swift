@@ -32,6 +32,7 @@ actor ResolverAuditor {
     }
     
     private var namedCellResolves = [String : CellResolve]()
+    private var namedResolveRevision: UInt64 = 0
     private var loadCellFacilitators = [String : CellClusterFacilitator]()
     
 //    private var cellInstances = [CellInstanceWrapper]()
@@ -276,6 +277,7 @@ actor ResolverAuditor {
         }
         CellBase.diagnosticLog("Adding resolve: \(resolve.name)", domain: .resolver)
         namedCellResolves[resolve.name] = resolve
+        namedResolveRevision &+= 1
     }
 
     func unregisterSharedReference(endpoint: String) {
@@ -369,9 +371,14 @@ actor ResolverAuditor {
         Array(namedCellResolves.values)
     }
 
+    func namedResolvesSnapshot() -> (resolves: [CellResolve], revision: UInt64) {
+        (Array(namedCellResolves.values), namedResolveRevision)
+    }
+
 #if DEBUG
     func resetRuntimeStateForTesting() {
         namedCellResolves.removeAll(keepingCapacity: false)
+        namedResolveRevision &+= 1
         loadCellFacilitators.removeAll(keepingCapacity: false)
         personalCellReferences.removeAll(keepingCapacity: false)
         cellInstanceDict.removeAll(keepingCapacity: false)
