@@ -5,7 +5,7 @@
 import XCTest
 import SwiftUI
 import AppKit
-import CellBase
+@_spi(Testing) import CellBase
 @testable import CellApple
 
 /// WP1a / A1 and A5: local disclosure, Porthole parity and row-owned wrapping chips.
@@ -199,6 +199,72 @@ final class SkeletonNativeTreeListTests: XCTestCase {
         }
         XCTAssertFalse(host.texts.contains("WRONG ROOT TAG"))
         XCTAssertFalse(host.texts.contains { $0.contains("ikke tilgjengelig") }, "S2's child deliberately has no label")
+    }
+
+    @MainActor
+    func testCellBackedListUsesSurfaceRequesterInsteadOfAmbientPrivateIdentity() async throws {
+        let previousVault = CellBase.defaultIdentityVault
+        let previousResolver = CellBase.defaultCellResolver
+        defer { CellBase.defaultIdentityVault = previousVault; CellBase.defaultCellResolver = previousResolver }
+        let vault = MockIdentityVault()
+        let resolver = CellResolver.makeIsolatedForTesting()
+        CellBase.defaultIdentityVault = vault
+        CellBase.defaultCellResolver = resolver
+        let ambientValue = await vault.identity(for: "private", makeNewIfNotFound: true)
+        let ambient = try XCTUnwrap(ambientValue)
+        let surfaceValue = await vault.identity(for: "entity-surface", makeNewIfNotFound: true)
+        let surface = try XCTUnwrap(surfaceValue)
+        XCTAssertNotEqual(ambient.uuid, surface.uuid)
+        let rows: ValueType = .list([.object(["label": .string("Surface pairing action")])])
+        let cell = await GeneralCell(owner: surface)
+        await cell.addInterceptForGet(requester: surface, key: "entityExtension.state.summary") { _, _ in .string("Authenticated surface") }
+        await cell.addInterceptForGet(requester: surface, key: "entityExtension.state.toolAgentRows") { _, _ in rows }
+        try await resolver.registerNamedEmitCell(name: "Porthole", emitCell: cell, scope: .scaffoldUnique, identity: surface)
+        let url = try XCTUnwrap(URL(string: "cell:///Porthole/entityExtension.state.toolAgentRows"))
+        let control = try await resolver.get(from: url, requester: surface)
+        XCTAssertEqual(control, rows, "The ordinary resolver/owner proof must read the fixture")
+        let other = try? await resolver.get(from: url, requester: ambient)
+        XCTAssertNotEqual(other, rows, "An unrelated ambient identity must not read the protected rows")
+        let list = SkeletonList(keypath: "entityExtension.state.toolAgentRows", flowElementSkeleton: SkeletonVStack(elements: [
+            .Text(SkeletonText(keypath: "label"))
+        ]))
+        let page = SkeletonElement.ScrollView(SkeletonScrollView(axis: "vertical", elements: [
+            .Text(SkeletonText(keypath: "entityExtension.state.summary")), .List(list)
+        ]))
+        let host = TreeListHost(element: page, data: .object([:]), width: 390, requester: surface)
+        defer { host.close() }
+        try await host.settle()
+        XCTAssertTrue(host.texts.contains("Authenticated surface"), "Positive control: header uses the surface requester")
+        XCTAssertTrue(host.texts.contains("Surface pairing action"), "The List must use the same requester as the header")
+        XCTAssertTrue(host.requests.isEmpty)
+    }
+
+    @MainActor
+    func testCellBackedListWithoutSurfaceRequesterDoesNotUseAmbientPrivateIdentity() async throws {
+        let previousVault = CellBase.defaultIdentityVault
+        let previousResolver = CellBase.defaultCellResolver
+        defer { CellBase.defaultIdentityVault = previousVault; CellBase.defaultCellResolver = previousResolver }
+        let vault = MockIdentityVault()
+        let resolver = CellResolver.makeIsolatedForTesting()
+        CellBase.defaultIdentityVault = vault
+        CellBase.defaultCellResolver = resolver
+        let ambientValue = await vault.identity(for: "private", makeNewIfNotFound: true)
+        let ambient = try XCTUnwrap(ambientValue)
+        let rows: ValueType = .list([.object(["label": .string("Ambient private rows")])])
+        let cell = await GeneralCell(owner: ambient)
+        await cell.addInterceptForGet(requester: ambient, key: "entityExtension.state.toolAgentRows") { _, _ in rows }
+        try await resolver.registerNamedEmitCell(name: "Porthole", emitCell: cell, scope: .scaffoldUnique, identity: ambient)
+        let url = try XCTUnwrap(URL(string: "cell:///Porthole/entityExtension.state.toolAgentRows"))
+        let control = try await resolver.get(from: url, requester: ambient)
+        XCTAssertEqual(control, rows)
+        let list = SkeletonList(keypath: "entityExtension.state.toolAgentRows", flowElementSkeleton: SkeletonVStack(elements: [
+            .Text(SkeletonText(keypath: "label"))
+        ]))
+        let host = TreeListHost(element: .List(list), data: .object([:]), width: 390)
+        defer { host.close() }
+        try await host.settle()
+        XCTAssertFalse(host.texts.contains("Ambient private rows"), "A surface without a requester must not borrow the ambient private identity")
+        XCTAssertTrue(host.requests.isEmpty)
     }
 
     @MainActor
@@ -456,14 +522,15 @@ private struct TreeListTestSurface: View {
 @MainActor
 private final class TreeListHost {
     let snapshot: TreeListSnapshot
-    let model = PortholeViewModel(requesterIdentity: nil)
+    let model: PortholeViewModel
     private(set) var requests: [SkeletonNativeActionRequest] = []
     private var host: NSHostingView<TreeListTestSurface>!
     private let window: NSWindow
     private let accessibilityMode = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
     private let previousAccessibilityMode: Any?
 
-    init(element: SkeletonElement, data: ValueType, width: CGFloat) {
+    init(element: SkeletonElement, data: ValueType, width: CGFloat, requester: Identity? = nil) {
+        model = PortholeViewModel(requesterIdentity: requester)
         snapshot = TreeListSnapshot(data)
         previousAccessibilityMode = NSApplication.shared.accessibilityAttributeValue(accessibilityMode)
         NSApplication.shared.accessibilitySetValue(true, forAttribute: accessibilityMode)
