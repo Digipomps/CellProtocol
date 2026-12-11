@@ -228,6 +228,8 @@ final class SkeletonNativeTreeListTests: XCTestCase {
             let frame = try host.frame(of: identifier)
             XCTAssertGreaterThan(frame.height, 12)
             XCTAssertTrue(host.visibleFrame.intersects(frame), "The action must be visible, not only present in AX")
+            XCTAssertGreaterThan(host.visibleHeightInsideScrollViews(frame), 12,
+                                 "An AX button below a collapsed inner clip is not a visible action")
             XCTAssertFalse(frame.intersects(try host.frame(ofText: "Next card")))
             XCTAssertTrue(host.requests.isEmpty, "Loading a pairing row must never authorize anything")
             try host.press(identifier)
@@ -541,15 +543,28 @@ private final class TreeListHost {
 
     var visibleFrame: CGRect { window.frame }
 
-    func scrollViewport(height: CGFloat) throws -> NSScrollView {
+    private var scrollViews: [NSScrollView] {
         var scrolls: [NSScrollView] = []
         func walk(_ view: NSView) {
             if let scroll = view as? NSScrollView { scrolls.append(scroll) }
             view.subviews.forEach(walk)
         }
         walk(host)
-        return try XCTUnwrap(scrolls.first { abs($0.contentView.bounds.height - height) < 2 },
-                             "No explicit viewport of height \(height); found \(scrolls.map { $0.contentView.bounds.height })")
+        return scrolls
+    }
+
+    /// The single-list fixture has only ancestor scroll views, so all their
+    /// clipping rectangles constrain the action's actual visible area.
+    func visibleHeightInsideScrollViews(_ frame: CGRect) -> CGFloat {
+        scrollViews.reduce(frame.intersection(window.frame)) { visible, scroll in
+            let clip = scroll.contentView
+            return visible.intersection(window.convertToScreen(clip.convert(clip.bounds, to: nil)))
+        }.height
+    }
+
+    func scrollViewport(height: CGFloat) throws -> NSScrollView {
+        try XCTUnwrap(scrollViews.first { abs($0.contentView.bounds.height - height) < 2 },
+                      "No explicit viewport of height \(height); found \(scrollViews.map { $0.contentView.bounds.height })")
     }
 
     private func accessibilityFrame(_ node: NSObject) throws -> CGRect {
