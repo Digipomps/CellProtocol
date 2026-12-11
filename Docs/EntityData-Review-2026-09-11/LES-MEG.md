@@ -1,13 +1,18 @@
 # EntityData – gjennomgang med Vegar
 
-**Gjeldende målmodell, 25. september:** [EntityData.v2.schema.json](EntityData.v2.schema.json) er oppdatert i samme fil etter [22.09-beslutningene og bevisavklaringen 23.09](BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md#løst-23092026-følg-entityrepresentation-mønsteret). Start med [målmodellens forklaring](V2-BESLUTTET-FORM.md) og [current-review.json](current-review.json). Bevispostenes nye `supports` og avledede oppslag er målkrav, ikke implementert i Swift. Teksten nedenfor og `EntityData.review.schema.json` er det urørte runtime-grunnlaget fra 11. september.
+**Gjeldende målmodell, med beslutningene til og med 21. november:** [EntityData.v2.schema.json](EntityData.v2.schema.json) er oppdatert i samme fil etter [22.09-beslutningene og bevisavklaringen 23.09](BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md#løst-23092026-følg-entityrepresentation-mønsteret). Start med [målmodellens forklaring](V2-BESLUTTET-FORM.md) og [current-review.json](current-review.json). Bevispostenes nye `supports` og avledede oppslag er målkrav, ikke implementert i Swift. Teksten nedenfor og `EntityData.review.schema.json` er det urørte runtime-grunnlaget fra 11. september.
 
 Undergruppesteget `apply_decisions_2026_09_23_groups.py` innfører: valgfri `partOf` på
 barnet, ingen persistert barneliste, og `relations.bokprosjekt` tatt ut av målskjemaet.
 Dekoderen må kontrollere referansetyper og avvise sykler. Dette er besluttet, ikke
 implementert i Swift.
 
-Siste byggesteg er `apply_decisions_2026_09_25_skills.py`: `person.skills` er fjernet
+Siste byggesteg er `apply_decisions_2026_11_21_conference.py`: konferansen er en egen entitet,
+og `conference` nøkles per konferanse-uuid med bare deltakerens eget
+([forklaring](V2-BESLUTTET-FORM.md), [kontrollresultat](TARGET-VALIDATION-2026-11-21-CONFERENCE.json)).
+Besluttet, ikke implementert i Swift.
+
+Steget før, `apply_decisions_2026_09_25_skills.py`: `person.skills` er fjernet
 og eksplisitt avvist. Skills er vanlige formålsnoder med påkrevd, målbart `goal`;
 ingen egen type eller avledet skill-liste. `evidenceRefs` følger listen ut.
 Stabil beviskobling til én formålsnode er en [åpen sperre](BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md#åpen-sperre-2509-bevis-til-en-bestemt-skill-node).

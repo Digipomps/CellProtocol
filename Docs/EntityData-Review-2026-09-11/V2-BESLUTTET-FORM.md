@@ -1,10 +1,11 @@
 # EntityData v2 — løpende målmodell
 
-Oppdatert 25.09.2026. Målskjemaet er én fil som utvikler seg. Beslutningene fra
+Oppdatert med konferansebeslutningen fra 21.11.2026. Målskjemaet er én fil som utvikler seg. Beslutningene fra
 [22.09 og avklaringen 23.09](BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md#løst-23092026-følg-entityrepresentation-mønsteret)
 er lagt etter [16.09-gjennomgangen](GJENNOMGANG_KJETIL_2026-09-16.md).
 Undergruppesteget fra 23.09 følger deretter; det innfører `partOf` og tar ut
-`relations.bokprosjekt` fra målskjemaet. Deretter fjerner 25.09-steget `person.skills`: skills er bare formål. Åpne detaljer er fortsatt åpne.
+`relations.bokprosjekt` fra målskjemaet. Deretter fjerner 25.09-steget `person.skills`: skills er bare formål.
+21.11-steget legger inn konferansen som egen entitet. Åpne detaljer er fortsatt åpne.
 Dette er dokumentasjon og målstruktur; ingen Swift-implementasjon eller migrering er utført.
 
 | Fil | Rolle |
@@ -157,25 +158,41 @@ De øvrige spesialiserte undertrærne i `proofs` er bevart.
 Åpne detaljer om endpoints, scaffold-tilstedeværelse, identitetslikhet
 og wire-eksponering er fortsatt uavklart. De fire konferanseforslagene fra 24.09
 i [proposals-2026-09-24.json](proposals-2026-09-24.json) er avgjort av Kjetil 21.11
-(brev 24.11): `conference` nøkles per konferanse-uuid med bare deltakerens eget,
-`cells[]` flyttes til konferansens `surfaces`, `matchConsent` og grant-betingelsen
-med medlemskapsbevis er ja. Modellen står i CellProtocolDocuments Book 37 §7b og
-erstatter den unøklede `conference`-skiva i dette skjemaet; skjemaet her er ikke
-endret og viser fortsatt den gamle formen.
+og innarbeidet i målskjemaet; se avsnittet om konferansen under.
 Kortversjon i [SAMMENDRAG-KONFERANSEDELING-2026-09-24.md](SAMMENDRAG-KONFERANSEDELING-2026-09-24.md).
 [16.09-notatet](OPPDATERT-ETTER-GJENNOMGANG-2026-09-16.md) beskriver det historiske
 mellomsteget; det er ikke en konkurrerende gjeldende målform.
+
+## Konferansen som entitet (21.11)
+
+Kilde: CellProtocolDocuments Book 37 §7b og `Book/conference_entity_template_v0.json`.
+
+- `conference.<konferanse-uuid>` er deltakerens egen post: `role`, `agendaChoices`,
+  `matchConsent`, `proofRefs` og `entityRepresentationRefs`. Alle er valgfrie, og
+  andre nøkler er gyldige utvidelser. En innebygd EntityRepresentation avvises.
+- Den unøklede skiva er borte. `registration`, `profile`, `agenda` og de andre
+  gamle feltene avvises direkte under `conference`.
+- `groups` har fått valgfri `admins`, for arrangørgruppen.
+- Konferansens egne data bruker `event` og `template` (`event` krever `ownedBy` og
+  `template`), `surfaces` og de reserverte røttene fra malen.
+- Skjemaet kontrollerer ikke at en administrator er medlem, at `partOf` er uten
+  sykler eller at malversjonen finnes. Det må dekoderen gjøre.
+
+Ikke avklart (også i `x-haven.deferredDecisions`): hvor de gamle feltene skal ligge,
+én form for `proofRefs` (bevis-uuid eller `proofs.credentials.<id>`), innholdet i
+`matchConsent`, og innholdet i deltakerbeviset. Grant-betingelsen hører til
+Agreement-laget og står ikke i skjemaet. Ingenting er implementert i Swift.
 
 ## Reproduksjon og kontroll
 
 Fra denne mappen, med [requirements-target.txt](requirements-target.txt) installert:
 
 ```sh
-python -B -O apply_decisions_2026_09_25_skills.py
-python -B -O validate_decisions_2026_09_25_skills.py
+python -B -O apply_decisions_2026_11_21_conference.py
+python -B -O validate_decisions_2026_11_21_conference.py
 ```
 
-Hele kjeden 16.09 → 22.09 → 23.09 → undergrupper → skills som formål bygges i minnet før noe
+Hele kjeden 16.09 → 22.09 → 23.09 → undergrupper → skills som formål → konferanse bygges i minnet før noe
 skrives. Manglende mål, uventet inngangsform og gjentatt anvendelse gir feil,
 også med `python -O`. Ny bygging fra runtime-grunnlaget gir identiske byte.
 Ikke kjør et tidligere byggesteg alene mot gjeldende filer; det skriver en
@@ -186,12 +203,13 @@ I dette miljøet brukes den eksisterende lokale Ajv-banen eksplisitt:
 ```sh
 export ENTITYDATA_AJV_MODULE=/usr/local/lib/node_modules/@nestjs/cli/node_modules/ajv
 export ENTITYDATA_AJV_FORMATS_MODULE=/usr/local/lib/node_modules/@nestjs/cli/node_modules/ajv-formats
-python3 -B -O apply_decisions_2026_09_25_skills.py
-python3 -B -O validate_decisions_2026_09_25_skills.py
+python3 -B -O apply_decisions_2026_11_21_conference.py
+python3 -B -O validate_decisions_2026_11_21_conference.py
 ```
 
 Begge validatorbaner kontrollerer formater. Se faktisk motor, positive/negative
-kontroller og filsummer i [TARGET-VALIDATION-2026-09-25-SKILLS.json](TARGET-VALIDATION-2026-09-25-SKILLS.json)
+kontroller og filsummer i [TARGET-VALIDATION-2026-11-21-CONFERENCE.json](TARGET-VALIDATION-2026-11-21-CONFERENCE.json)
+(25.09: [TARGET-VALIDATION-2026-09-25-SKILLS.json](TARGET-VALIDATION-2026-09-25-SKILLS.json))
 og [jobbrapporten](../../../CellProtocolDocuments/Deliverables/SKILLS_SOM_FORMAAL_2026-09-25.md).
 Den nye suiten kjører også de uendrede 22.09-/23.09- og undergruppesuitene på deres historiske
 målform i en midlertidig kopi. Gjeldende mål og historiske resultatfiler overskrives ikke.
