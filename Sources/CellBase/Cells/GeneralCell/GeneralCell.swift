@@ -1646,11 +1646,26 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         return true
     }
 
+    /// Keypaths a requester who is not the owner may contract for without the
+    /// owner's approval, each with the exact permission allowed (the eight-letter
+    /// `fullPermissionString`, e.g. `"rw------"`). Empty by default, so nothing
+    /// changes for cells that do not override it. Every requested grant must be
+    /// listed with exactly that permission; one grant outside the list sends the
+    /// whole request back to `agreementAdmissionPolicy`. Use it only for an entry
+    /// point whose own operation proves the caller, such as an invitation bound
+    /// to one identity.
+    open var agreementAdmissionOpenGrants: [String: String] { [:] }
+
     private func admissionPolicyAllows(
         _ agreement: Agreement,
         ownerAuthorized: Bool
     ) -> Bool {
         if ownerAuthorized {
+            return true
+        }
+        let openGrants = agreementAdmissionOpenGrants
+        if !openGrants.isEmpty, !agreement.grants.isEmpty,
+           agreement.grants.allSatisfy({ openGrants[$0.keypath] == $0.permission.fullPermissionString }) {
             return true
         }
         switch agreementAdmissionPolicy {
