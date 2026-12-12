@@ -862,7 +862,7 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
            let transport {
             let commandID = auditor.getNewCommandId()
             var registered = false
-            let connectFuture = Future<ConnectState, Error> { promise in
+            let connectFuture = SynchronizedFuture<ConnectState> { promise in
                 registered = self.storeConnectPromise(promise, for: commandID)
             }
             guard registered else { return .notConnected }
@@ -1009,7 +1009,7 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         var contractState = AgreementState.template
         let commandID = auditor.getNewCommandId()
         var registered = false
-        let contractFuture = Future<AgreementState, Error> { promise in
+        let contractFuture = SynchronizedFuture<AgreementState> { promise in
             registered = self.storeContractPromise(promise, for: commandID)
         }
         guard registered else { throw BridgeError.transportUnavailable }
@@ -1068,11 +1068,11 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
     public func retrieveProxyRepresentation(for identity: Identity) async throws {
         try await ready()
         let commandID = auditor.getNewCommandId()
-        let (session, timeout, result) = try withCallbackStateLock { () throws -> (BridgeChannelSession, Int, Future<Bool, Error>) in
+        let (session, timeout, result) = try withCallbackStateLock { () throws -> (BridgeChannelSession, Int, SynchronizedFuture<Bool>) in
             guard let session = channelSessionValue else { throw BridgeChannelAuthentication.Failure.closed }
             try session.check()
             guard canStoreCallback(bytes: 0) else { throw BridgeError.transportUnavailable }
-            let result = Future<Bool, Error> { promise in
+            let result = SynchronizedFuture<Bool> { promise in
                 self.descriptionReplies[commandID] = RPCReply(session: session, promise: promise)
             }
             return (session, rpcReplyTimeoutSeconds, result)
@@ -1091,10 +1091,10 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
 
     public func get(keypath: String, requester: Identity) async throws -> ValueType {
         let commandID = auditor.getNewCommandId()
-        // Future retains an immediate response, even before this caller reaches
+        // The publisher retains an immediate response, even before this caller reaches
         // its await. cid ownership also makes old timeout cleanup harmless.
         var registered = false
-        let result = Future<ValueType, Error> { promise in
+        let result = SynchronizedFuture<ValueType> { promise in
             self.withCallbackStateLock {
                 guard self.canStoreCallback(bytes: 0) else { return }
                 self.valuePromises[commandID] = promise
@@ -1116,11 +1116,11 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
     public func set(keypath: String, value: ValueType, requester: Identity) async throws -> ValueType? {
         try await ready()
         let commandID = auditor.getNewCommandId()
-        let (session, timeout, result) = try withCallbackStateLock { () throws -> (BridgeChannelSession, Int, Future<SetValueResponse, Error>) in
+        let (session, timeout, result) = try withCallbackStateLock { () throws -> (BridgeChannelSession, Int, SynchronizedFuture<SetValueResponse>) in
             guard let session = channelSessionValue else { throw BridgeChannelAuthentication.Failure.closed }
             try session.check()
             guard canStoreCallback(bytes: 0) else { throw BridgeError.transportUnavailable }
-            let result = Future<SetValueResponse, Error> { promise in
+            let result = SynchronizedFuture<SetValueResponse> { promise in
                 self.setReplies[commandID] = RPCReply(session: session, promise: promise)
             }
             return (session, rpcReplyTimeoutSeconds, result)
@@ -1349,13 +1349,13 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
     
     /// Subscribes to `source` now and replays its first value (or failure) to
     /// the later awaiting caller. Used where a reply may arrive inside the send.
-    private func retainedFirstResult<T>(_ source: PassthroughSubject<T, Error>) -> (Future<T, Error>, AnyCancellable) {
+    private func retainedFirstResult<T>(_ source: PassthroughSubject<T, Error>) -> (SynchronizedFuture<T>, AnyCancellable) {
         let box = RetainedFirstResult<T>()
         let subscription = source.first().sink(receiveCompletion: { completion in
             if case .failure(let error) = completion { box.resolve(.failure(error)) }
             else { box.resolve(.failure(BridgeError.transportUnavailable)) }
         }, receiveValue: { box.resolve(.success($0)) })
-        return (Future<T, Error> { promise in box.attach(promise) }, subscription)
+        return (SynchronizedFuture<T> { promise in box.attach(promise) }, subscription)
     }
 
     public func absorbFlow(label: String, requester: Identity) {
@@ -1366,8 +1366,8 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
     }
     
     public func signMessageForIdentity(messageData: Data, identity: Identity) -> AnyPublisher<Data, Error> {
-        Deferred { [weak self] () -> Future<Data, Error> in
-            Future { promise in
+        Deferred { [weak self] () -> SynchronizedFuture<Data> in
+            SynchronizedFuture { promise in
                 do {
                     try IdentitySigningChallenge.validateSigningData(messageData, for: identity)
                 } catch {
