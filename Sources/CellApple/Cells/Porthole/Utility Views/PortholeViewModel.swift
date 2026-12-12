@@ -134,36 +134,48 @@ public class PortholeViewModel: ObservableObject {
                     }
                 }
                 
-                do {
-                    
-                    flowCancellable = try await porthole.flow(requester: identity)
-                        .sink(receiveCompletion: { completion in
-                            print("Porthole flow got completion: \(completion)")
-                            self.flowCancellable = nil
-                        }) { [weak self] flowElement in
-                            guard let self = self else { return }
-//                            print("Porthole got flowElement: \(flowElement)")
-                            Task {
-                                
-                                await self.appendFlowELement(flowElement)
-                            }
-                        }
-                } catch {
-                    print("starting feed failed with error: \(error)" )
-                }
-                do {
-                    try await fetchOutwardMenu(requester: identity)
-                } catch {
-                    print("Getting outward menu failed with error: \(error)")
-                }
-                do {
-                    try await fetchHistoryMenu(requester: identity)
-                } catch {
-                    print("Getting outward menu failed with error: \(error)")
-                }
-                
-                
+                await observe(porthole, requester: identity)
             }
+        }
+    }
+
+    /// The host has already resolved and loaded the Porthole. Bind reads, actions,
+    /// menus and events to that session, even if the default vault has since changed.
+    @MainActor
+    public init(loadedPorthole: OrchestratorCell, requester: Identity, configuration: CellConfiguration) {
+        currentRequesterIdentity = requester
+        portholeCell = loadedPorthole
+        cellReferences = configuration.cellReferences ?? []
+        applyCellConfiguration(cellConfiguration: configuration)
+        initializationTask = Task { [weak self] in
+            await self?.observe(loadedPorthole, requester: requester)
+        }
+    }
+
+    private func observe(_ porthole: OrchestratorCell, requester identity: Identity) async {
+        do {
+            flowCancellable = try await porthole.flow(requester: identity)
+                .sink(receiveCompletion: { [weak self] completion in
+                    print("Porthole flow got completion: \(completion)")
+                    self?.flowCancellable = nil
+                }) { [weak self] flowElement in
+                    guard let self = self else { return }
+                    Task {
+                        await self.appendFlowELement(flowElement)
+                    }
+                }
+        } catch {
+            print("starting feed failed with error: \(error)" )
+        }
+        do {
+            try await fetchOutwardMenu(requester: identity)
+        } catch {
+            print("Getting outward menu failed with error: \(error)")
+        }
+        do {
+            try await fetchHistoryMenu(requester: identity)
+        } catch {
+            print("Getting history menu failed with error: \(error)")
         }
     }
 

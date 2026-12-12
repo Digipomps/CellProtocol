@@ -202,6 +202,33 @@ final class SkeletonNativeTreeListTests: XCTestCase {
     }
 
     @MainActor
+    func testLoadedPortholeKeepsSurfaceRequesterAcrossRefreshAndVaultChange() async throws {
+        let previousVault = CellBase.defaultIdentityVault
+        let previousResolver = CellBase.defaultCellResolver
+        defer { CellBase.defaultIdentityVault = previousVault; CellBase.defaultCellResolver = previousResolver }
+        let vault = MockIdentityVault()
+        CellBase.defaultIdentityVault = vault
+        CellBase.defaultCellResolver = CellResolver.makeIsolatedForTesting()
+        let ambientValue = await vault.identity(for: "private", makeNewIfNotFound: true)
+        let ambient = try XCTUnwrap(ambientValue)
+        let surfaceValue = await vault.identity(for: "entity-surface", makeNewIfNotFound: true)
+        let surface = try XCTUnwrap(surfaceValue)
+        XCTAssertNotEqual(surface.uuid, ambient.uuid)
+        let cell = await OrchestratorCell(owner: surface)
+        let configuration = CellConfiguration(name: "Loaded surface")
+        let model = PortholeViewModel(loadedPorthole: cell, requester: surface, configuration: configuration)
+        XCTAssertTrue(model.currentRequesterIdentity === surface)
+        CellBase.defaultIdentityVault = MockIdentityVault()
+        await model.initializationTask?.value
+        model.markLocalMutation()
+        let requester = await model.executionRequesterIdentity()
+        XCTAssertTrue(requester === surface)
+        XCTAssertTrue(model.portholeCell === cell)
+        XCTAssertEqual(model.currentConfigurationName, configuration.name)
+        XCTAssertEqual(model.localMutationVersion, 1)
+    }
+
+    @MainActor
     func testCellBackedListUsesSurfaceRequesterInsteadOfAmbientPrivateIdentity() async throws {
         let previousVault = CellBase.defaultIdentityVault
         let previousResolver = CellBase.defaultCellResolver
