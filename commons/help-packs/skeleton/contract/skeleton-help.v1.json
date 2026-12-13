@@ -1,0 +1,359 @@
+{
+  "id": "skeleton-help",
+  "version": 1,
+  "description": "Vectors for SkeletonHelp.verify, SkeletonHelp.parse and the self-correction rule. Swift is the reference; Python and Go hosts must give the same answers.",
+  "contracts": [
+    {
+      "endpoint": "cell:///ResearchNotes",
+      "keys": [
+        {
+          "keypath": "interviews",
+          "operation": "get"
+        },
+        {
+          "keypath": "summary",
+          "operation": "get"
+        },
+        {
+          "keypath": "interview.add",
+          "operation": "set"
+        }
+      ]
+    }
+  ],
+  "verify": [
+    {
+      "name": "clean proposal",
+      "configuration": {
+        "name": "Intervjuer",
+        "cellReferences": [
+          {
+            "endpoint": "cell:///ResearchNotes",
+            "label": "research",
+            "subscribeFeed": false
+          }
+        ],
+        "skeleton": {
+          "VStack": {
+            "elements": [
+              {
+                "Text": {
+                  "text": "Intervjuer"
+                }
+              },
+              {
+                "List": {
+                  "keypath": "research.interviews",
+                  "flowElementSkeleton": {
+                    "VStack": {
+                      "elements": [
+                        {
+                          "Text": {
+                            "keypath": "place"
+                          }
+                        },
+                        {
+                          "Text": {
+                            "keypath": "status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "Button": {
+                  "label": "Nytt intervju",
+                  "keypath": "research.interview.add"
+                }
+              },
+              {
+                "Text": {
+                  "keypath": "research.summary"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "passed": true,
+        "unknownKeypaths": [],
+        "uncheckedEndpoints": [],
+        "findingKinds": []
+      }
+    },
+    {
+      "name": "row template is an HStack",
+      "configuration": {
+        "name": "Intervjuer",
+        "cellReferences": [
+          {
+            "endpoint": "cell:///ResearchNotes",
+            "label": "research",
+            "subscribeFeed": false
+          }
+        ],
+        "skeleton": {
+          "VStack": {
+            "elements": [
+              {
+                "Text": {
+                  "text": "Intervjuer"
+                }
+              },
+              {
+                "List": {
+                  "keypath": "research.interviews",
+                  "flowElementSkeleton": {
+                    "HStack": {
+                      "elements": [
+                        {
+                          "Text": {
+                            "keypath": "place"
+                          }
+                        },
+                        {
+                          "Text": {
+                            "keypath": "status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "Button": {
+                  "label": "Nytt intervju",
+                  "keypath": "research.interview.add"
+                }
+              },
+              {
+                "Text": {
+                  "keypath": "research.summary"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "passed": false,
+        "unknownKeypaths": [],
+        "uncheckedEndpoints": [],
+        "findingKinds": [
+          "flowElementNotVStack"
+        ]
+      }
+    },
+    {
+      "name": "button to a key the cell does not have",
+      "configuration": {
+        "name": "Intervjuer",
+        "cellReferences": [
+          {
+            "endpoint": "cell:///ResearchNotes",
+            "label": "research",
+            "subscribeFeed": false
+          }
+        ],
+        "skeleton": {
+          "VStack": {
+            "elements": [
+              {
+                "Text": {
+                  "text": "Intervjuer"
+                }
+              },
+              {
+                "List": {
+                  "keypath": "research.interviews",
+                  "flowElementSkeleton": {
+                    "VStack": {
+                      "elements": [
+                        {
+                          "Text": {
+                            "keypath": "place"
+                          }
+                        },
+                        {
+                          "Text": {
+                            "keypath": "status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "Button": {
+                  "label": "Nytt intervju",
+                  "keypath": "research.interview.save"
+                }
+              },
+              {
+                "Text": {
+                  "keypath": "research.summary"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "passed": false,
+        "unknownKeypaths": [
+          "research.interview.save"
+        ],
+        "uncheckedEndpoints": [],
+        "findingKinds": []
+      }
+    },
+    {
+      "name": "reference without a contract is not judged",
+      "configuration": {
+        "name": "Intervjuer",
+        "cellReferences": [
+          {
+            "endpoint": "cell:///ResearchNotes",
+            "label": "research",
+            "subscribeFeed": false
+          },
+          {
+            "endpoint": "cell:///Unknown",
+            "label": "other",
+            "subscribeFeed": false
+          }
+        ],
+        "skeleton": {
+          "VStack": {
+            "elements": [
+              {
+                "Text": {
+                  "text": "Intervjuer"
+                }
+              },
+              {
+                "List": {
+                  "keypath": "research.interviews",
+                  "flowElementSkeleton": {
+                    "VStack": {
+                      "elements": [
+                        {
+                          "Text": {
+                            "keypath": "place"
+                          }
+                        },
+                        {
+                          "Text": {
+                            "keypath": "status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "Button": {
+                  "label": "Nytt intervju",
+                  "keypath": "research.interview.add"
+                }
+              },
+              {
+                "Text": {
+                  "keypath": "research.summary"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "passed": true,
+        "unknownKeypaths": [],
+        "uncheckedEndpoints": [
+          "cell:///Unknown"
+        ],
+        "findingKinds": []
+      }
+    }
+  ],
+  "parse": [
+    {
+      "name": "explanation",
+      "reply": "{\"kind\":\"explanation\",\"text\":\"Radmalen er en HStack.\",\"sources\":[\"skeleton-check\"]}",
+      "expect": {
+        "kind": "explanation"
+      }
+    },
+    {
+      "name": "fenced proposal",
+      "reply": "Her er forslaget:\n```json\n{\"kind\":\"proposal\",\"summary\":\"VStack\",\"configuration\":{\"name\":\"x\",\"skeleton\":{\"Text\":{\"text\":\"a\"}}}}\n```",
+      "expect": {
+        "kind": "proposal"
+      }
+    },
+    {
+      "name": "cannot",
+      "reply": "{\"kind\":\"cannot\",\"text\":\"Det finnes ikke noe videoelement.\",\"alternative\":\"Audio\"}",
+      "expect": {
+        "kind": "cannot"
+      }
+    },
+    {
+      "name": "no JSON",
+      "reply": "Beklager, jeg vet ikke.",
+      "expect": {
+        "error": "noJSONObject"
+      }
+    },
+    {
+      "name": "unknown kind",
+      "reply": "{\"kind\":\"patch\"}",
+      "expect": {
+        "error": "unknownKind"
+      }
+    },
+    {
+      "name": "proposal without configuration",
+      "reply": "{\"kind\":\"proposal\",\"summary\":\"x\"}",
+      "expect": {
+        "error": "missingField"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "clean shows",
+      "verifyCase": "clean proposal",
+      "earlier": [],
+      "expect": "show"
+    },
+    {
+      "name": "new findings retry",
+      "verifyCase": "row template is an HStack",
+      "earlier": [],
+      "expect": "retry"
+    },
+    {
+      "name": "same findings again stop",
+      "verifyCase": "row template is an HStack",
+      "earlier": [
+        "row template is an HStack"
+      ],
+      "expect": "stopRepeated"
+    },
+    {
+      "name": "different earlier findings retry",
+      "verifyCase": "button to a key the cell does not have",
+      "earlier": [
+        "row template is an HStack"
+      ],
+      "expect": "retry"
+    }
+  ]
+}
