@@ -1,0 +1,71 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.2-utkast",
+  "section": "Lesing som feiler (2.4a)",
+  "description": "En lesing som feiler (nektet, uten svar eller lukket) gir tilstanden notLoaded. Den er aldri tom, og en verdi fra en tidligere lesing vises ikke som gjeldende. sourceError beskriver feilen; source i samme tilfelle er en gammel verdi runtimen kan ha husket.",
+  "cases": [
+    {
+      "name": "nektet-lesing-er-ikke-lastet",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "sourceError": "denied",
+      "expect": {
+        "state": "notLoaded"
+      }
+    },
+    {
+      "name": "lesing-uten-svar-med-gammel-verdi-er-ikke-lastet",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "source": "21:00",
+      "sourceError": "timeout",
+      "expect": {
+        "state": "notLoaded"
+      }
+    },
+    {
+      "name": "lukket-lesing-med-null-er-ikke-tom",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true
+        }
+      },
+      "source": null,
+      "sourceError": "closed",
+      "expect": {
+        "state": "notLoaded"
+      }
+    },
+    {
+      "name": "dateinput-nektet-lesing-er-ikke-lastet",
+      "kind": "source",
+      "skeleton": {
+        "DateInput": {
+          "keypath": "plan.day",
+          "actionKeypath": "plan.setDay",
+          "allowsEmpty": true
+        }
+      },
+      "source": "2026-12-08",
+      "sourceError": "denied",
+      "expect": {
+        "state": "notLoaded"
+      }
+    }
+  ]
+}

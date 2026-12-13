@@ -170,6 +170,25 @@ final class PurposeBoundExternalActionTests: XCTestCase {
         )
     }
 
+    func testAPurposeRefOutsideThePurposeNotationIsRejected() throws {
+        // The earlier check allowed lowercase, digits, '.', '_', '/' and '-' after purpose://.
+        for ref in ["purpose://project/lowercase", "purpose://project_lowercase", "purpose://project..x"] {
+            var fixture = try makeFixture()
+            fixture.intent.primaryPurposeRef = ref
+            let result = PurposeBoundActionAuthorizer.evaluate(
+                intent: fixture.intent,
+                policy: fixture.policy,
+                agreementPolicyBinding: fixture.policyBinding,
+                observedBindings: fixture.bindings,
+                authorizationDecision: ownerDecision(allowed: true),
+                evidence: fixture.evidence,
+                identifiers: fixture.identifiers
+            )
+            XCTAssertFalse(result.allowed, ref)
+            XCTAssertTrue(result.context.denialReasons?.contains("invalid_or_unsupported_contract_shape") == true, ref)
+        }
+    }
+
     private typealias Fixture = (
         intent: PurposeBoundActionIntent,
         policy: CellExecutionPolicy,

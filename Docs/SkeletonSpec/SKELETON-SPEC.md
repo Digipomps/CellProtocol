@@ -1,8 +1,35 @@
 # Skeleton-spesifikasjon
 
-Versjon: `skeleton-spec/1.1-utkast` (4. desember 2026). Status: **utkast**. Normativ for avsnittene som er merket normative nedenfor. Resten er ikke beskrevet normativt ennå.
+Versjon: `skeleton-spec/1.2-utkast` (7. desember 2026). Status: **utkast**. Normativ for avsnittene som er merket normative nedenfor. Resten er ikke beskrevet normativt ennå.
 
 ## Endringslogg
+
+### 1.2-utkast (7. desember 2026)
+
+Svar på Vegars forslag 2–7 (korrespondanse sekvens 68) og spørsmålene i sekvens 71, med Kjetils beslutninger A–E (sekvens 72) og F–K fra 7. desember 2026. Ingen renderer er endret for 1.2. Fixturene ligger i `Tests/CellBaseTests/Fixtures/SkeletonConformance/1.2-utkast/` og er kontrollert mot en egen referanseimplementasjon, ikke mot noen renderer.
+
+1. **Åpne verdier** (1.4a, beslutning A): nye felt med et fast sett strengverdier leses som fri streng. Ukjent verdi eller feil JSON-type gir standardverdien. Gjelder `presentationStyle`, `display.layout` og `inputMode`.
+2. **Lesetilstand ved hver lesing** (2.4a): manglende nøkkel betyr *ikke lastet* ved hver lesing, ikke bare den første. Nye fixtures av typen `reads`.
+3. **Profilsonen** (2.8): kilden er `person.preferences.timezone` i personens EntityAnchor. Vertsappen gir den til rendereren.
+4. **Picker liste og segmentert valg** (avsnitt 8, beslutning D og E): listeoppførselen er normativ. Ny `presentationStyle: "segmented"`, `minimumLabel`, `maximumLabel`. `allowsEmptySelection` beholder standard `true`.
+5. **Visualization calendar** (avsnitt 9, beslutning B og E): grunnlaget er normativt, og `display.layout: "timeAxis"` gir dagsplan. Aksen krysser ikke midnatt i denne versjonen.
+6. **Rulle til et mål** (avsnitt 10, beslutning C): `scrollTargetKeypath` på `ScrollView`/`List`, og modifikatorene `scrollID`/`scrollIDKeypath`.
+7. **Stepper** (avsnitt 11): nytt element, lav prioritet.
+8. **`inputMode`** på `TextField` og `TextArea` (avsnitt 12).
+9. **`autoDismissSeconds`** på `presentation` (avsnitt 13).
+10. Fixtureformatet har nye typer og feltet `decision` (5).
+11. **Lesing som feiler** (2.4a, tillegg 8. desember 2026, lovet Vegar i sekvens 81): en lesing som blir nektet, ikke får svar eller blir lukket, gir tilstanden *ikke lastet*. Den er aldri tom og aldri grunnlag for tømming (`sourceNotLoaded`). I fixturene uttrykkes den med `sourceError` (5.1). Ny fil `source-read-error.json` og to nye tilfeller i `reads.json`. Swift (`sourceState(_:readError:context:)`) og web (`skeleton-spec-rules.js`) kjører `source`-tilfellene. Ingen renderer leser ennå feilen fra sin egen lesekanal.
+12. **Innslag uten slutt i dagsplanen** (9.4, Kjetil 9. desember 2026): Uten `endAt` varer innslaget ut den viste dagen (24:00 i dagens sone), også på dager med sommertidsovergang. Starter det før dagen, dekker det hele dagen. Det er ikke heldag. Erstatter regelen «én luke lang», og `slotMinutes` styrer ikke lenger lengden på et innslag. Det samme gjelder `endAt` som ikke er etter `startAt` (`endNotAfterStart`). Fixturen `uten-slutt-faar-en-luke` er byttet ut med `uten-slutt-varer-ut-dagen` og fire nye tilfeller, blant dem dager på 23 og 25 timer. `ugyldig-luke-gir-30` tester nå luken med et trykk i rutenettet. `slutt-ikke-etter-start` har fått ny forventning.
+
+**Beslutninger F–K** (Kjetil, 7. desember 2026):
+
+| | Spørsmål | Beslutning | Bakgrunn |
+|---|---|---|---|
+| F | Hvor Picker sender valget | Én gang til `selectionActionKeypath`, ellers til `selectionStateKeypath` | Swift sender i dag til begge, web bare til handlingen. Samme mønster som `actionKeypath ?? keypath` i TimeInput. |
+| G | Picker med `allowsEmptySelection: false` og tom tilstand | Viser ingen valgt verdi. Første valg velges ikke uten at noe sendes | Web velger i dag første rad i visningen uten å sende den. Det viser en verdi cellen ikke har. |
+| H | Rekkefølge og `index` for kalenderinnslag | `index` er plassen i `spec.occurrences`. Visningen sorteres etter start | Swift sorterer og sender indeksen i sortert liste, web sender plassen i kilden. Samme trykk gir ulik nyttelast. |
+| J | Tømming når kildeverdien ikke er lastet | Sperres med ny kode `sourceNotLoaded` | Uten sperren kan brukeren slette en verdi hen aldri har sett. Regelen gjør et eksisterende element strengere. Etter 1.6 er det en endring av betydning, men Kjetil har valgt å ta den inn i 1.2 som SKAL. Ingen flate er avhengig av å kunne tømme et felt som ikke er lastet. |
+| K | Standardsone for `calendar` uten `timezone` | Brukerens sone (2.8) | Swift og web bruker i dag `UTC`. Et innslag kl. 07.00 i Oslo vises da som 06.00. |
 
 ### 1.1-utkast (4. desember 2026)
 
@@ -29,7 +56,7 @@ Ordene **SKAL**, **SKAL IKKE**, **BØR**, **BØR IKKE** og **KAN** har samme bet
 
 ### 1.1 Hva samsvar betyr
 
-En renderer er i samsvar med `skeleton-spec/1.1-utkast` for et element når
+En renderer er i samsvar med `skeleton-spec/1.2-utkast` for et element når
 
 1. den dekoder elementet slik avsnittet for elementet sier,
 2. den gir samme utfall som samsvarsfixturene for elementet (avsnitt 5), og
@@ -60,6 +87,16 @@ Merk (kjent avvik, ikke normativt): Swift-dekoderen kan i dag oppgi feil `elemen
 ### 1.4 Ukjente felt
 
 Et felt rendereren ikke kjenner i et kjent element, SKAL ignoreres. Det SKAL IKKE gjøre elementet ugyldig. Et valgfritt `id` som ikke er en gyldig UUID, SKAL også ignoreres for TimeInput og DateInput (rendereren lager sin egen identitet).
+
+### 1.4a Åpne verdier (ny i 1.2)
+
+Et felt som er innført fra og med 1.2 og har et fast sett strengverdier, er en *åpen verdi*. Det gjelder `presentationStyle` (8), `display.layout` (9) og `inputMode` (12).
+
+- En åpen verdi SKAL leses som fri streng, ikke som lukket oppramsing.
+- En ukjent verdi, eller en annen JSON-type enn streng, SKAL gi feltets standardverdi. Elementet SKAL IKKE bli ugyldig.
+- Rendereren BØR gi diagnostikk for en ukjent verdi.
+
+Felt som allerede er lukkede verdier i 1.1 (`selectionPayloadMode`, `presentation.kind`, `timeZone`), beholder dagens regel. Å endre dem ville endre betydning (1.6).
 
 ### 1.5 `spec` i Visualization
 
@@ -152,12 +189,24 @@ Rendereren SKAL skille mellom disse tilstandene:
 
 En ugyldig kildeverdi SKAL vises som ugyldig. Rendereren SKAL IKKE endre, runde av eller skrive den tilbake. `empty` er en tilstand, ikke en feil, også når `allowsEmpty` er `false`.
 
+### 2.4a Lesetilstand ved hver lesing (ny i 1.2)
+
+Tilstandene i 2.3a og 2.4 gjelder **hver** lesing, ikke bare den første. Det gjelder også grenser fra keypath og alle andre verdier som leses fra en keypath (8.4, 10.2, 11.2).
+
+- En nøkkel som manglet ved forrige lesing og nå er `null`, er tom.
+- En nøkkel som var lastet, og som mangler ved en senere lesing, er *ikke lastet* igjen. Rendereren SKAL IKKE gjøre den om til `null`, og SKAL IKKE fortsette å bruke den gamle verdien.
+- Kan en runtime ikke skille manglende nøkkel fra `null`, SKAL den regne verdien som ikke lastet. Det er den trygge feilen: bekreftelse sperres (`boundsNotLoaded`) til verdien kommer. Den motsatte feilen fjerner en grense uten varsel, og viser en verdi som ikke er lastet, som tom.
+- **En lesing som feiler, er ikke lastet** (tillegg 8. desember 2026). Det gjelder når lesingen blir nektet, ikke får svar innen runtimens frist, eller når forbindelsen lukkes før svaret kommer. Det gjelder også om runtimen har en verdi fra en tidligere lesing. Den verdien SKAL IKKE vises som gjeldende. En lesing som feiler, SKAL IKKE gi tilstanden `empty`, og den SKAL IKKE gjøres om til `null`. Tømming sperres derfor med `sourceNotLoaded` (2.6), mens bekreftelse av en ny verdi fortsatt er tillatt. En grense fra keypath som ikke kan leses, er ikke lastet (`boundsNotLoaded`, 2.3a). Feilen SKAL vises som *ikke lastet*, eventuelt med grunnen. Den er ingen konfigurasjonsfeil. En ny vellykket lesing gjelder igjen.
+- Fixtures av typen `reads` (5) sender lesingene i rekkefølge. Runneren SKAL kjøre dem gjennom samme lag som rendereren bruker til å lese og huske verdier, ikke bare gjennom den rene regelfunksjonen.
+
+Bakgrunn: Kotlin-resolveren ga etter første lesing `null` for en manglende nøkkel (sekvens 71). Med `allowsEmpty` kunne brukeren da tømme et felt som bare ikke var lastet, og scaffoldet ville lese `null` som en bevisst sletting.
+
 ### 2.5 Bekreftelse og payload
 
 - Brukeren redigerer et utkast. Å åpne velgeren, rulle, skrive og avbryte SKAL IKKE sende noe.
 - Bekreftelse er en eksplisitt handling (knapp eller tilsvarende). En vellykket bekreftelse SKAL sende **nøyaktig én** verdi til `actionKeypath`, eller til `keypath` når `actionKeypath` mangler. Verdien er strengen `"HH:mm"` (med `"user"`: et UTC-tidsstempel, 2.8), eller JSON `null` ved tømming.
 - Når `actionKeypath` er oppgitt, SKAL rendereren IKKE i tillegg skrive til `keypath`. Cellen bak `actionKeypath` validerer og publiserer bekreftet tilstand, som rendereren så leser fra `keypath`.
-- Tømming er bare tillatt når `allowsEmpty` er `true`. Ellers SKAL den avvises med `emptyNotAllowed`.
+- Tømming er bare tillatt når `allowsEmpty` er `true`. Ellers SKAL den avvises med `emptyNotAllowed`. Fra 1.2 er tømming heller ikke tillatt mens kildeverdien ikke er lastet (`sourceNotLoaded`, 2.6).
 - Null SKAL overleve hele skrivebanen som en verdi. En renderer SKAL IKKE gjøre `null` om til «ingen payload».
 
 ### 2.6 Validering ved bekreftelse
@@ -166,12 +215,13 @@ Kandidaten valideres i denne rekkefølgen, og første feil gjelder:
 
 1. konfigurasjonsfeil → `configuration`
 2. en grense fra keypath er ikke lastet → `boundsNotLoaded` (2.3a)
-3. tømming uten `allowsEmpty` → `emptyNotAllowed`
-4. format → `invalidFormat`
-5. under virksom min → `belowMin`
-6. over virksom max → `aboveMax`
-7. ikke på steg → `offStep`: minuttallet må være delelig med `minuteStep` (forankret på hel time, altså `minute % minuteStep == 0`).
-8. bare med `timeZone: "user"`: klokkeslettet finnes ikke den dagen i brukerens sone (sommertid) → `nonexistentLocalTime` (2.8)
+3. tømming mens kildeverdien er `notLoaded` (2.4, 2.4a) → `sourceNotLoaded` (ny i 1.2, beslutning J). Bekreftelse av en ny verdi er fortsatt tillatt, siden brukeren ser at verdien ikke er lastet.
+4. tømming uten `allowsEmpty` → `emptyNotAllowed`
+5. format → `invalidFormat`
+6. under virksom min → `belowMin`
+7. over virksom max → `aboveMax`
+8. ikke på steg → `offStep`: minuttallet må være delelig med `minuteStep` (forankret på hel time, altså `minute % minuteStep == 0`).
+9. bare med `timeZone: "user"`: klokkeslettet finnes ikke den dagen i brukerens sone (sommertid) → `nonexistentLocalTime` (2.8)
 
 En avvist bekreftelse SKAL vise en forståelig feil og beholde utkastet. Rendereren SKAL IKKE runde av eller flytte verdien til nærmeste gyldige. Validering SKAL gjelde både valg i velger og manuell inntasting. Deaktiverte valg i en native velger er ikke nok alene.
 
@@ -204,6 +254,10 @@ er det samme som `{ "TimeInput": { "keypath": "sleep.start", "minuteStep": 15 } 
 Med `"user"`:
 
 - **Brukerens sone** er IANA-sonen fra brukerprofilen når den er kjent, ellers enhetens sone.
+  - Profilsonen (ny i 1.2) er feltet `person.preferences.timezone` i personens egen EntityAnchor (CellScaffold `EntityAnchorDataV1Contract`). Feltet er privat og settes av personen selv.
+  - Vertsappen leser feltet og gir sonen til rendereren som kontekst, slik fixturene gjør med `context.userTimeZone`. Skjelettet og cellen SKAL IKKE lese feltet for å avgjøre visningen.
+  - Er feltet tomt eller ikke en gyldig IANA-sone, brukes enhetens sone.
+  - Profilsonen gjelder også når enheten står i en annen sone, for eksempel på reise.
 - **Kildeverdi** SKAL være `yyyy-MM-ddTHH:mm:ss` etterfulgt av `Z` eller `±HH:MM`, med sekunder `00` og uten brøkdeler. Uten sone (`2026-12-04T12:30:00`), bare klokkeslett eller bare dato er `invalidFormat`. En gyldig kildeverdi vises som lokalt klokkeslett (TimeInput) eller lokal dato (DateInput) i brukerens sone.
 - **Bekreftelse** sender RFC 3339 i UTC, alltid på formen `yyyy-MM-ddTHH:mm:ssZ`.
   - TimeInput: valgt klokkeslett på *referansedatoen* i brukerens sone. Referansedatoen er den lokale datoen til gjeldende kildeverdi, ellers dagens dato i brukerens sone.
@@ -342,13 +396,34 @@ Swift-runneren er `Tests/CellBaseTests/SkeletonConformanceTests.swift`. Den rene
 
 Fixturene dekker ikke synlig tegning (piler, akseetiketter, stiplet linje). Det må verifiseres per renderer med bilder eller GUI-test.
 
+### 5.1 Nytt i 1.2
+
+Fixturene for 1.2 ligger i undermappen `1.2-utkast/` og har `"spec": "skeleton-spec/1.2-utkast"`. De er kontrollert mot en egen referanseimplementasjon, ikke mot noen renderer. Nye typer:
+
+| `kind` | Inndata | `expect` |
+|---|---|---|
+| `reads` | `skeleton` (TimeInput/DateInput); `reads`: lesinger i rekkefølge, hver med `values` (som `context.values`), eventuelt `source` (fraværende = ikke lastet) og eventuelt `sourceError`; valgfritt `candidate` | `sourceState` etter siste lesing; med `candidate` også som `confirm` |
+| `source` | som i 1.1, pluss valgfritt `sourceError` | `state` (2.4). Med `sourceError` alltid `notLoaded` |
+| `pickerTap` | `skeleton`; `selectedIndex` (gjeldende, `null` = ingen); `tapped`: plass, eller `null` for «ingen valgt» | `sent`; ved ja `target` og `payload` |
+| `pickerState` | `skeleton`; `state` (fraværende = ikke lastet) | `state` (`notLoaded`/`empty`/`selected`/`unmatched`) og `selectedIndex` |
+| `calendarDay` | `spec`; valgfritt `context.userTimeZone`; valgfritt `tap`: `{"slot": "HH:mm"}` eller `{"occurrence": id}` | `layout`, `axisStartMinute`, `axisEndMinute`, `blocks` (`id`, `startMinute`, `endMinute`, `column`, `columns`, eventuelt `continues`) i rekkefølgen fra 9.3, `allDay` (id-er), `nonexistentRanges`, `diagnostics`, og ved trykk `payload` |
+| `scrollTarget` | `skeleton`; `values`; valgfritt `remembered`; for `List` også `rows` og `rowModifiers` | `target` (`{"path": [...]}` ned gjennom `elements`, `{"row": n}` for `List`, eller `null`) og `diagnostics` |
+| `stepperTap` | `skeleton`; `source` (fraværende = ikke lastet); `direction` (`up`/`down`) | `accepted`; ved ja `target` og `payloadText` (sammenlignes som tekst); ved nei `reason` og eventuelt `configurationErrors` |
+| `presentationTimer` | `skeleton`; `events` (`at` i sekunder, `event`: `shown`, `hidden`, `focusStart`, `focusEnd`, `hoverStart`, `hoverEnd`, `assistiveOn`); `until` | `closes` (`at`, `target`, `reason`) og `diagnostics` |
+
+**Lesefeil i fixturene.** `"sourceError": "denied" | "timeout" | "closed"` betyr at lesingen av `keypath` feilet: den ble nektet, fikk ikke svar, eller forbindelsen ble lukket. Feltet står på et `source`-tilfelle eller på én lesing i `reads`. Er det satt, er `source` i samme tilfelle eller lesing en gammel verdi runtimen kan ha husket. Den SKAL IKKE brukes. En runner SKAL kjenne de tre verdiene og feile på andre. En runtime trenger ikke skille mellom grunnene; alle tre gir `notLoaded`. Grunnen er med for at runtimen skal kunne vise den. Lesefeil for en grense fra keypath uttrykkes som før, med en nøkkel som mangler i `values`.
+
+`decode` utvides med feltene `presentationStyle`, `allowsEmptySelection`, `selectionMode`, `confirmTarget` og `optionLabels` for Picker, med `inputMode` for TextField og TextArea, og med Stepper.
+
+Et tilfelle med feltet `decision` viser hvordan et åpent valg er tenkt løst, og en runner SKAL hoppe over det til valget er avgjort. I 1.2 er alle valg avgjort, så ingen tilfeller har feltet.
+
 ## 6. Elementer som ikke er normativt beskrevet ennå
 
-Disse elementene finnes i Swift-modellen (`Sources/CellBase/Skeleton/SkeletonDescription.swift`). De er **ikke normativt beskrevet ennå** i denne spesifikasjonen. Inntil de er det, er den beskrivende teksten i Book kapittel 12 (`CellProtocolDocuments/Book/12_Skeleton_Spec.md`) og Swift-modellen gjeldende referanse. De fylles inn i senere runder, med fixtures, etter regelen i 1.6.
+Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå) (`Sources/CellBase/Skeleton/SkeletonDescription.swift`). De er **ikke normativt beskrevet ennå** i denne spesifikasjonen. Inntil de er det, er den beskrivende teksten i Book kapittel 12 (`CellProtocolDocuments/Book/12_Skeleton_Spec.md`) og Swift-modellen gjeldende referanse. De fylles inn i senere runder, med fixtures, etter regelen i 1.6.
 
 | Element | Status |
 |---|---|
-| List | ikke normativt beskrevet ennå |
+| List | bare `scrollTargetKeypath` og radenes `scrollIDKeypath` er normativt (10) |
 | Tree | ikke normativt beskrevet ennå |
 | ComponentSurface | ikke normativt beskrevet ennå |
 | Object | ikke normativt beskrevet ennå |
@@ -357,27 +432,28 @@ Disse elementene finnes i Swift-modellen (`Sources/CellBase/Skeleton/SkeletonDes
 | Text | ikke normativt beskrevet ennå |
 | AttachmentField | ikke normativt beskrevet ennå |
 | FileUpload | ikke normativt beskrevet ennå |
-| TextField | ikke normativt beskrevet ennå |
-| TextArea | ikke normativt beskrevet ennå |
+| TextField | bare `inputMode` er normativt (12) |
+| TextArea | bare `inputMode` er normativt (12) |
 | HStack | ikke normativt beskrevet ennå |
 | VStack | ikke normativt beskrevet ennå |
 | Reference | ikke normativt beskrevet ennå |
 | Button | ikke normativt beskrevet ennå |
 | Divider | ikke normativt beskrevet ennå |
-| ScrollView | ikke normativt beskrevet ennå |
+| ScrollView | bare `scrollTargetKeypath` er normativt (10) |
 | Section | ikke normativt beskrevet ennå |
 | Tabs | ikke normativt beskrevet ennå |
 | NavigationBar | ikke normativt beskrevet ennå |
 | ZStack | ikke normativt beskrevet ennå |
 | Grid | ikke normativt beskrevet ennå |
 | Toggle | ikke normativt beskrevet ennå |
-| Picker | bare `kind: "time"`/`"date"` er normativt (2.7); listeoppførselen ikke ennå |
-| Visualization | bare `kind: "chart"` med `yMin`/`yMax` er normativt (avsnitt 4); resten ikke ennå |
+| Picker | normativt (2.7 og 8) |
+| Visualization | `kind: "chart"` med `yMin`/`yMax` (4) og `kind: "calendar"` (9) er normativt; resten ikke ennå |
 | Audio | ikke normativt beskrevet ennå |
 | AudioQueue | ikke normativt beskrevet ennå |
 | Unsupported | regelen for visning er normativ (1.3); feltene er ikke beskrevet ennå |
 | TimeInput | normativt (avsnitt 2) |
 | DateInput | normativt (avsnitt 3) |
+| Stepper | normativt (avsnitt 11) |
 
 ## 7. Implementeringsstatus per renderer (ikke normativt)
 
@@ -386,6 +462,279 @@ Disse elementene finnes i Swift-modellen (`Sources/CellBase/Skeleton/SkeletonDes
 | Swift CellBase (logikk) | ja, fixtures | ja, fixtures | ja, fixtures |
 | SwiftUI CellApple | ja, ikke GUI-verifisert | ja, ikke GUI-verifisert; brukerens sone er enhetens sone (profilsonen er ikke koblet inn ennå) | ja, ikke GUI-verifisert |
 | Web (CellScaffold `skeleton-runtime.js`) | nei | nei | nei |
-| Kotlin | nei | nei | nei |
+| Kotlin | ja, fixtures | ja, fixtures og Compose, ikke prøvd på enhet; brukerens sone er enhetens sone; manglende nøkkel blir `null` etter første lesing (avvik fra 2.4a) | ja, fixtures og Compose; akseverdier tegnes ikke (KAN) |
+
+Kotlin-statusen er Vegars egen melding (sekvens 71, 7. desember 2026). Vi har ikke kjørt den.
+
+Ingen renderer har noe av 1.2 ennå. Avsnitt 8–13 beskriver i flere tilfeller dagens oppførsel i Swift eller web, og der de to er uenige, står det i teksten.
 
 Web-rendereren avviser i dag rå ukjente elementnavn i validatoren før tegning. Den er derfor ikke i samsvar med 1.3 før det er rettet.
+
+## 8. Picker: liste og segmentert valg (normativt, ny i 1.2)
+
+Gjelder `Picker` uten `kind` (2.7). Med `kind` gjelder avsnitt 2 og 3, og feltene her er ukjente felt.
+
+### 8.1 Felt
+
+| Felt | Type | Påkrevd | Standard | Betydning |
+|---|---|---|---|---|
+| `id` | UUID-streng | nei | ny | Identitet i treet. |
+| `label` | streng | nei | ingen | Synlig ledetekst og gruppenavn. |
+| `placeholder` | streng | nei | rendererens egen tekst | Teksten for «ingen valgt». |
+| `elements` | liste | nei | `[]` | Valgene, når `keypath` mangler. Hvert valg kan være streng, tall, bool eller objekt. |
+| `keypath` | streng | nei | ingen | Leser listen med valg. Vinner over `elements`. |
+| `optionLabelKeypath` | streng | nei | ingen | Keypath inne i et valg som gir etiketten. |
+| `selectionValueKeypath` | streng | for `item_id` | ingen | Keypath inne i et valg som gir verdien som sendes og sammenlignes. |
+| `selectionStateKeypath` | streng | nei | ingen | Leser gjeldende valg (8.4). |
+| `selectionActionKeypath` | streng | nei | ingen | Der et valg sendes (8.3). |
+| `selectionPayloadMode` | `"item"` \| `"item_id"` | nei | `"item"` | Hva `selected` inneholder: hele valget eller verdien fra `selectionValueKeypath`. |
+| `allowsEmptySelection` | bool | nei | `true` | Om valget kan fjernes. |
+| `presentationStyle` | streng (1.4a) | nei | `"menu"` | `"menu"` eller `"segmented"`. Ny i 1.2. |
+| `minimumLabel` | streng | nei | ingen | Tekst ved første valg, bare med `"segmented"`. Ny i 1.2. |
+| `maximumLabel` | streng | nei | ingen | Tekst ved siste valg, bare med `"segmented"`. Ny i 1.2. |
+| `modifiers` | objekt | nei | ingen | Vanlige modifikatorer. |
+
+`selectionPayloadMode` er en eksisterende lukket verdi: `"item_id"` uten `selectionValueKeypath` er en dekodingsfeil og gir Unsupported (1.3). `"selected_items"` og `"selected_ids"` gjelder flervalg i `List` og er ikke definert for Picker.
+
+### 8.2 Etiketter
+
+Etiketten for et valg er, i denne rekkefølgen:
+
+1. verdien på `optionLabelKeypath` i valget, om den finnes og er streng, tall eller bool,
+2. strengen selv, eller tallet eller bool-verdien skrevet som tekst (`1` gir `"1"`),
+3. for et objekt: første av `title`, `name`, `label` og `id` som er streng eller tall.
+
+Uten noen av dem velger rendereren en egen tekst. Fixturene sjekker etikettene som `fields.optionLabels`.
+
+### 8.3 Valg og nyttelast
+
+Et valg sendes som en konvolutt, både i Swift og i web i dag:
+
+```json
+{"selectionMode": "single", "trigger": "select", "selectedIndex": 2, "selected": 3}
+```
+
+- `selectedIndex` er plassen i listen med valg. `selected` er hele valget (`"item"`) eller verdien på `selectionValueKeypath` (`"item_id"`).
+- Fjernet valg sendes som `{"selectionMode": "single", "trigger": "deselect", "selectedIndex": null, "selected": null}`. Null SKAL overleve skrivebanen (2.5).
+- **Mål (beslutning F):** konvolutten SKAL sendes nøyaktig én gang, til `selectionActionKeypath`, eller til `selectionStateKeypath` når `selectionActionKeypath` mangler. Uten noen av dem sendes ingenting. Fixturene kaller målet `confirmTarget`.
+- Ett brukervalg gir høyst én sending. Å åpne menyen, bla eller avbryte sender ingenting.
+
+Med `presentationStyle: "menu"` (standard):
+
+| Handling | Når | Sendes |
+|---|---|---|
+| velger et annet valg | alltid | `select` med det nye valget |
+| velger samme valg igjen | alltid | ingenting |
+| velger «ingen valgt» | `allowsEmptySelection: true` og noe er valgt | `deselect` |
+| «ingen valgt» | `allowsEmptySelection: false` | finnes ikke som valg |
+
+Med `presentationStyle: "segmented"`:
+
+- Alle valg vises samtidig, i rekkefølgen i listen. Passer de ikke i bredden, SKAL de brytes på flere linjer. De SKAL IKKE kuttes.
+- Trykk på et valg som ikke er valgt, sender `select`.
+- Trykk på det valgte segmentet sender `deselect` når `allowsEmptySelection` er `true`, ellers ingenting.
+- `minimumLabel` og `maximumLabel` vises ved første og siste valg når det er minst to valg. Ellers ignoreres de.
+- Gruppen SKAL kunne leses som en radiogruppe med `label` som navn. Hvert valg leses med posisjon («3 av 5») og om det er valgt. Endetekstene leses sammen med første og siste valg.
+
+En renderer som ikke kjenner `"segmented"`, viser menyen (1.4a). Det er strukturell kompatibilitet: samme nyttelast, annen form.
+
+Uten valg vises ingenting å velge, og ingenting kan sendes.
+
+### 8.4 Gjeldende valg
+
+Rendereren leser `selectionStateKeypath` og finner valgt plass slik:
+
+| Lest verdi | Tilstand | Valgt plass |
+|---|---|---|
+| nøkkelen mangler | `notLoaded` | ingen; vises som ikke lastet (2.4a) |
+| JSON `null` | `empty` | ingen |
+| objekt med heltall `selectedIndex` | `selected` eller `unmatched` | den plassen, om den finnes |
+| objekt med `selected` (uten heltall `selectedIndex`) | som for verdien i `selected` | |
+| annen verdi | `selected` eller `unmatched` | første valg der verdien er lik (med `"item_id"`: lik verdien på `selectionValueKeypath`) |
+
+En konvolutt med `deselect` gir altså `empty`. `unmatched` betyr at verdien ikke finnes blant valgene. Det vises som ingen valgt, og BØR gi diagnostikk.
+
+**Beslutning G:** rendereren SKAL IKKE vise et valg som ikke er lest fra tilstanden eller sendt. Med `allowsEmptySelection: false` og tilstand `empty` vises ingen valgt verdi, og «ingen valgt» er ikke et valg brukeren kan ta.
+
+Swift godtar i dag bare konvolutten. Web godtar også en bar verdi. Tabellen følger web.
+
+## 9. Visualization calendar (normativt, ny i 1.2)
+
+Gjelder `Visualization` med `kind: "calendar"`.
+
+### 9.1 Felt i `spec`
+
+| Felt | Type | Standard | Betydning |
+|---|---|---|---|
+| `view` | streng | `"agenda"` | `"day"`, `"week"`, `"month"` eller `"agenda"`. Avsnittet beskriver `"day"` normativt. De andre vises som liste. |
+| `timezone` | IANA-navn | brukerens sone (2.8, beslutning K) | Sonen innslagene vises i. Ukjent navn gir brukerens sone og diagnostikk `invalidTimezone`. |
+| `range.startAt`, `range.endAt` | `yyyy-MM-dd` | ingen | Perioden. Med `view: "day"` er `range.startAt` dagen som vises. |
+| `occurrences` | liste | `[]` | Innslagene (9.2). |
+| `display.title` | streng | rendererens egen tekst | Overskrift. |
+| `display.emptyMessage` | streng | rendererens egen tekst | Vises uten innslag. |
+| `display.layout` | streng (1.4a) | liste | `"timeAxis"` gir tidsakse (9.4). Alt annet gir liste. |
+| `display.dayStartHour` | heltall 0–23 | `0` | Aksens start i hele timer. |
+| `display.dayEndHour` | heltall 1–24 | `24` | Aksens slutt. Må være større enn start. Ugyldige timer gir 0–24 og diagnostikk `invalidDayHours`. Over 24 er ugyldig i denne versjonen (beslutning B). |
+| `display.slotMinutes` | heltall som går opp i 60 | `30` | Lengden på en luke i rutenettet. Styrer ikke lengden på et innslag uten slutt (9.4). Ugyldig verdi gir 30 og diagnostikk `invalidSlotMinutes`. |
+
+**Beslutning K:** standardsonen er brukerens sone. Swift og web bruker i dag `UTC`. For en flate uten `timezone` endrer det hva som vises.
+
+### 9.2 Innslag
+
+| Felt | Type | Påkrevd | Betydning |
+|---|---|---|---|
+| `id` | streng | nei | Identitet. Standard `occurrence-<plass>`. |
+| `title` | streng | nei | Tekst. Standard er rendererens egen tekst. |
+| `startAt` | RFC 3339 med forskyvning, eller `yyyy-MM-dd` | **ja** | Start. Bare dato betyr heldag. |
+| `endAt` | RFC 3339 med forskyvning | nei | Slutt, eksklusiv. Uten `endAt` varer innslaget ut den viste dagen (9.4). |
+| `isAllDay` | bool | nei | Heldag uansett klokkeslett. |
+
+- Innslag uten `startAt` tegnes ikke.
+- `startAt` uten forskyvning (`2026-11-29T07:00:00`) er ugyldig: innslaget tegnes ikke, med diagnostikk `invalidOccurrence`.
+- `endAt` som ikke er etter `startAt`, behandles som manglende, med diagnostikk `endNotAfterStart`. Innslaget varer da ut dagen (9.4).
+- Andre felt i innslaget ignoreres av rendereren, men sendes med i nyttelasten (9.5).
+- Swift og web leser i dag også `items`, `fallback.items`, `item.time.startAt` og flere alias. De er eldre skrivemåter og KAN leses, men er ikke en del av kontrakten.
+
+### 9.3 Rekkefølge
+
+Innslag vises sortert etter start, så slutt synkende, så plass i `occurrences`. **Beslutning H:** `index` i nyttelasten er plassen i `spec.occurrences`, ikke plassen i den sorterte visningen.
+
+### 9.4 Tidsakse: `display.layout: "timeAxis"`
+
+Gjelder `view: "day"`. Tider regnes som minutter fra midnatt i visningssonen, etter veggklokken.
+
+**Akse.** Aksen går fra `dayStartHour·60` til `dayEndHour·60`. Et innslag som starter før, utvider aksen ned til hel time. Et innslag som slutter etter, utvider den opp til hel time. Aksen går aldri utenfor 0–1440.
+
+**Innslag på dagen.** Et innslag vises når det overlapper dagen. Det klippes ved midnatt:
+- Starter det dagen før, starter blokken på 0 med `continues: "before"`.
+- Slutter det dagen etter, slutter blokken på 1440 med `continues: "after"`.
+Fortsettelse SKAL merkes synlig.
+
+**Heldag.** Innslag med `isAllDay: true` eller bare dato vises i en egen rad over aksen, i kilderekkefølge. De er ikke blokker.
+
+**Høyde.** Blokken går fra startminutt til sluttminutt.
+
+**Uten slutt** (Kjetil 9. desember 2026, erstatter «én luke»): Uten `endAt` varer innslaget til slutten av den viste dagen (24:00 i dagens sone). Starter det før dagen, dekker det hele dagen. Det er ikke et heldagsinnslag og vises ikke i heldagsraden. Slutten er 24:00 også på dager med sommertidsovergang (23 eller 25 timer), siden aksen er veggklokke (`endMinute` 1440). Blokken merkes ikke med `continues: "after"`, siden innslaget ikke fortsetter. Aksen utvides opp til 24:00 etter regelen over. `slotMinutes` styrer ikke lengden.
+
+Det legges ikke på noen minstehøyde som endrer tidsbildet. Treffområdet KAN være større enn blokken, og BØR være minst 44 pt (Apple) eller 48 dp (Android).
+
+**Sommertid.** Aksen viser veggklokketimer.
+- En time som ikke finnes (vår), merkes som ikke-eksisterende (`nonexistentRanges` i fixturene). Den kan ikke trykkes på.
+- Et innslag som krysser den, tegnes etter veggklokke, slik at blokken blir høyere enn varigheten.
+- En time som finnes to ganger (høst), vises én gang.
+
+**Overlapp.**
+1. Gå gjennom innslagene i rekkefølgen fra 9.3. Legg hvert i første kolonne der forrige innslags slutt er mindre enn eller lik dette innslagets start. Finnes ingen slik kolonne, lag en ny.
+2. En gruppe er innslag som henger sammen gjennom overlapp. Alle i gruppen får samme kolonnetall: gruppens største kolonneindeks pluss 1.
+3. Innslag som bare tangerer (slutt lik start), overlapper ikke.
+
+**Tilgjengelighet.**
+- Samme innhold SKAL også kunne leses som liste i tidsrekkefølge («07.00 til 07.30, Sykling»).
+- Tomme luker er knapper («13.00, legg til»).
+- Rendereren lokaliserer akseetiketter. Tekster som «legg til» BØR kunne overstyres i `display`.
+
+### 9.5 Trykk og nyttelast
+
+Med `actionKeypath` sender trykk på et innslag, både i liste og på akse:
+
+```json
+{"trigger": "visualization", "visualizationKind": "calendar", "interaction": "occurrence",
+ "index": 1, "item": {…}, "occurrence": {…}, "id": "e1", "label": "Sykling"}
+```
+
+`item` og `occurrence` er innslaget slik det sto i `occurrences`. `label` er `title`. Har innslaget feltet `value`, sendes det også som `value`.
+
+Trykk på en tom luke på tidsaksen sender:
+
+```json
+{"trigger": "visualization", "visualizationKind": "calendar", "interaction": "slot",
+ "startAt": "2026-11-29T13:00:00+01:00", "endAt": "2026-11-29T13:30:00+01:00"}
+```
+
+- `startAt` er lukens start i visningssonen med forskyvning.
+- `endAt` er start pluss `slotMinutes`.
+- En luke som er helt dekket av et innslag, er ikke tom: trykk der gir innslagets nyttelast.
+- En luke i en time som ikke finnes, sender ingenting og gir diagnostikk `nonexistentLocalTime`.
+
+En renderer uten `timeAxis` har ingen tomme luker. Flater som bruker luker, SKAL derfor også ha en vanlig «legg til»-knapp.
+
+## 10. Rulle til et mål (normativt, ny i 1.2)
+
+### 10.1 Felt
+
+| Felt | Sitter på | Type | Betydning |
+|---|---|---|---|
+| `scrollTargetKeypath` | `ScrollView`, `List` | streng | Keypath som gir målets navn. |
+| `modifiers.scrollID` | alle elementer | streng | Fast navn på elementet som mål. |
+| `modifiers.scrollIDKeypath` | rader i `List` | streng | Keypath i radens data som gir navnet. Vinner over `scrollID`. |
+
+Navnene er valgt for ikke å kollidere med `presentation.anchorRole` og `anchorKeypath`, som betyr noe annet (beslutning C).
+
+### 10.2 Regler
+
+- Verdien på `scrollTargetKeypath` er en streng. Manglende nøkkel eller `null` gir ingen rulling og ingen diagnostikk. En annen JSON-type gir ingen rulling og diagnostikk `invalidScrollTarget`.
+- Målet er det første elementet, dybde først i dokumentrekkefølge innenfor samme `ScrollView`, eller den første raden i `List`, med samme navn. Finnes ingen, rulles det ikke, og diagnostikken er `targetNotFound`.
+- Rulling skjer når `ScrollView`/`List` vises, også når den vises på nytt etter en tur til en annen fane. En posisjon rendereren allerede husker, går foran, og da rulles det ikke. En senere endring av verdien ruller ikke.
+- Målet SKAL bli synlig og BØR legges ved øvre kant.
+- Rullingen flytter ikke fokus. Den skjer uten animasjon når systemet ber om redusert bevegelse.
+- Cellen varsles ikke om at det er rullet.
+
+Eldre renderere ignorerer feltene, og listen starter øverst.
+
+## 11. Stepper (normativt, ny i 1.2, lav prioritet)
+
+### 11.1 Felt
+
+| Felt | Type | Påkrevd | Standard | Betydning |
+|---|---|---|---|---|
+| `id` | UUID-streng | nei | ny | Som for TimeInput. |
+| `label` | streng | nei | ingen | Ledetekst. |
+| `keypath` | streng | **ja** | – | Leser verdien. |
+| `actionKeypath` | streng | nei | `keypath` | Der ny verdi skrives. |
+| `min` | JSON-tall | nei | ingen | Nedre grense, inklusiv. |
+| `max` | JSON-tall | nei | ingen | Øvre grense, inklusiv. |
+| `step` | JSON-tall | nei | `1` | Stegstørrelse. |
+| `unit` | streng | nei | ingen | Vises og leses etter tallet. |
+| `modifiers` | objekt | nei | ingen | Vanlige modifikatorer. |
+
+Feil JSON-type på `min`, `max` eller `step` gir Unsupported (1.3). Konfigurasjonsfeil, med synlig feil og sperret endring:
+- `invalidStep`: `step` er ikke større enn 0,
+- `minGreaterThanMax`.
+
+### 11.2 Regler
+
+- Verdien er et JSON-tall. Tom verdi er JSON `null`. Det finnes ingen tømming i denne versjonen.
+- Rutenettet er `min + k·step` for heltall *k ≥ 0*. Uten `min` er det `k·step` for alle heltall *k*. Gyldige verdier ligger på rutenettet og innenfor grensene.
+- Regning SKAL skje i desimal, slik at 0,2 + 0,1 gir 0,3. Verdien sendes i kortest JSON-skrivemåte (`1`, ikke `1.0`). Fixturene sammenligner `payloadText` som tekst.
+- Hvert trykk på øk eller reduser sender nøyaktig én verdi. Det er ingen egen bekreftelse.
+- Fra en gyldig verdi går øk til verdi + `step` og reduser til verdi − `step`. Havner resultatet utenfor grensene, er knappen deaktivert og ingenting sendes (`atBound`).
+- Fra tom verdi, eller fra en verdi som ikke er et tall, sender begge knappene startverdien. Startverdien er `min`, eller 0 klemt inn i `max`.
+- Fra en verdi utenfor rutenettet eller utenfor grensene går øk til nærmeste rutenettverdi som er større, og reduser til nærmeste som er mindre. Begge klemmes til grensene.
+- Er kildeverdien ikke lastet (2.4a), sendes ingenting (`notLoaded`).
+- Elementet leses som ett justerbart element («Varighet, 30 minutter») med handlingene øk og reduser.
+
+Eldre renderere viser Unsupported.
+
+## 12. `inputMode` på TextField og TextArea (normativt for feltet, ny i 1.2)
+
+- `inputMode` er en streng (1.4a) med standard `"text"`. Kjente verdier, som HTML `inputmode`: `text`, `decimal`, `numeric`, `tel`, `email`, `url`.
+- Ukjent verdi eller feil JSON-type gir `"text"`. Elementet blir ikke ugyldig.
+- Feltet er et hint til tastaturet, ikke validering. Rendereren avviser ingen tegn og normaliserer ikke teksten, heller ikke desimalkomma.
+- Feltet gjelder ikke passordfelt. Dato og tid hører til TimeInput og DateInput.
+
+Resten av TextField og TextArea er ikke normativt beskrevet ennå (6).
+
+## 13. Melding som lukker seg selv: `autoDismissSeconds` (normativt, ny i 1.2)
+
+`modifiers.presentation.autoDismissSeconds` er et JSON-tall større enn 0, i sekunder. Feltet gjelder bare `kind: "overlay"` og ignoreres for andre verdier av `kind`.
+
+- Et tall som ikke er større enn 0, eller feil type, ignoreres med diagnostikk `invalidAutoDismiss`.
+- Uten `closeActionKeypath` ignoreres feltet med diagnostikk `missingCloseAction`. Rendereren skjuler aldri elementet selv. Hva som vises, bestemmer fortsatt cellen.
+- Fristen starter når elementet blir synlig, og starter på nytt hver gang det vises igjen.
+- Fristen står stille mens elementet har fokus eller pekeren er over det.
+- Når fristen går ut, sendes nøyaktig én nyttelast per visning til `closeActionKeypath`, med samme form som annen lukking i web og med `reason: "timeout"`:
+  `{"source": "skeleton.presentation", "reason": "timeout", "path": …, "kind": "overlay"}`.
+- Er et hjelpemiddel som skjermleser aktivt, gjelder ingen frist. Meldingen annonseres høflig uten å ta fokus.
+- En handling som angre SKAL også finnes et annet sted enn i meldingen.
+
+Forutsetning: SwiftUI har i dag ingen `presentation`-overlegg og ingen lukkehandling. Feltet kan derfor ikke oppfylles i Swift før `presentation` er implementert der.

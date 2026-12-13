@@ -281,6 +281,90 @@ final class GeneralCellInterfaceTests: XCTestCase {
         XCTAssertEqual(state, .rejected)
     }
 
+    private final class OpenInviteCell: GeneralCell {
+        override var agreementAdmissionOpenGrants: [String: String] { ["acceptInvite": "rw------"] }
+    }
+
+    private func openInviteFixture() async -> (Identity, Identity, OpenInviteCell) {
+        let vault = MockIdentityVault()
+        CellBase.defaultIdentityVault = vault
+        let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
+        let requester = await vault.identity(for: "requester", makeNewIfNotFound: true)!
+        let cell = await OpenInviteCell(owner: owner)
+        cell.agreementTemplate.conditions = []
+        cell.agreementTemplate.grants = []
+        cell.agreementTemplate.addGrant("rw--", for: "acceptInvite")
+        cell.agreementTemplate.addGrant("rw--", for: "issueInvite")
+        return (owner, requester, cell)
+    }
+
+    func testOpenGrantAdmitsARequestForExactlyThatGrantWithoutTheOwner() async throws {
+        let (owner, requester, cell) = await openInviteFixture()
+        let request = Agreement(owner: owner)
+        request.conditions = []
+        request.grants = []
+        request.addGrant("rw--", for: "acceptInvite")
+        let previousSink = CellBase.securityEventSink
+        let sink = InMemoryCellSecurityEventSink()
+        CellBase.securityEventSink = sink
+        defer { CellBase.securityEventSink = previousSink }
+
+        let state = await cell.addAgreement(request, for: requester)
+        let reasons = await sink.snapshot().map(\.reasonCode)
+        let canAccept = await cell.validateAccess("-w--", at: "acceptInvite", for: requester)
+        let canIssue = await cell.validateAccess("-w--", at: "issueInvite", for: requester)
+
+        XCTAssertNotEqual(state, .rejected, "rejection reasons: \(reasons)")
+        XCTAssertTrue(canAccept)
+        XCTAssertFalse(canIssue, "Only the open grant is contracted")
+    }
+
+    func testOpenGrantDoesNotCarryAnotherGrantInTheSameRequest() async throws {
+        let (owner, requester, cell) = await openInviteFixture()
+        let request = Agreement(owner: owner)
+        request.conditions = []
+        request.grants = []
+        request.addGrant("rw--", for: "acceptInvite")
+        request.addGrant("rw--", for: "issueInvite")
+
+        let state = await cell.addAgreement(request, for: requester)
+        let canIssue = await cell.validateAccess("-w--", at: "issueInvite", for: requester)
+
+        XCTAssertEqual(state, .rejected)
+        XCTAssertFalse(canIssue)
+    }
+
+    func testOpenGrantRejectsLatentOtherPermissionBits() async throws {
+        let (owner, requester, cell) = await openInviteFixture()
+        cell.agreementTemplate.grants = [Grant(keypath: "acceptInvite", permission: "rw--rwxs")]
+        let request = Agreement(owner: owner)
+        request.conditions = []
+        request.grants = [Grant(keypath: "acceptInvite", permission: "rw--rwxs")]
+
+        let state = await cell.addAgreement(request, for: requester)
+
+        XCTAssertEqual(state, .rejected)
+    }
+
+    func testCellWithoutOpenGrantsStillNeedsTheOwnerForTheSameRequest() async throws {
+        let vault = MockIdentityVault()
+        CellBase.defaultIdentityVault = vault
+        let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
+        let requester = await vault.identity(for: "requester", makeNewIfNotFound: true)!
+        let cell = await GeneralCell(owner: owner)
+        cell.agreementTemplate.conditions = []
+        cell.agreementTemplate.grants = []
+        cell.agreementTemplate.addGrant("rw--", for: "acceptInvite")
+        let request = Agreement(owner: owner)
+        request.conditions = []
+        request.grants = []
+        request.addGrant("rw--", for: "acceptInvite")
+
+        let state = await cell.addAgreement(request, for: requester)
+
+        XCTAssertEqual(state, .rejected)
+    }
+
     func testDefaultAdmissionPolicyRejectsConditionlessAutomaticWriteContract() async throws {
         let vault = MockIdentityVault()
         CellBase.defaultIdentityVault = vault

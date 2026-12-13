@@ -47,7 +47,7 @@ public struct DatabaseServiceRequest: Codable, Sendable {
         try scope.context.validate()
         let s = scope; let time = Int64(now.timeIntervalSince1970)
         guard s.format == "haven.database-service-request.v1", s.action == "database.read-write",
-              Self.validFilename(s.filename), s.purpose.hasPrefix("purpose://"), s.purpose.count <= 256,
+              Self.validFilename(s.filename), PurposeRefNotation.isAcceptedAsWritten(s.purpose),
               !s.audience.isEmpty, s.audience.count <= 256, s.recordDigest.count == 64,
               s.runtimeFingerprint == runtime.signingPublicKeyFingerprint, UUID(uuidString: s.nonce) != nil,
               IdentityPublicKeySignatureVerifier.verify(signature: signature,

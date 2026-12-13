@@ -1,0 +1,425 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.2-utkast",
+  "section": "Rulle til et mål (10)",
+  "description": "scrollTargetKeypath på ScrollView/List og scrollID/scrollIDKeypath som modifikator. path er indeksene ned gjennom elements fra ScrollView; row er radindeksen i List.",
+  "cases": [
+    {
+      "name": "treffer",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "ScrollView": {
+          "scrollTargetKeypath": "day.anchor",
+          "elements": [
+            {
+              "Button": {
+                "label": "06:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0600"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "07:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0700"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "08:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0800"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "values": {
+        "day.anchor": "slot-0700"
+      },
+      "expect": {
+        "target": {
+          "path": [
+            1
+          ]
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "husket-posisjon-gaar-foran",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "ScrollView": {
+          "scrollTargetKeypath": "day.anchor",
+          "elements": [
+            {
+              "Button": {
+                "label": "06:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0600"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "07:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0700"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "08:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0800"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "values": {
+        "day.anchor": "slot-0700"
+      },
+      "remembered": true,
+      "expect": {
+        "target": null,
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "ukjent-maal",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "ScrollView": {
+          "scrollTargetKeypath": "day.anchor",
+          "elements": [
+            {
+              "Button": {
+                "label": "06:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0600"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "07:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0700"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "08:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0800"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "values": {
+        "day.anchor": "slot-0900"
+      },
+      "expect": {
+        "target": null,
+        "diagnostics": [
+          "targetNotFound"
+        ]
+      }
+    },
+    {
+      "name": "null-gir-ingen-rulling",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "ScrollView": {
+          "scrollTargetKeypath": "day.anchor",
+          "elements": [
+            {
+              "Button": {
+                "label": "06:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0600"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "07:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0700"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "08:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0800"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "values": {
+        "day.anchor": null
+      },
+      "expect": {
+        "target": null,
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "ikke-lastet-gir-ingen-rulling",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "ScrollView": {
+          "scrollTargetKeypath": "day.anchor",
+          "elements": [
+            {
+              "Button": {
+                "label": "06:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0600"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "07:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0700"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "08:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0800"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "values": {},
+      "expect": {
+        "target": null,
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "tall-er-ugyldig",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "ScrollView": {
+          "scrollTargetKeypath": "day.anchor",
+          "elements": [
+            {
+              "Button": {
+                "label": "06:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0600"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "07:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0700"
+                }
+              }
+            },
+            {
+              "Button": {
+                "label": "08:00",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0800"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "values": {
+        "day.anchor": 7
+      },
+      "expect": {
+        "target": null,
+        "diagnostics": [
+          "invalidScrollTarget"
+        ]
+      }
+    },
+    {
+      "name": "duplikat-gir-det-foerste",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "ScrollView": {
+          "scrollTargetKeypath": "day.anchor",
+          "elements": [
+            {
+              "Button": {
+                "label": "A",
+                "keypath": "slot",
+                "modifiers": {
+                  "scrollID": "slot-0700"
+                }
+              }
+            },
+            {
+              "VStack": {
+                "elements": [
+                  {
+                    "Button": {
+                      "label": "B",
+                      "keypath": "slot",
+                      "modifiers": {
+                        "scrollID": "slot-0700"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "values": {
+        "day.anchor": "slot-0700"
+      },
+      "expect": {
+        "target": {
+          "path": [
+            0
+          ]
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "liste-rad-fra-scrollIDKeypath",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "List": {
+          "keypath": "day.slots",
+          "scrollTargetKeypath": "day.anchor"
+        }
+      },
+      "rows": [
+        {
+          "slot": "0600"
+        },
+        {
+          "slot": "0700"
+        },
+        {
+          "slot": "0800"
+        }
+      ],
+      "rowModifiers": {
+        "scrollIDKeypath": "slot"
+      },
+      "values": {
+        "day.anchor": "0700"
+      },
+      "expect": {
+        "target": {
+          "row": 1
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "liste-fast-scrollID-paa-rad-gir-foerste",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "List": {
+          "keypath": "day.slots",
+          "scrollTargetKeypath": "day.anchor"
+        }
+      },
+      "rows": [
+        {
+          "slot": "0600"
+        },
+        {
+          "slot": "0700"
+        }
+      ],
+      "rowModifiers": {
+        "scrollID": "rad"
+      },
+      "values": {
+        "day.anchor": "rad"
+      },
+      "expect": {
+        "target": {
+          "row": 0
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "keypath-vinner-over-fast",
+      "kind": "scrollTarget",
+      "skeleton": {
+        "List": {
+          "keypath": "day.slots",
+          "scrollTargetKeypath": "day.anchor"
+        }
+      },
+      "rows": [
+        {
+          "slot": "0600"
+        },
+        {
+          "slot": "0700"
+        }
+      ],
+      "rowModifiers": {
+        "scrollID": "rad",
+        "scrollIDKeypath": "slot"
+      },
+      "values": {
+        "day.anchor": "0700"
+      },
+      "expect": {
+        "target": {
+          "row": 1
+        },
+        "diagnostics": []
+      }
+    }
+  ]
+}

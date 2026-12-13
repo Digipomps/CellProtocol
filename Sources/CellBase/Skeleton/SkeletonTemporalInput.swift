@@ -257,6 +257,15 @@ public enum SkeletonTemporalValidationError: Error, Equatable, Sendable {
     }
 }
 
+/// Why a read of a keypath failed (skeleton-spec 1.2, 2.4a): the read was refused,
+/// got no answer, or the connection was closed. Whatever the cause, a failed read is
+/// *not loaded*: never empty, and never grounds for clearing (`sourceNotLoaded`).
+public enum SkeletonSourceReadError: String, Equatable, CaseIterable {
+    case denied
+    case timeout
+    case closed
+}
+
 /// What the renderer shows for the value read from `keypath`.
 public enum SkeletonTemporalSourceState: Equatable {
     /// No value has been read yet (missing key or not loaded). Not the same as empty.
@@ -452,6 +461,13 @@ public struct SkeletonTemporalRuleSet: Equatable {
 
     /// `source == nil` means not loaded / missing key. Bounds that are not loaded yet are
     /// not checked here; the value is checked against the bounds that are known.
+    /// skeleton-spec 1.2, 2.4a: a failed read is not loaded, also when the runtime still
+    /// holds a value from an earlier read. That value is not shown as current.
+    public func sourceState(_ source: ValueType?, readError: SkeletonSourceReadError?, context: SkeletonTemporalContext = SkeletonTemporalContext()) -> SkeletonTemporalSourceState {
+        if readError != nil { return .notLoaded }
+        return sourceState(source, context: context)
+    }
+
     public func sourceState(_ source: ValueType?, context: SkeletonTemporalContext = SkeletonTemporalContext()) -> SkeletonTemporalSourceState {
         guard let source else { return .notLoaded }
         guard case .string(let text) = source else {
@@ -586,6 +602,10 @@ public struct SkeletonTimeInput: Codable, Identifiable {
     public func sourceState(_ source: ValueType?, context: SkeletonTemporalContext = SkeletonTemporalContext()) -> SkeletonTemporalSourceState {
         rules.sourceState(source, context: context)
     }
+
+    public func sourceState(_ source: ValueType?, readError: SkeletonSourceReadError?, context: SkeletonTemporalContext = SkeletonTemporalContext()) -> SkeletonTemporalSourceState {
+        rules.sourceState(source, readError: readError, context: context)
+    }
 }
 
 // MARK: - DateInput
@@ -686,6 +706,10 @@ public struct SkeletonDateInput: Codable, Identifiable {
 
     public func sourceState(_ source: ValueType?, context: SkeletonTemporalContext = SkeletonTemporalContext()) -> SkeletonTemporalSourceState {
         rules.sourceState(source, context: context)
+    }
+
+    public func sourceState(_ source: ValueType?, readError: SkeletonSourceReadError?, context: SkeletonTemporalContext = SkeletonTemporalContext()) -> SkeletonTemporalSourceState {
+        rules.sourceState(source, readError: readError, context: context)
     }
 }
 

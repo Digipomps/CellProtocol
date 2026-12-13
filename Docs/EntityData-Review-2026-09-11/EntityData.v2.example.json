@@ -308,5 +308,18 @@
     ],
     "entities": [],
     "states": []
+  },
+  "conference": {
+    "70000000-0000-4000-8000-000000000001": {
+      "role": "participant",
+      "agendaChoices": [
+        "70000000-0000-4000-8000-000000000002"
+      ],
+      "matchConsent": {},
+      "proofRefs": [],
+      "entityRepresentationRefs": [
+        "60000000-0000-4000-8000-000000000002"
+      ]
+    }
   }
 }

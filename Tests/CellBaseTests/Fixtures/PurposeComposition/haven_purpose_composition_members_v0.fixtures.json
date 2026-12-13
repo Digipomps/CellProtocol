@@ -1,0 +1,940 @@
+{
+  "schemaRef": "haven_purpose_composition_v0.schema.json",
+  "description": "Felles prøvetilfeller for composition.members (Book 36 §3.7). Leses av purpose_composition.py og av PurposeCompositionDeclaration i CellBase. leafStates gir siste måling per løvformål; expected er samlingens tilstand. Formål uten oppføring har ingen måling.",
+  "cases": [
+    {
+      "name": "allOf over deler i to grener, alle grønne",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.work.plan": "green",
+        "purpose://fixture.home.pay": "green",
+        "purpose://fixture.work.build": "red",
+        "purpose://fixture.home.call": "red"
+      },
+      "expected": "green"
+    },
+    {
+      "name": "allOf over deler, én rød",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.work.plan": "green",
+        "purpose://fixture.home.pay": "red"
+      },
+      "expected": "red"
+    },
+    {
+      "name": "allOf over deler, én uten måling",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.work.plan": "green"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "anyOf min 2 av 3 deler",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "anyOf",
+            "min": 2,
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay",
+              "purpose://fixture.home.call"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.work.plan": "green",
+        "purpose://fixture.home.pay": "red",
+        "purpose://fixture.home.call": "green"
+      },
+      "expected": "green"
+    },
+    {
+      "name": "anyOf min 2 av 3 deler, bare én grønn",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "anyOf",
+            "min": 2,
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay",
+              "purpose://fixture.home.call"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.work.plan": "green",
+        "purpose://fixture.home.pay": "red",
+        "purpose://fixture.home.call": "red"
+      },
+      "expected": "red"
+    },
+    {
+      "name": "anyOf uten min er én av",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "anyOf",
+            "members": [
+              "purpose://fixture.work.build",
+              "purpose://fixture.home.call"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.work.build": "red",
+        "purpose://fixture.home.call": "green"
+      },
+      "expected": "green"
+    },
+    {
+      "name": "del som selv er en samling",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.work",
+              "purpose://fixture.home.pay"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.work.plan": "green",
+        "purpose://fixture.work.build": "green",
+        "purpose://fixture.home.pay": "green"
+      },
+      "expected": "green"
+    },
+    {
+      "name": "sequence kan ikke ha members",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "sequence",
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "firstOf kan ikke ha members",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "firstOf",
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "members og egne barn samtidig",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay"
+            ]
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.combo.own",
+          "parentRef": "purpose://fixture.combo"
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "ukjent del",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.missing"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "samme del to ganger",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.work.plan"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "tom liste",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": []
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "seg selv som del",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.combo",
+              "purpose://fixture.work.plan"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "min større enn antall deler",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "anyOf",
+            "min": 3,
+            "members": [
+              "purpose://fixture.work.plan",
+              "purpose://fixture.home.pay"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "sirkel gjennom to samlinger",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.work.plan",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.work.build",
+          "parentRef": "purpose://fixture.work"
+        },
+        {
+          "purposeRef": "purpose://fixture.home",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.home.pay",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.home.call",
+          "parentRef": "purpose://fixture.home"
+        },
+        {
+          "purposeRef": "purpose://fixture.combo",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.other"
+            ]
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.other",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.combo"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.combo",
+      "valid": false
+    }
+  ]
+}

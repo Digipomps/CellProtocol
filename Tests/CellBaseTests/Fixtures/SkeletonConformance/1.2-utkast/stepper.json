@@ -1,0 +1,412 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.2-utkast",
+  "section": "Stepper (11)",
+  "description": "Nytt element. Regning i desimal. payloadText er kortest JSON-skrivemåte og sammenlignes som tekst, ikke med toleranse.",
+  "cases": [
+    {
+      "name": "desimal-uten-drift",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 1,
+          "step": 0.1
+        }
+      },
+      "source": 0.2,
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "0.3"
+      }
+    },
+    {
+      "name": "desimal-ned-uten-drift",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 1,
+          "step": 0.1
+        }
+      },
+      "source": 0.3,
+      "direction": "down",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "0.2"
+      }
+    },
+    {
+      "name": "kortest-form-uten-desimaler",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 1,
+          "step": 0.1
+        }
+      },
+      "source": 0.9,
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "1"
+      }
+    },
+    {
+      "name": "ved-grensen-sendes-ikke",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 10,
+          "step": 5
+        }
+      },
+      "source": 10,
+      "direction": "up",
+      "expect": {
+        "accepted": false,
+        "reason": "atBound"
+      }
+    },
+    {
+      "name": "ved-grensen-ned-gaar",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 10,
+          "step": 5
+        }
+      },
+      "source": 10,
+      "direction": "down",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "5"
+      }
+    },
+    {
+      "name": "tom-gir-min",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 5,
+          "max": 100,
+          "step": 5
+        }
+      },
+      "source": null,
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "5"
+      }
+    },
+    {
+      "name": "tom-uten-min-gir-null",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "max": 100,
+          "step": 5
+        }
+      },
+      "source": null,
+      "direction": "down",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "0"
+      }
+    },
+    {
+      "name": "tom-uten-min-klemmes-til-max",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "max": -10,
+          "step": 5
+        }
+      },
+      "source": null,
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "-10"
+      }
+    },
+    {
+      "name": "utenfor-rutenett-opp",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 1,
+          "step": 0.1
+        }
+      },
+      "source": 0.25,
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "0.3"
+      }
+    },
+    {
+      "name": "utenfor-rutenett-ned",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 1,
+          "step": 0.1
+        }
+      },
+      "source": 0.25,
+      "direction": "down",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "0.2"
+      }
+    },
+    {
+      "name": "over-max-ned-klemmes",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 1,
+          "step": 0.1
+        }
+      },
+      "source": 5,
+      "direction": "down",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "1"
+      }
+    },
+    {
+      "name": "under-min-opp-klemmes",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 1,
+          "step": 0.1
+        }
+      },
+      "source": -3,
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "0"
+      }
+    },
+    {
+      "name": "uten-min-negativt",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "step": 5
+        }
+      },
+      "source": -10,
+      "direction": "down",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "-15"
+      }
+    },
+    {
+      "name": "rutenett-fra-min",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 1,
+          "step": 5
+        }
+      },
+      "source": 6,
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "11"
+      }
+    },
+    {
+      "name": "kilde-ikke-lastet-sendes-ikke",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 0,
+          "max": 10,
+          "step": 1
+        }
+      },
+      "direction": "up",
+      "expect": {
+        "accepted": false,
+        "reason": "notLoaded"
+      }
+    },
+    {
+      "name": "kilde-ikke-tall-gir-start",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 2,
+          "max": 10,
+          "step": 1
+        }
+      },
+      "source": "5",
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.changed",
+        "payloadText": "2"
+      }
+    },
+    {
+      "name": "uten-actionKeypath-til-keypath",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "step": 5
+        }
+      },
+      "source": 5,
+      "direction": "up",
+      "expect": {
+        "accepted": true,
+        "target": "draft.duration",
+        "payloadText": "10"
+      }
+    },
+    {
+      "name": "step-null-er-konfigurasjonsfeil",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "step": 0
+        }
+      },
+      "source": 1,
+      "direction": "up",
+      "expect": {
+        "accepted": false,
+        "reason": "configuration",
+        "configurationErrors": [
+          "invalidStep"
+        ]
+      }
+    },
+    {
+      "name": "min-over-max-er-konfigurasjonsfeil",
+      "kind": "stepperTap",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "min": 5,
+          "max": 1
+        }
+      },
+      "source": 1,
+      "direction": "up",
+      "expect": {
+        "accepted": false,
+        "reason": "configuration",
+        "configurationErrors": [
+          "minGreaterThanMax"
+        ]
+      }
+    },
+    {
+      "name": "step-som-streng-er-unsupported",
+      "kind": "decode",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration",
+          "actionKeypath": "draft.changed",
+          "step": "5"
+        }
+      },
+      "expect": {
+        "element": "Unsupported",
+        "elementType": "Stepper"
+      }
+    },
+    {
+      "name": "decode-standard",
+      "kind": "decode",
+      "skeleton": {
+        "Stepper": {
+          "keypath": "draft.duration"
+        }
+      },
+      "expect": {
+        "element": "Stepper",
+        "fields": {
+          "step": 1,
+          "min": null,
+          "max": null,
+          "confirmTarget": "draft.duration"
+        },
+        "configurationErrors": []
+      }
+    }
+  ]
+}

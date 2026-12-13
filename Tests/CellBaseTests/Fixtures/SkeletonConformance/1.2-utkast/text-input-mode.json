@@ -1,0 +1,109 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.2-utkast",
+  "section": "inputMode på TextField og TextArea (12)",
+  "description": "Tastaturhint. Ukjent verdi eller feil JSON-type gir text (1.4a). Ingen validering.",
+  "cases": [
+    {
+      "name": "standard-er-text",
+      "kind": "decode",
+      "skeleton": {
+        "TextField": {
+          "targetKeypath": "draft.amount",
+          "placeholder": "Mengde"
+        }
+      },
+      "expect": {
+        "element": "TextField",
+        "fields": {
+          "inputMode": "text"
+        }
+      }
+    },
+    {
+      "name": "desimal",
+      "kind": "decode",
+      "skeleton": {
+        "TextField": {
+          "targetKeypath": "draft.amount",
+          "placeholder": "Mengde",
+          "inputMode": "decimal"
+        }
+      },
+      "expect": {
+        "element": "TextField",
+        "fields": {
+          "inputMode": "decimal"
+        }
+      }
+    },
+    {
+      "name": "alle-kjente",
+      "kind": "decode",
+      "skeleton": {
+        "TextField": {
+          "targetKeypath": "draft.amount",
+          "placeholder": "Mengde",
+          "inputMode": "email"
+        }
+      },
+      "expect": {
+        "element": "TextField",
+        "fields": {
+          "inputMode": "email"
+        }
+      }
+    },
+    {
+      "name": "ukjent-verdi-er-text",
+      "kind": "decode",
+      "skeleton": {
+        "TextField": {
+          "targetKeypath": "draft.amount",
+          "placeholder": "Mengde",
+          "inputMode": "wheel"
+        }
+      },
+      "expect": {
+        "element": "TextField",
+        "fields": {
+          "inputMode": "text"
+        }
+      }
+    },
+    {
+      "name": "feil-type-er-text-ikke-unsupported",
+      "kind": "decode",
+      "skeleton": {
+        "TextField": {
+          "targetKeypath": "draft.amount",
+          "placeholder": "Mengde",
+          "inputMode": 5
+        }
+      },
+      "expect": {
+        "element": "TextField",
+        "fields": {
+          "inputMode": "text"
+        }
+      }
+    },
+    {
+      "name": "textarea-har-feltet",
+      "kind": "decode",
+      "skeleton": {
+        "TextArea": {
+          "targetKeypath": "draft.amount",
+          "placeholder": "Mengde",
+          "inputMode": "numeric"
+        }
+      },
+      "expect": {
+        "element": "TextArea",
+        "fields": {
+          "inputMode": "numeric"
+        }
+      }
+    }
+  ]
+}

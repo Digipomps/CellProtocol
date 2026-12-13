@@ -124,3 +124,21 @@ final class PurposeRefNotationDataTests: XCTestCase {
         }
     }
 }
+
+final class PurposeRefAcceptedAsWrittenTests: XCTestCase {
+    func testTheNotationsFormAndTheExactLegacyFormAreAcceptedAsWritten() {
+        for ref in ["purpose://exchange.buy", "purpose://root", "purpose://prompt.unknown", "purpose://candidate.game-workshop.root"] {
+            XCTAssertTrue(PurposeRefNotation.isAcceptedAsWritten(ref), ref)
+        }
+        XCTAssertEqual(PurposeRefNotation.canonicalForNewData("purpose://candidate.game-workshop.root"), "purpose://game-workshop.root")
+        XCTAssertEqual(PurposeRefNotation.canonicalForNewData("purpose://exchange.buy"), "purpose://exchange.buy")
+    }
+
+    func testWhatPrefixChecksLetThroughIsRefused() {
+        for ref in ["purpose://access.audit/x", "purpose://a_b", "purpose://Bad", "purpose://a..b", "purpose://unknown",
+                    "purpose://candidate.", "purpose://candidate.Bad", " purpose://exchange.buy", "purpose://exchange.buy.", "purpose://"] {
+            XCTAssertFalse(PurposeRefNotation.isAcceptedAsWritten(ref), ref)
+            XCTAssertNil(PurposeRefNotation.canonicalForNewData(ref), ref)
+        }
+    }
+}
