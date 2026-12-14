@@ -808,6 +808,8 @@ public struct SkeletonView: View {
     @Environment(\.skeletonNativeDragContext) private var inheritedDrag
     @Environment(\.skeletonNativeElementID) private var elementPath
     @Environment(\.skeletonAudioQueuePlayer) private var audioQueuePlayer
+    @Environment(\.skeletonEditorDecorator) private var editorDecorator
+    @Environment(\.skeletonEditorPath) private var editorPath
 
     private var dataContext: SkeletonRenderDataContext {
         if let explicitData { return explicitData }
@@ -840,6 +842,14 @@ public struct SkeletonView: View {
     /// D: an element-wide link (`modifiers.linkURL`/`linkURLKeypath`) makes the
     /// whole rendered element open the link, under the same rules as link buttons.
     private func render(_ element: SkeletonElement) -> AnyView {
+        // HD-0688: in edit mode every element the renderer draws is handed to the host
+        // editor with its structural path, so nested elements (List rows, Tabs panels)
+        // can be selected exactly as on web.
+        guard let editorDecorator, let editorPath else { return renderLinked(element) }
+        return editorDecorator.decorate(editorPath, element, renderLinked(element))
+    }
+
+    private func renderLinked(_ element: SkeletonElement) -> AnyView {
         let rendered = renderUnlinked(element)
         let item = dataContext.item ?? userInfoValue
         guard let raw = SkeletonDataBinding.linkURL(element.nativeModifiers, item: item) else {
@@ -918,16 +928,18 @@ public struct SkeletonView: View {
                 spacing: variant?.spacing ?? v.spacing ?? 10,
                 horizontal: SkeletonNativeLayout.horizontalAlignment(modifiers.hAlignment),
                 vertical: SkeletonNativeLayout.verticalAlignment(modifiers.vAlignment), rtl: layoutDirection == .rightToLeft) {
-                    children(restElements, modifiers: modifiers)
+                    children(restElements, modifiers: modifiers, indices: editorIndices(withoutNavigationBar: v.elements))
                 }.frame(maxWidth: .infinity, alignment: .leading).applySkeletonModifiers(modifiers))
             guard let navigationBar else { return stack }
             return AnyView(stack.safeAreaInset(edge: .bottom, spacing: 0) { renderNavigationBar(navigationBar) })
         case .Tree(let tree):
             return AnyView(CellTreeView(tree: tree, data: dataContext)
+                .environment(\.skeletonEditorPath, nil)
                 .environment(\.skeletonLayoutContext, SkeletonNativeLayout.children(layoutContext, modifiers: modifiers))
                 .applySkeletonModifiers(modifiers))
         case .ComponentSurface(let surface):
             return AnyView(CellComponentSurfaceView(surface: surface, data: dataContext)
+                .environment(\.skeletonEditorPath, nil)
                 .environment(\.skeletonLayoutContext, SkeletonNativeLayout.children(layoutContext, modifiers: modifiers))
                 .applySkeletonModifiers(modifiers))
         case .List(let skeletonList):
@@ -941,6 +953,7 @@ public struct SkeletonView: View {
             return AnyView(
                 CellReferenceView(skeletonReference: skeletonCellReference, userInfoValue: userInfoValue)
                     .environmentObject(viewModel)
+                    .environment(\.skeletonEditorPath, nil)
                     .applyIf(skeletonCellReference.scaledToFit) { view in
                         view.scaledToFit()
                     }
@@ -956,6 +969,7 @@ public struct SkeletonView: View {
                             Text(":")
                             if let child = o.elements[key] {
                                 childView(child, modifiers: modifiers)
+                                    .environment(\.skeletonEditorPath, nil)
                             } else {
                                 Text("nil")
                             }
@@ -993,7 +1007,7 @@ public struct SkeletonView: View {
                 scrollContent = AnyView(
                     ScrollView(.horizontal) {
                         HStack {
-                            children(restElements, modifiers: modifiers)
+                            children(restElements, modifiers: modifiers, indices: editorIndices(withoutNavigationBar: sc.elements))
                         }.background(SkeletonScrollState())
                     }
                     .applySkeletonKeyboardDismissBehavior()
@@ -1003,7 +1017,7 @@ public struct SkeletonView: View {
                 scrollContent = AnyView(
                     ScrollView(.vertical) {
                         VStack {
-                            children(restElements, modifiers: modifiers)
+                            children(restElements, modifiers: modifiers, indices: editorIndices(withoutNavigationBar: sc.elements))
                         }.background(SkeletonScrollState())
                     }
                     .applySkeletonKeyboardDismissBehavior()
@@ -1019,9 +1033,9 @@ public struct SkeletonView: View {
         case .Section(let sec):
             return AnyView(
                 VStack(alignment: .leading, spacing: 10) {
-                    if let header = sec.header { childView(header, modifiers: modifiers) }
+                    if let header = sec.header { childView(header, modifiers: modifiers).environment(\.skeletonEditorPath, nil) }
                     children(sec.content, modifiers: modifiers)
-                    if let footer = sec.footer { childView(footer, modifiers: modifiers) }
+                    if let footer = sec.footer { childView(footer, modifiers: modifiers).environment(\.skeletonEditorPath, nil) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .applySkeletonModifiers(sec.modifiers, userInfoValue: userInfoValue)
@@ -1130,10 +1144,24 @@ public struct SkeletonView: View {
             .environment(\.skeletonLayoutContext, SkeletonNativeLayout.children(layoutContext, modifiers: modifiers))
     }
 
-    private func children(_ elements: [SkeletonElement], modifiers: SkeletonModifiers) -> some View {
+    private func children(_ elements: [SkeletonElement], modifiers: SkeletonModifiers, indices: [Int]? = nil) -> some View {
         ForEach(SkeletonNativeChild.children(elements)) { child in
             childView(child.element, modifiers: modifiers)
                 .environment(\.skeletonNativeElementID, elementPath + "/" + child.id)
+                .environment(\.skeletonEditorPath, editorPath.skeletonEditorChild(indices?[child.index] ?? child.index))
+        }
+    }
+
+    /// Original child indices once the first NavigationBar is lifted out of a stack, so
+    /// editor paths keep pointing at the element in the skeleton (HD-0688).
+    private func editorIndices(withoutNavigationBar elements: SkeletonElementList) -> [Int] {
+        var skippedBar = false
+        return elements.indices.filter { index in
+            if case .NavigationBar = elements[index], skippedBar == false {
+                skippedBar = true
+                return false
+            }
+            return true
         }
     }
 
@@ -3203,6 +3231,7 @@ private struct CellTabsView: View {
     @Environment(\.skeletonNativeActionScope) private var actionScope
     @Environment(\.skeletonNativeActionHandler) private var actionHandler
     @Environment(\.skeletonRenderData) private var renderData
+    @Environment(\.skeletonEditorPath) private var editorPath
     @EnvironmentObject var viewModel: PortholeViewModel
 
     private var rows: ValueTypeList {
@@ -3251,10 +3280,12 @@ private struct CellTabsView: View {
             }
 
             if let panel = skeletonTabs.panels.first(where: { $0.id == resolvedActiveTabID }) {
+                let editorOffset = skeletonTabs.panels.prefix { $0.id != panel.id }.reduce(0) { $0 + $1.content.count }
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(SkeletonNativeChild.children(panel.content)) { child in
                         SkeletonView(element: child.element, userInfoValue: userInfoValue, renderData: renderData)
                             .environmentObject(viewModel)
+                            .environment(\.skeletonEditorPath, editorPath.skeletonEditorChild(editorOffset + child.index))
                     }
                 }
                 .applySkeletonModifiers(panel.modifiers, userInfoValue: userInfoValue)
