@@ -35,6 +35,8 @@ struct CellListView: View {
     @Environment(\.skeletonRenderData) private var renderData
     @Environment(\.skeletonNativeActionScope) private var actionScope
     @Environment(\.skeletonNativeActionHandler) private var actionHandler
+    @Environment(\.skeletonEditorDecorator) private var editorDecorator
+    @Environment(\.skeletonEditorPath) private var editorPath
     @EnvironmentObject var viewModel: PortholeViewModel
 
     init(skeletonList: SkeletonList, userInfoValue: ValueType? = nil) {
@@ -398,7 +400,11 @@ struct CellListView: View {
             rowContent(for: row)
                 .frame(maxWidth: wrapsRows ? nil : .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture { Task { await handleSelectionTap(at: index) } }
+                .onTapGesture {
+                    // HD-0688: in edit mode a tap selects in the editor, it does not send selection.
+                    guard editorDecorator == nil else { return }
+                    Task { await handleSelectionTap(at: index) }
+                }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("skeleton-list-row:" + tree.identity)
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
@@ -416,6 +422,8 @@ struct CellListView: View {
                 renderData: dataContext.row(row.selectionValue)
             )
                 .environmentObject(viewModel)
+                // HD-0688: every row draws the template, which is child 0 of the List (as on web).
+                .environment(\.skeletonEditorPath, editorPath.skeletonEditorChild(SkeletonEditorPaths.listTemplateIndex))
         } else {
             VTVF.view(for: row.displayValue)
         }
