@@ -195,16 +195,20 @@ Ingenting er implementert i Swift.
 
 `chat-mention`, `mention.observed` og `sourceChronicleRef` fra 11.12 (implementert i Swift) er nå et byggesteg; de falt ut av skjemaene da PR 141 bygde dem på nytt. Valgte sesjoner ligger i `conference.<entity-uuid>.agenda.choices`. Se [beslutningen](BESLUTNING-AGENDA-OG-OMTALER-2026-12-15.md), som også dokumenterer at PR 141 ble merget uten gjennomgang.
 
+## Vektet entitetsreferanse — 15.12
+
+Vekten på en relasjon kommer fra `Weighted` (`Sources/CellBase/PurposeAndInterest`). `relations.records.<rel>.subject.entityRef` er en `Weighted` i referanseform, `{ "weight": …, "reference": "<entity-uuid>" }`. Innebygd `value` og den rene uuid-strengen avvises. Se [beslutningen](BESLUTNING-VEKTET-ENTITETSREFERANSE-2026-12-15.md). Besluttet, ikke implementert i Swift.
+
 ## Reproduksjon og kontroll
 
 Fra denne mappen, med [requirements-target.txt](requirements-target.txt) installert:
 
 ```sh
-python -B -O apply_decisions_2026_12_15_mentions_agenda.py
-python -B -O validate_decisions_2026_12_15_mentions_agenda.py
+python -B -O apply_decisions_2026_12_15_weighted_entity_ref.py
+python -B -O validate_decisions_2026_12_15_weighted_entity_ref.py
 ```
 
-Hele kjeden 16.09 → 22.09 → 23.09 → undergrupper → skills som formål → entitetsregister → konferanse → omtaler og agenda bygges i minnet før noe
+Hele kjeden 16.09 → 22.09 → 23.09 → undergrupper → skills som formål → entitetsregister → konferanse → omtaler og agenda → vektet entitetsreferanse bygges i minnet før noe
 skrives. Manglende mål, uventet inngangsform og gjentatt anvendelse gir feil,
 også med `python -O`. Ny bygging fra runtime-grunnlaget gir identiske byte.
 Ikke kjør et tidligere byggesteg alene mot gjeldende filer; det skriver en
@@ -215,12 +219,13 @@ I dette miljøet brukes den eksisterende lokale Ajv-banen eksplisitt:
 ```sh
 export ENTITYDATA_AJV_MODULE=/usr/local/lib/node_modules/@nestjs/cli/node_modules/ajv
 export ENTITYDATA_AJV_FORMATS_MODULE=/usr/local/lib/node_modules/@nestjs/cli/node_modules/ajv-formats
-python3 -B -O apply_decisions_2026_12_15_mentions_agenda.py
-python3 -B -O validate_decisions_2026_12_15_mentions_agenda.py
+python3 -B -O apply_decisions_2026_12_15_weighted_entity_ref.py
+python3 -B -O validate_decisions_2026_12_15_weighted_entity_ref.py
 ```
 
 Begge validatorbaner kontrollerer formater. Se faktisk motor, positive/negative
-kontroller og filsummer i [TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json](TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json)
+kontroller og filsummer i [TARGET-VALIDATION-2026-12-15-WEIGHTED-ENTITY-REF.json](TARGET-VALIDATION-2026-12-15-WEIGHTED-ENTITY-REF.json)
+(omtaler og agenda: [TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json](TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json))
 (21.11: [TARGET-VALIDATION-2026-11-21-CONFERENCE.json](TARGET-VALIDATION-2026-11-21-CONFERENCE.json))
 (25.09: [TARGET-VALIDATION-2026-09-25-SKILLS.json](TARGET-VALIDATION-2026-09-25-SKILLS.json))
 og [jobbrapporten](../../../CellProtocolDocuments/Deliverables/SKILLS_SOM_FORMAAL_2026-09-25.md).

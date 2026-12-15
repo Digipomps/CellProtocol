@@ -1420,7 +1420,7 @@
     "identity.person": "person",
     "identity.proofs": "proofs"
   },
-  "$comment": "Bygges av apply_decisions_2026_12_15_mentions_agenda.py etter 16.09-, 22.09-, 23.09-, undergruppe-, skill-, entitetsregister- og konferanse-stegene. Runtime-grunnlaget er urørt.",
+  "$comment": "Bygges av apply_decisions_2026_12_15_weighted_entity_ref.py etter 16.09-, 22.09-, 23.09-, undergruppe-, skill-, entitetsregister-, konferanse- og omtale/agenda-stegene. Runtime-grunnlaget er urørt.",
   "x-haven": {
     "status": "decision-target-draft",
     "asOf": "2026-12-15",
@@ -1453,7 +1453,7 @@
       "conference.cells": "Besluttet 21.11.2026: cells[] flyttes til konferansens egen surfaces. Deltakerposten har ikke cells[].",
       "conference.matchConsent": "Besluttet 21.11.2026: ja, hos deltakeren. Innholdet i objektet fastsettes i fase 5.",
       "agreements.membershipProofCondition": "Besluttet 21.11.2026: ja, og konferansen utsteder deltakerbeviset. Betingelsen hører til Agreement-laget og uttrykkes ikke i dette skjemaet. Bevisets supports-innhold er ikke fastsatt.",
-      "relations.records.perspectiveEdges": "Relasjonsspesifikke kanter og vekter når entityRepresentation ligger i entities. Ingen kontrakt er skrevet.",
+      "relations.records.perspectiveEdges": "Besluttet 15.12.2026: vekten kommer fra Weighted. subject.entityRef er en Weighted med weight og reference til entities.<uuid>, uten innebygd value. Fortsatt åpent: at Weight.reference i Swift slås opp på entitets-uuid er ikke kontraktfestet (i dag nodens reference i Perspective), rollen til subject.perspectiveRef er ikke beskrevet, og vektens verdiområde er ikke fastsatt.",
       "entities.storageContract": "Replikaer på iPhone, iPad, Mac og sky; valg av replika, synk og konflikt. Ikke skrevet.",
       "conference.legacySliceFields": "Posten beholder de tolv eldre feltene (agenda, availability, consentRecords, defaultPublicProfileId, profile, publicProfiles, purposeSnapshot, recommendationPreferences, registration, scheduling, updatedAt, visibilityPolicies) fra 18.11 ved siden av feltene fra 21.11. Overlappet mellom agenda og agendaChoices er løst 15.12.2026: valgte sesjoner ligger i agenda.choices. Migrering av eksisterende data og celler er ikke avklart; ConferenceAgendaCell lagrer i dag savedSessionIDs.",
       "conference.proofRefForm": "Skjemaet ellers bruker bevis-uuid; konferansekontraktens testdata bruker stien proofs.credentials.<id>. Begge godtas til én form er valgt."
@@ -2494,10 +2494,7 @@
           ]
         },
         "entityRef": {
-          "type": "string",
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-          "maxLength": 36,
-          "description": "Påkrevd entitets-uuid i entities, lagret bare fra relasjon til entitet. Motsatt retning bygges ved dekoding, i minnet. Besluttet 18.11.2026, ikke implementert i Swift."
+          "$ref": "#/$defs/WeightedEntityReference"
         },
         "perspectiveRef": {
           "anyOf": [
@@ -2529,7 +2526,7 @@
         "source": "CellProtocol/Sources/CellBase/PersistingCells/EntityRelationRecordV1.swift",
         "validationBoundary": "Codable structure plus selected constraints; runtime validation is still required."
       },
-      "description": "entityRef er den persisterte kanten til entiteten. Øvrige felt er beholdt som mulige avledede sammendrag, til vurdering; ingen separat autoritativ kontaktprofil."
+      "description": "entityRef er den persisterte, vektede kanten (Weighted) til entiteten. Øvrige felt er beholdt som mulige avledede sammendrag, til vurdering; ingen separat autoritativ kontaktprofil."
     },
     "EntityRelationRecord": {
       "type": "object",
@@ -2642,7 +2639,7 @@
           }
         }
       ],
-      "description": "Metadata rundt kontaktens EntityRepresentation. Interest/Purpose bæres av grafen; kontaktkanaler ligger i person.contact.endpoints; bevis indekseres under proofs. Formålsoppfyllelse må måles, og er ikke bevist av kantvekten alene. Blokkering, invitasjoner og kilde/proveniens krever en bevart, eksplisitt kontrakt før migrering. Relasjonsposten bærer ikke entityRepresentation; den ligger i entities.<entityRef>. Relasjonsspesifikke kanter og vekter er en åpen kontrakt. Besluttet 18.11.2026, ikke implementert i Swift."
+      "description": "Metadata rundt kontaktens EntityRepresentation. Interest/Purpose bæres av grafen; kontaktkanaler ligger i person.contact.endpoints; bevis indekseres under proofs. Formålsoppfyllelse må måles, og er ikke bevist av kantvekten alene. Blokkering, invitasjoner og kilde/proveniens krever en bevart, eksplisitt kontrakt før migrering. Relasjonsposten bærer ikke entityRepresentation; den ligger i entities.<entityRef>. Relasjonens vekt ligger på kanten subject.entityRef, som er en Weighted (vekt og referanse). Besluttet 15.12.2026. Besluttet 18.11.2026, ikke implementert i Swift."
     },
     "EntityRelationInteractionEvent": {
       "type": "object",
@@ -4994,6 +4991,32 @@
       },
       "items": {
         "$ref": "#/$defs/WithoutEmbeddedRepresentation"
+      }
+    },
+    "WeightedEntityReference": {
+      "type": "object",
+      "title": "Weighted entity reference",
+      "description": "Weight<EntityRepresentation> i referanseform: weight og reference til en entitet i entities. Samme kant som WeightOfEntityRepresentation, men uten innebygd value, fordi ingen EntityRepresentation ligger under en relasjon. Lagres bare fra relasjon til entitet; motsatt retning bygges ved dekoding, i minnet. Vekt er ikke en sannsynlighet eller et Grant. Besluttet 15.12.2026, ikke implementert i Swift.",
+      "properties": {
+        "weight": {
+          "type": "number"
+        },
+        "reference": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "maxLength": 36,
+          "description": "Entitets-uuid i entities."
+        },
+        "value": false
+      },
+      "required": [
+        "weight",
+        "reference"
+      ],
+      "additionalProperties": true,
+      "x-haven": {
+        "status": "decided-target",
+        "source": "CellProtocol/Sources/CellBase/PurposeAndInterest/Weight.swift"
       }
     }
   },

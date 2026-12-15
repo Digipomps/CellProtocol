@@ -7,7 +7,7 @@
   "example": "EntityData.v2.example.json",
   "documentation": "V2-BESLUTTET-FORM.md",
   "decisions": "review-decisions-2026-09-16.json",
-  "latestDecisions": "BESLUTNING-AGENDA-OG-OMTALER-2026-12-15.md",
+  "latestDecisions": "BESLUTNING-VEKTET-ENTITETSREFERANSE-2026-12-15.md",
   "buildSteps": [
     "apply_decisions_2026_09_16.py",
     "apply_decisions_2026_09_22.py",
@@ -16,10 +16,11 @@
     "apply_decisions_2026_09_25_skills.py",
     "apply_decisions_2026_11_18_entity_register.py",
     "apply_decisions_2026_11_21_conference.py",
-    "apply_decisions_2026_12_15_mentions_agenda.py"
+    "apply_decisions_2026_12_15_mentions_agenda.py",
+    "apply_decisions_2026_12_15_weighted_entity_ref.py"
   ],
-  "buildCommand": "python -B apply_decisions_2026_12_15_mentions_agenda.py",
-  "validationCommand": "python -B validate_decisions_2026_12_15_mentions_agenda.py",
+  "buildCommand": "python -B apply_decisions_2026_12_15_weighted_entity_ref.py",
+  "validationCommand": "python -B validate_decisions_2026_12_15_weighted_entity_ref.py",
   "runtimeBaseline": "EntityData.review.schema.json",
   "runtimeUpdated": false,
   "dataMigrated": false,
