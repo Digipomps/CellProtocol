@@ -1,6 +1,6 @@
 # EntityData – gjennomgang med Vegar
 
-**Gjeldende målmodell, med beslutningene til og med 21. november:** [EntityData.v2.schema.json](EntityData.v2.schema.json) er oppdatert i samme fil etter [22.09-beslutningene og bevisavklaringen 23.09](BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md#løst-23092026-følg-entityrepresentation-mønsteret). Start med [målmodellens forklaring](V2-BESLUTTET-FORM.md) og [current-review.json](current-review.json). Bevispostenes nye `supports` og avledede oppslag er målkrav, ikke implementert i Swift. Teksten nedenfor og `EntityData.review.schema.json` er det urørte runtime-grunnlaget fra 11. september.
+**Gjeldende målmodell, med beslutningene til og med 15. desember:** [EntityData.v2.schema.json](EntityData.v2.schema.json) er oppdatert i samme fil etter [22.09-beslutningene og bevisavklaringen 23.09](BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md#løst-23092026-følg-entityrepresentation-mønsteret). Start med [målmodellens forklaring](V2-BESLUTTET-FORM.md) og [current-review.json](current-review.json). Bevispostenes nye `supports` og avledede oppslag er målkrav, ikke implementert i Swift. Teksten nedenfor og `EntityData.review.schema.json` er det urørte runtime-grunnlaget fra 11. september.
 
 **Siste beslutning, 18. november:** [ett entitetsregister](BESLUTNING-ENTITETSREGISTER-2026-11-18.md). `entities.<uuid>` ved roten bærer `kind` og hele `entityRepresentation` for personer, organisasjoner, grupper og konferanser. Relasjoner, `groups`, `conference.<uuid>` og bevis refererer dit. `relations.entities` er flyttet, relasjonsposten bærer ikke lenger egen representasjon, og `groups.name` er tatt ut. Siste byggesteg er nå `apply_decisions_2026_11_18_entity_register.py`. Besluttet, ikke implementert i Swift.
 
@@ -9,7 +9,9 @@ barnet, ingen persistert barneliste, og `relations.bokprosjekt` tatt ut av måls
 Dekoderen må kontrollere referansetyper og avvise sykler. Dette er besluttet, ikke
 implementert i Swift.
 
-Siste byggesteg er `apply_decisions_2026_11_21_conference.py`: konferansen er en egen entitet,
+Siste byggesteg er `apply_decisions_2026_12_15_mentions_agenda.py`: omtalefeltene fra 11.12 er tilbake i målskjemaet, og valgte sesjoner ligger i `agenda.choices` i stedet for `agendaChoices` ([beslutning og merknad om PR 141](BESLUTNING-AGENDA-OG-OMTALER-2026-12-15.md), [kontrollresultat](TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json)). Skjemafilene er generert: en endring skrives som byggesteg, ikke i filene.
+
+Steget før er `apply_decisions_2026_11_21_conference.py`: konferansen er en egen entitet,
 og `conference` nøkles per konferanse-uuid med bare deltakerens eget
 ([forklaring](V2-BESLUTTET-FORM.md), [kontrollresultat](TARGET-VALIDATION-2026-11-21-CONFERENCE.json)).
 Besluttet, ikke implementert i Swift.
