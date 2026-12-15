@@ -164,9 +164,15 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
 
     private var loadPublisherCancellable: AnyCancellable?
     
-    // CurrentValueSubject retains a readiness signal that lands between the
-    // locked check and the subscription in ready(timeout:) (loopback D239).
-    private var readyPublisher = CurrentValueSubject<Bool, Error>(false)
+    // Retains a readiness signal that lands between the locked check and the
+    // subscription in ready(timeout:) (loopback D239). Not CurrentValueSubject:
+    // OpenCombine drops a failure, or traps, when it arrives mid-subscription.
+    private var readiness = BridgeBase.pendingReadiness()
+    private static func pendingReadiness() -> (signal: SynchronizedFuture<Void>, resolve: SynchronizedFuture<Void>.Promise) {
+        var resolve: SynchronizedFuture<Void>.Promise!
+        let signal = SynchronizedFuture<Void> { resolve = $0 }
+        return (signal, resolve)
+    }
     private var readyValue = false
     private var ready: Bool {
         get { connectionStateLock.withLock { readyValue } }
@@ -529,7 +535,7 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
             try session.check()
             channelSessionValue = session
             readyValue = true
-            readyPublisher.send(true)
+            readiness.resolve(.success(()))
         }
     }
 
@@ -538,21 +544,21 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
     }
 
     public func ready(timeout: Int) async throws {
-        let waiting = try connectionStateLock.withLock { () throws -> CurrentValueSubject<Bool, Error>? in
+        let waiting = try connectionStateLock.withLock { () throws -> SynchronizedFuture<Void>? in
             guard !retired else { throw BridgeError.transportUnavailable }
             if readyValue {
                 guard let session = channelSessionValue else { throw BridgeChannelAuthentication.Failure.closed }
                 try session.check()
                 return nil
             }
-            return readyPublisher
+            return readiness.signal
         }
         guard let waiting else { return }
         await beforeReadySubscription?()
-        _ = try await waiting.filter { $0 }.getOneWithTimeout(timeout)
+        try await waiting.getOneWithTimeout(timeout)
         try connectionStateLock.withLock {
             guard !retired else { throw BridgeError.transportUnavailable }
-            guard waiting === readyPublisher, let session = channelSessionValue else {
+            guard waiting === readiness.signal, let session = channelSessionValue else {
                 throw BridgeChannelAuthentication.Failure.staleGeneration
             }
             try session.check()
@@ -599,7 +605,7 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
             feedCancellable = nil
             self.transport = transport
             ready = false
-            readyPublisher = CurrentValueSubject<Bool, Error>(false)
+            readiness = Self.pendingReadiness()
             feedPublisher2 = PassthroughSubject<FlowElement, Error>()
             feedAwaitingFirstSubscriber = false; pendingFeedElements.removeAll(); pendingFeedOverflow = false
             flowElementCallbackDataPublisher = PassthroughSubject<FlowElement, Error>()
@@ -2472,7 +2478,11 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
                 return callbacks
             }
             failPending.forEach { $0() }
-            readyPublisher.send(completion: .failure(BridgeChannelAuthentication.Failure.closed))
+            // Wakes current waiters, then leaves a failed signal for later ones,
+            // also when the lost channel had already become ready.
+            readiness.resolve(.failure(BridgeChannelAuthentication.Failure.closed))
+            readiness = Self.pendingReadiness()
+            readiness.resolve(.failure(BridgeChannelAuthentication.Failure.closed))
             feedAwaitingFirstSubscriber = false; pendingFeedElements.removeAll(); pendingFeedOverflow = false
             feedPublisher2.send(completion: .failure(BridgeChannelAuthentication.Failure.closed))
             auditor.clear()
