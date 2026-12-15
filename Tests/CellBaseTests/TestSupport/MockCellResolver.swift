@@ -60,7 +60,7 @@ final class MockCellResolver: CellResolverProtocol {
             emitByUUID[emitCell.uuid] = emitCell
             nameByUUID[emitCell.uuid] = name
             switch scope {
-            case .identityUnique:
+            case .identityUnique, .entityUnique:
                 var named = namedCellsByIdentity[identity.uuid] ?? [:]
                 named[name] = emitCell.uuid
                 namedCellsByIdentity[identity.uuid] = named
