@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:haven:entity-data:review-decisions:2026-09-16",
-  "title": "EntityData – løpende målmodell etter beslutningene 21. november 2026",
-  "description": "Én løpende målmodell etter eierens gjennomganger 16.09, 22.09 og 23.09.2026. Uuid-nøkling, uvektede grupper, én lagret retning per kant og bevisposter med supports som kilde for avledet oppslag. Ingen implementert Swift- eller wire-kontrakt påstås. Undergrupper bruker partOf på barnet; relations.bokprosjekt er tatt ut av målskjemaet. En skill er et formål brukeren hevder å kunne oppfylle, med samme Purpose-nodeform som ethvert annet formål. Grafen er det ene stedet skills bor; person.skills utgår helt, også som avledet liste. Ingen egen SearchPurpose eller Skill-type. Purpose.goal er påkrevd og må si hva oppfyllelse er: en skill uten et målbart resultat kan ikke uttrykkes i denne formen, og det er med vilje. Skjemaet krever goal-konfigurasjonen, men kan ikke bevise målbarhet. Besluttet 25.09.2026, ikke implementert i Swift. 18.11: ett entitetsregister ved roten; relasjoner, grupper og konferanser refererer til det. En konferanse er en egen entitet (kind = event i entities) eid av en arrangørgruppe. Deltakerens post conference.<entity-uuid> holder bare deltakerens eget og bare referanser til EntityRepresentasjoner. Besluttet 21.11.2026, ikke implementert i Swift.",
+  "title": "EntityData – løpende målmodell etter beslutningene 15. desember 2026",
+  "description": "Én løpende målmodell etter eierens gjennomganger 16.09, 22.09 og 23.09.2026. Uuid-nøkling, uvektede grupper, én lagret retning per kant og bevisposter med supports som kilde for avledet oppslag. Ingen implementert Swift- eller wire-kontrakt påstås. Undergrupper bruker partOf på barnet; relations.bokprosjekt er tatt ut av målskjemaet. En skill er et formål brukeren hevder å kunne oppfylle, med samme Purpose-nodeform som ethvert annet formål. Grafen er det ene stedet skills bor; person.skills utgår helt, også som avledet liste. Ingen egen SearchPurpose eller Skill-type. Purpose.goal er påkrevd og må si hva oppfyllelse er: en skill uten et målbart resultat kan ikke uttrykkes i denne formen, og det er med vilje. Skjemaet krever goal-konfigurasjonen, men kan ikke bevise målbarhet. Besluttet 25.09.2026, ikke implementert i Swift. 18.11: ett entitetsregister ved roten; relasjoner, grupper og konferanser refererer til det. En konferanse er en egen entitet (kind = event i entities) eid av en arrangørgruppe. Deltakerens post conference.<entity-uuid> holder bare deltakerens eget og bare referanser til EntityRepresentasjoner. Besluttet 21.11.2026, ikke implementert i Swift. Valgte sesjoner ligger i conference.<entity-uuid>.agenda.choices; agendaChoices finnes ikke. Besluttet 15.12.2026, ikke implementert i Swift.",
   "type": "object",
   "additionalProperties": true,
   "properties": {
@@ -1420,11 +1420,11 @@
     "identity.person": "person",
     "identity.proofs": "proofs"
   },
-  "$comment": "Bygges av apply_decisions_2026_11_21_conference.py etter 16.09-, 22.09-, 23.09-, undergruppe-, skill- og entitetsregister-stegene. Runtime-grunnlaget er urørt.",
+  "$comment": "Bygges av apply_decisions_2026_12_15_mentions_agenda.py etter 16.09-, 22.09-, 23.09-, undergruppe-, skill-, entitetsregister- og konferanse-stegene. Runtime-grunnlaget er urørt.",
   "x-haven": {
     "status": "decision-target-draft",
-    "asOf": "2026-11-21",
-    "decisionsAsOf": "2026-11-21",
+    "asOf": "2026-12-15",
+    "decisionsAsOf": "2026-12-15",
     "reviewSource": "GJENNOMGANG_KJETIL_2026-09-16.md",
     "reviewSourceSHA256": "9e9fd80698156642e8db5419e7650c29c0e4f9b8eafde4e98a998edf5ea452e4",
     "runtimeBaseline": "EntityData.review.schema.json",
@@ -1455,7 +1455,7 @@
       "agreements.membershipProofCondition": "Besluttet 21.11.2026: ja, og konferansen utsteder deltakerbeviset. Betingelsen hører til Agreement-laget og uttrykkes ikke i dette skjemaet. Bevisets supports-innhold er ikke fastsatt.",
       "relations.records.perspectiveEdges": "Relasjonsspesifikke kanter og vekter når entityRepresentation ligger i entities. Ingen kontrakt er skrevet.",
       "entities.storageContract": "Replikaer på iPhone, iPad, Mac og sky; valg av replika, synk og konflikt. Ikke skrevet.",
-      "conference.legacySliceFields": "Posten beholder de tolv eldre feltene (agenda, availability, consentRecords, defaultPublicProfileId, profile, publicProfiles, purposeSnapshot, recommendationPreferences, registration, scheduling, updatedAt, visibilityPolicies) fra 18.11 ved siden av de fem fra 21.11. Overlapp (agenda og agendaChoices) og migrering av eksisterende data og celler er ikke avklart.",
+      "conference.legacySliceFields": "Posten beholder de tolv eldre feltene (agenda, availability, consentRecords, defaultPublicProfileId, profile, publicProfiles, purposeSnapshot, recommendationPreferences, registration, scheduling, updatedAt, visibilityPolicies) fra 18.11 ved siden av feltene fra 21.11. Overlappet mellom agenda og agendaChoices er løst 15.12.2026: valgte sesjoner ligger i agenda.choices. Migrering av eksisterende data og celler er ikke avklart; ConferenceAgendaCell lagrer i dag savedSessionIDs.",
       "conference.proofRefForm": "Skjemaet ellers bruker bevis-uuid; konferansekontraktens testdata bruker stien proofs.credentials.<id>. Begge godtas til én form er valgt."
     },
     "proofPatternImplementation": "supports og dekodingsbygget byKeypath er kontraktfestet i målskjemaet, ikke implementert i Swift. Skjemaet dokumenterer oppslagsformen; x-haven.persisted=false er metadata, ikke et lagringsforbud håndhevet av JSON Schema.",
@@ -2207,7 +2207,8 @@
         "correspondence",
         "conference",
         "introduction",
-        "manual"
+        "manual",
+        "chat-mention"
       ]
     },
     "EntityRelationChannelKind": {
@@ -2245,7 +2246,8 @@
         "vc.presented",
         "vc.issued",
         "contact-request.received",
-        "note.added"
+        "note.added",
+        "mention.observed"
       ]
     },
     "EntityRelationInteractionPolicyMode": {
@@ -2710,6 +2712,10 @@
         },
         "sourceCell": {
           "type": "string"
+        },
+        "sourceChronicleRef": {
+          "type": "string",
+          "description": "Id of the ordinary chronicle entry for the source message (reference, not a copy). Added 2026-12-11."
         }
       },
       "required": [
@@ -4830,7 +4836,7 @@
         "agenda": {
           "type": "object",
           "title": "Conference agenda",
-          "description": "Participant-owned agenda preferences.",
+          "description": "Participant-owned agenda preferences. 15.12.2026: valgte sesjoner ligger i choices. Andre nøkler er gyldige utvidelser.",
           "x-haven": {
             "keypath": "person.conference.agenda",
             "sourceLine": 436,
@@ -4840,6 +4846,18 @@
             "mutability": "read-write",
             "sourceOfTruthLabel": "ConferenceAgendaCell",
             "derived": false
+          },
+          "properties": {
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "maxLength": 36,
+                "description": "Sesjons-uuid."
+              },
+              "description": "Valgte sesjoner."
+            }
           }
         },
         "recommendationPreferences": {
@@ -4906,16 +4924,7 @@
           "type": "string",
           "description": "Deltakerens rolle ved konferansen."
         },
-        "agendaChoices": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            "maxLength": 36,
-            "description": "Sesjons-uuid."
-          },
-          "description": "Valgte sesjoner."
-        },
+        "agendaChoices": false,
         "matchConsent": {
           "type": "object",
           "description": "Hvilke av deltakerens identiteter som kan matches, og for hvilke formål. Innholdet fastsettes i fase 5."

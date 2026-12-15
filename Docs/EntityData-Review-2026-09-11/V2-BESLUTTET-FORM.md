@@ -1,11 +1,11 @@
 # EntityData v2 — løpende målmodell
 
-Oppdatert med entitetsregisteret fra 18.11.2026 og konferansebeslutningen fra 21.11.2026. Målskjemaet er én fil som utvikler seg. Beslutningene fra
+Oppdatert med entitetsregisteret fra 18.11.2026, konferansebeslutningen fra 21.11.2026 og agenda-beslutningen fra 15.12.2026. Målskjemaet er én fil som utvikler seg. Beslutningene fra
 [22.09 og avklaringen 23.09](BESLUTNING-UUID-OG-GRUPPER-2026-09-22.md#løst-23092026-følg-entityrepresentation-mønsteret)
 er lagt etter [16.09-gjennomgangen](GJENNOMGANG_KJETIL_2026-09-16.md).
 Undergruppesteget fra 23.09 følger deretter; det innfører `partOf` og tar ut
 `relations.bokprosjekt` fra målskjemaet. Deretter fjerner 25.09-steget `person.skills`: skills er bare formål.
-18.11-steget samler alle entiteter i registeret `entities`. 21.11-steget legger inn konferansen som egen entitet. Åpne detaljer er fortsatt åpne.
+18.11-steget samler alle entiteter i registeret `entities`. 21.11-steget legger inn konferansen som egen entitet. 15.12-steget fører omtalefeltene fra 11.12 inn i kjeden og flytter valgte sesjoner til `agenda.choices`. Åpne detaljer er fortsatt åpne.
 Dette er dokumentasjon og målstruktur; ingen Swift-implementasjon eller migrering er utført.
 
 | Fil | Rolle |
@@ -173,9 +173,10 @@ Kilde: CellProtocolDocuments Book 37 §7b og `Book/conference_entity_template_v0
 Bygger på entitetsregisteret fra 18.11: konferansen er en post i `entities` med
 `kind = event`, og arrangøren er en gruppe-entitet.
 
-- `conference.<entity-uuid>` er deltakerens egen post. Den har fem nye valgfrie felt:
-  `role`, `agendaChoices`, `matchConsent`, `proofRefs` og `entityRepresentationRefs`
-  (entitets-uuid i `entities` eller `cell:///…`). De tolv eldre feltene fra 18.11
+- `conference.<entity-uuid>` er deltakerens egen post. Den har fire nye valgfrie felt:
+  `role`, `matchConsent`, `proofRefs` og `entityRepresentationRefs`
+  (entitets-uuid i `entities` eller `cell:///…`). Valgte sesjoner ligger i
+  `agenda.choices` (besluttet 15.12; `agendaChoices` fra 21.11 er tatt ut og avvises). De tolv eldre feltene fra 18.11
   står uendret ved siden av. Andre nøkler er gyldige utvidelser. En innebygd
   EntityRepresentation avvises hvor som helst under posten.
 - `groups.<uuid>` har fått valgfri `admins`, for arrangørgruppen.
@@ -185,22 +186,25 @@ Bygger på entitetsregisteret fra 18.11: konferansen er en post i `entities` med
   sykler eller at malversjonen finnes. Dekoderen må gjøre det. Referansekontrollen i
   byggesteget kontrollerer administratorer, bevis- og entitetsreferanser i eksempelet.
 
-Ikke avklart (også i `x-haven.deferredDecisions`): overlappet mellom de eldre feltene
-og de nye (`agenda` og `agendaChoices`), én form for `proofRefs` (bevis-uuid eller
+Ikke avklart (også i `x-haven.deferredDecisions`): migrering av de eldre feltene, én form for `proofRefs` (bevis-uuid eller
 `proofs.credentials.<id>`), innholdet i `matchConsent` og i deltakerbeviset.
 Grant-betingelsen hører til Agreement-laget og står ikke i skjemaet.
 Ingenting er implementert i Swift.
+
+## Omtaler og agenda — 15.12
+
+`chat-mention`, `mention.observed` og `sourceChronicleRef` fra 11.12 (implementert i Swift) er nå et byggesteg; de falt ut av skjemaene da PR 141 bygde dem på nytt. Valgte sesjoner ligger i `conference.<entity-uuid>.agenda.choices`. Se [beslutningen](BESLUTNING-AGENDA-OG-OMTALER-2026-12-15.md), som også dokumenterer at PR 141 ble merget uten gjennomgang.
 
 ## Reproduksjon og kontroll
 
 Fra denne mappen, med [requirements-target.txt](requirements-target.txt) installert:
 
 ```sh
-python -B -O apply_decisions_2026_11_21_conference.py
-python -B -O validate_decisions_2026_11_21_conference.py
+python -B -O apply_decisions_2026_12_15_mentions_agenda.py
+python -B -O validate_decisions_2026_12_15_mentions_agenda.py
 ```
 
-Hele kjeden 16.09 → 22.09 → 23.09 → undergrupper → skills som formål → entitetsregister → konferanse bygges i minnet før noe
+Hele kjeden 16.09 → 22.09 → 23.09 → undergrupper → skills som formål → entitetsregister → konferanse → omtaler og agenda bygges i minnet før noe
 skrives. Manglende mål, uventet inngangsform og gjentatt anvendelse gir feil,
 også med `python -O`. Ny bygging fra runtime-grunnlaget gir identiske byte.
 Ikke kjør et tidligere byggesteg alene mot gjeldende filer; det skriver en
@@ -211,12 +215,13 @@ I dette miljøet brukes den eksisterende lokale Ajv-banen eksplisitt:
 ```sh
 export ENTITYDATA_AJV_MODULE=/usr/local/lib/node_modules/@nestjs/cli/node_modules/ajv
 export ENTITYDATA_AJV_FORMATS_MODULE=/usr/local/lib/node_modules/@nestjs/cli/node_modules/ajv-formats
-python3 -B -O apply_decisions_2026_11_21_conference.py
-python3 -B -O validate_decisions_2026_11_21_conference.py
+python3 -B -O apply_decisions_2026_12_15_mentions_agenda.py
+python3 -B -O validate_decisions_2026_12_15_mentions_agenda.py
 ```
 
 Begge validatorbaner kontrollerer formater. Se faktisk motor, positive/negative
-kontroller og filsummer i [TARGET-VALIDATION-2026-11-21-CONFERENCE.json](TARGET-VALIDATION-2026-11-21-CONFERENCE.json)
+kontroller og filsummer i [TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json](TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json)
+(21.11: [TARGET-VALIDATION-2026-11-21-CONFERENCE.json](TARGET-VALIDATION-2026-11-21-CONFERENCE.json))
 (25.09: [TARGET-VALIDATION-2026-09-25-SKILLS.json](TARGET-VALIDATION-2026-09-25-SKILLS.json))
 og [jobbrapporten](../../../CellProtocolDocuments/Deliverables/SKILLS_SOM_FORMAAL_2026-09-25.md).
 Den nye suiten kjører også de uendrede 22.09-/23.09- og undergruppesuitene på deres historiske
