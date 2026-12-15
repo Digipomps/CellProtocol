@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2026 Stiftelsen Digipomps and HAVEN contributors
 import XCTest
+import CombineHelpers
 #if canImport(Combine)
 import Combine
 #else
@@ -143,6 +144,13 @@ func exerciseRPCOwnership(bridge: BridgeBase, requester: Identity, probe: Bridge
     do { try await bad.value; XCTFail("Malformed description succeeded") } catch {}
     XCTAssertEqual(bridge.uuid, "fresh")
     XCTAssertEqual(bridge.auditor.pendingCommandCount(), 0)
+}
+
+private final class ReadyRaceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }
 
 final class BridgeFeedAndRPCOrderingTests: XCTestCase {
@@ -381,5 +389,35 @@ extension BridgeFeedAndRPCOrderingTests {
         } }
         try XCTUnwrap(wire.channelSession).check()
         await mux.pushError(errorMessage: nil, error: BridgeChannelAuthentication.Failure.closed)
+    }
+
+    // A channel lost while ready() is subscribing must reach the waiter as a
+    // failure. With CurrentValueSubject, OpenCombine dropped it (the waiter timed
+    // out) or trapped. Apple Combine does neither, so this proves it on Linux.
+    func testChannelLossRacingReadyIsReportedAsFailureNotTimeout() async throws {
+        let owner = await MockIdentityVault().identity(for: "ordering", makeNewIfNotFound: true)!
+        for round in 0..<20_000 {
+            let bridge = BridgeBase(owner: owner), subscribing = ReadyRaceFlag()
+            // Already running before ready() starts, so that no scheduling
+            // delay keeps the loss from landing inside the subscription.
+            let loss = Task.detached {
+                while !subscribing.isSet {}
+                for _ in 0..<(round % 199) { _ = DispatchTime.now() }
+                await bridge.retireLogicalChannel()
+            }
+            bridge.beforeReadySubscription = {
+                subscribing.set()
+                for _ in 0..<(round % 211) { _ = DispatchTime.now() }
+            }
+            defer { loss.cancel() }
+            do {
+                try await bridge.ready(timeout: 1)
+                XCTFail("Round \(round): a lost channel became ready")
+                return
+            } catch AsyncError.timeout {
+                XCTFail("Round \(round): the channel failure was lost")
+                return
+            } catch {}
+        }
     }
 }
