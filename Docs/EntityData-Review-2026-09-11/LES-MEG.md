@@ -9,7 +9,9 @@ barnet, ingen persistert barneliste, og `relations.bokprosjekt` tatt ut av måls
 Dekoderen må kontrollere referansetyper og avvise sykler. Dette er besluttet, ikke
 implementert i Swift.
 
-Siste byggesteg er `apply_decisions_2026_12_15_mentions_agenda.py`: omtalefeltene fra 11.12 er tilbake i målskjemaet, og valgte sesjoner ligger i `agenda.choices` i stedet for `agendaChoices` ([beslutning og merknad om PR 141](BESLUTNING-AGENDA-OG-OMTALER-2026-12-15.md), [kontrollresultat](TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json)). Skjemafilene er generert: en endring skrives som byggesteg, ikke i filene.
+Siste byggesteg er `apply_decisions_2026_12_15_weighted_entity_ref.py`: relasjonens referanse til entiteten, `subject.entityRef`, er en `Weighted` med vekt og referanse ([beslutning](BESLUTNING-VEKTET-ENTITETSREFERANSE-2026-12-15.md), [kontrollresultat](TARGET-VALIDATION-2026-12-15-WEIGHTED-ENTITY-REF.json)).
+
+Steget før er `apply_decisions_2026_12_15_mentions_agenda.py`: omtalefeltene fra 11.12 er tilbake i målskjemaet, og valgte sesjoner ligger i `agenda.choices` i stedet for `agendaChoices` ([beslutning og merknad om PR 141](BESLUTNING-AGENDA-OG-OMTALER-2026-12-15.md), [kontrollresultat](TARGET-VALIDATION-2026-12-15-MENTIONS-AGENDA.json)). Skjemafilene er generert: en endring skrives som byggesteg, ikke i filene.
 
 Steget før er `apply_decisions_2026_11_21_conference.py`: konferansen er en egen entitet,
 og `conference` nøkles per konferanse-uuid med bare deltakerens eget

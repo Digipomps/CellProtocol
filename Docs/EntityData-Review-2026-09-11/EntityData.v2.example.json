@@ -47,7 +47,10 @@
         "subject": {
           "displayName": "Fiktiv samarbeidspartner",
           "validatedContactRef": "relations.validatedContacts.40000000-0000-4000-8000-000000000001",
-          "entityRef": "10000000-0000-4000-8000-000000000001"
+          "entityRef": {
+            "weight": 0.5,
+            "reference": "10000000-0000-4000-8000-000000000001"
+          }
         },
         "origin": {
           "kind": "manual",

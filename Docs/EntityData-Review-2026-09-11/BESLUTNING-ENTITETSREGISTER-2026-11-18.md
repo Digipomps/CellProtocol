@@ -21,7 +21,8 @@ eid av relasjonen, og to relasjoner til samme entitet ga to kopier.
    `entityRepresentation`. Et oppslag på uuid trenger ikke vite om uuid-en gjelder et
    individ, en organisasjon, en gruppe eller en konferanse. Alle ligger i samme register.
 2. **Hva relasjonen heter, bestemmer eieren.** Entiteten finnes uten at man vet noe om
-   relasjonen. `relations.records.<rel>.subject.entityRef` er påkrevd og er en uuid i `entities`.
+   relasjonen. `relations.records.<rel>.subject.entityRef` er påkrevd og er en uuid i `entities`
+   (fra 15.12 en `Weighted` med vekt og referanse til uuid-en).
    Relasjonsposten bærer ikke lenger `entityRepresentation`.
 3. **Grupper er entiteter.** Hver gruppe står i `entities` med `kind = group`. Navnet ligger i
    `entityRepresentation.name`. `groups.<uuid>` beholder bare `members` og `partOf`.
@@ -67,7 +68,9 @@ Følgende står som `deferredDecisions` i skjemaet:
 - forslag 2, `conference.<uuid>.cells[]`, som må avklares mot `scaffoldPresence.mounts`/`bindings`
 - forslag 3, `conference.<uuid>.matchConsent`
 - forslag 4, grant-betingelsen «gyldig medlemskapsbevis med `supports.entityRef = X`»
-- relasjonsspesifikke kanter og vekter, nå som representasjonen ligger i registeret
+- ~~relasjonsspesifikke kanter og vekter~~ Rettet 15.12.2026: dette var ikke åpent. Vekten kommer fra
+  `Weighted`, og `subject.entityRef` er nå en `Weighted` med vekt og referanse. Se
+  [beslutningen 15.12](BESLUTNING-VEKTET-ENTITETSREFERANSE-2026-12-15.md).
 - lagringskontrakten for replikaer
 
 Eierens egen rot `entityRepresentation` er ikke endret.
