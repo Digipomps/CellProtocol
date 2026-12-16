@@ -381,6 +381,30 @@ public class OrchestratorCell: GeneralCell {
         return self.cellConfiguration
     }
 
+    /// Reads the last saved workspace for its owner before the host opens a surface.
+    @_spi(HAVENRuntime)
+    public func savedStartupConfiguration(requester: Identity) async throws -> CellConfiguration? {
+        guard storedOwnerIdentity.referencesSameSigningIdentity(as: requester) else {
+            throw StartupConfigurationError.requesterIsNotOwner
+        }
+        try await ensureRuntimeReady()
+        guard storedOwnerIdentity.referencesSameSigningIdentity(as: requester) else {
+            throw StartupConfigurationError.requesterIsNotOwner
+        }
+        guard fileExistsInCellDirectory(filename: cellConfigurationFilename) else { return nil }
+        let data = try await getFileDataInCellDirectory(filename: cellConfigurationFilename)
+        guard storedOwnerIdentity.referencesSameSigningIdentity(as: requester) else {
+            throw StartupConfigurationError.requesterIsNotOwner
+        }
+        var configuration = try JSONDecoder().decode(CellConfiguration.self, from: data)
+        _ = migrateLegacyTextToSpeechReferenceIfNeeded(in: &configuration)
+        return configuration
+    }
+
+    private enum StartupConfigurationError: Error {
+        case requesterIsNotOwner
+    }
+
     private func availableCellConfigurationCandidates() -> [CellConfiguration] {
         var candidates = [CellConfiguration]()
         if let cellConfiguration {

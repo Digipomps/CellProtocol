@@ -66,10 +66,9 @@ public class PortholeViewModel: ObservableObject {
     var initializationTask: Task<Void, Never>?
     
     var portholeCell: OrchestratorCell?
-    /// Isolated native skeleton hosts supply their requester explicitly and do
-    /// not bootstrap the process-wide vault, resolver or Porthole cell.
-    /// Internal so production app entry points retain the ordinary bootstrap.
-    init(requesterIdentity: Identity?) {
+    /// Hosts selecting a saved workspace bind the authenticated Porthole after selection.
+    @_spi(HAVENRuntime)
+    public init(requesterIdentity: Identity?) {
         currentRequesterIdentity = requesterIdentity
     }
 
