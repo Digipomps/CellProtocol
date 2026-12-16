@@ -74,8 +74,18 @@ public enum TextSignalMatcher {
     /// "pamin"). Prefix matching then covers the inflected forms without a
     /// stemmer, and a contains-check covers compounds once the term is long
     /// enough that the match cannot be accidental.
-    public static func termMatchesToken(_ term: String, _ token: String, allowCompound: Bool = true) -> Bool {
+    ///
+    /// Terms shorter than three letters match only themselves. With
+    /// `allowShortGenitive` they also match their genitive: "eu" reaches "eus".
+    /// It is off by default, so existing callers are unchanged.
+    public static func termMatchesToken(
+        _ term: String,
+        _ token: String,
+        allowCompound: Bool = true,
+        allowShortGenitive: Bool = false
+    ) -> Bool {
         if token == term { return true }
+        if allowShortGenitive, term.count == 2, token == term + "s" { return true }
         // Short terms allow only a short inflectional tail, so "ide" reaches
         // ideen/ideer/ideene but never identitet.
         let allowedTail = term.count >= 5 ? 7 : 3
