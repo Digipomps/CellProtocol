@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:haven:entity-data:review-decisions:2026-09-16",
-  "title": "EntityData – løpende målmodell etter beslutningene 21. november 2026",
-  "description": "Én løpende målmodell etter eierens gjennomganger 16.09, 22.09 og 23.09.2026. Uuid-nøkling, uvektede grupper, én lagret retning per kant og bevisposter med supports som kilde for avledet oppslag. Ingen implementert Swift- eller wire-kontrakt påstås. Undergrupper bruker partOf på barnet; relations.bokprosjekt er tatt ut av målskjemaet. En skill er et formål brukeren hevder å kunne oppfylle, med samme Purpose-nodeform som ethvert annet formål. Grafen er det ene stedet skills bor; person.skills utgår helt, også som avledet liste. Ingen egen SearchPurpose eller Skill-type. Purpose.goal er påkrevd og må si hva oppfyllelse er: en skill uten et målbart resultat kan ikke uttrykkes i denne formen, og det er med vilje. Skjemaet krever goal-konfigurasjonen, men kan ikke bevise målbarhet. Besluttet 25.09.2026, ikke implementert i Swift. En konferanse er en egen entitet eid av en arrangørgruppe. Deltakerens post conference.<konferanse-uuid> holder bare deltakerens eget og bare referanser til EntityRepresentasjoner. Besluttet 21.11.2026, ikke implementert i Swift.",
+  "title": "EntityData – løpende målmodell etter beslutningene 15. desember 2026",
+  "description": "Én løpende målmodell etter eierens gjennomganger 16.09, 22.09 og 23.09.2026. Uuid-nøkling, uvektede grupper, én lagret retning per kant og bevisposter med supports som kilde for avledet oppslag. Ingen implementert Swift- eller wire-kontrakt påstås. Undergrupper bruker partOf på barnet; relations.bokprosjekt er tatt ut av målskjemaet. En skill er et formål brukeren hevder å kunne oppfylle, med samme Purpose-nodeform som ethvert annet formål. Grafen er det ene stedet skills bor; person.skills utgår helt, også som avledet liste. Ingen egen SearchPurpose eller Skill-type. Purpose.goal er påkrevd og må si hva oppfyllelse er: en skill uten et målbart resultat kan ikke uttrykkes i denne formen, og det er med vilje. Skjemaet krever goal-konfigurasjonen, men kan ikke bevise målbarhet. Besluttet 25.09.2026, ikke implementert i Swift. 18.11: ett entitetsregister ved roten; relasjoner, grupper og konferanser refererer til det. En konferanse er en egen entitet (kind = event i entities) eid av en arrangørgruppe. Deltakerens post conference.<entity-uuid> holder bare deltakerens eget og bare referanser til EntityRepresentasjoner. Besluttet 21.11.2026, ikke implementert i Swift. Valgte sesjoner ligger i conference.<entity-uuid>.agenda.choices; agendaChoices finnes ikke. Besluttet 15.12.2026, ikke implementert i Swift.",
   "type": "object",
   "additionalProperties": true,
   "properties": {
@@ -26,7 +26,7 @@
     },
     "relations": {
       "type": "object",
-      "description": "Objekt med bare reserverte nøkler. Eierdefinerte navngitte lister og det gamle relations.bokprosjekt-undertreet er erstattet av groups-roten. Relasjoner bærer den vektede perspektivgrafen; groups.members er uvektet entitetsmedlemskap og groups.partOf peker til foreldregruppen. records/<uuid>/entityRepresentation er den typede kontaktbanen. Den gamle formen avvises av målskjemaet; dagens Swift-lagring og runtime-grunnlaget er ikke endret.",
+      "description": "Objekt med bare reserverte nøkler. Relasjoner bærer den vektede perspektivgrafen og peker på entiteten i registeret entities med subject.entityRef; selve entityRepresentation ligger i registeret, ikke i relasjonsposten. Hva relasjonen heter, er opp til eieren. relations.entities er flyttet til roten entities. Dagens Swift-lagring og runtime-grunnlaget er ikke endret.",
       "title": "Relations root",
       "x-haven": {
         "keypath": "relations",
@@ -52,80 +52,6 @@
             "mutability": "read-write",
             "sourceOfTruthLabel": "ContactEndpointCell/EntityAnchorCell",
             "derived": false
-          }
-        },
-        "entities": {
-          "type": "object",
-          "title": "Entity records",
-          "description": "Entitetsposter nøklet på entitets-uuid. Relasjoners subject.entityRef og groups.members peker hit.",
-          "x-haven": {
-            "keypath": "relations.entities",
-            "sourceLine": 473,
-            "status": "registry-described",
-            "visibilityClass": "private",
-            "storageDomain": "entity-anchor",
-            "mutability": "read-write",
-            "sourceOfTruthLabel": "EntityAnchorCell",
-            "derived": false
-          },
-          "additionalProperties": {
-            "type": "object",
-            "title": "Entity record",
-            "description": "Entitetspost nøklet på entitets-uuid med identityRefs og valgfrie kontaktreferanser. relationRefs persisteres ikke; de bygges fra relasjonenes subject.entityRef ved dekoding, i minnet.",
-            "x-haven": {
-              "keypath": "relations.entities.<entityID>",
-              "sourceLine": 474,
-              "status": "registry-described",
-              "visibilityClass": "private",
-              "storageDomain": "entity-anchor",
-              "mutability": "read-write",
-              "sourceOfTruthLabel": "EntityAnchorCell",
-              "derived": false
-            },
-            "properties": {
-              "identityRefs": {
-                "type": "array",
-                "title": "Entity identity refs",
-                "description": "Referanser til relations.identities, lagret bare fra entitet til identitet. Motsatt retning, fra identitet til entiteter, bygges ved dekoding, i minnet.",
-                "x-haven": {
-                  "keypath": "relations.entities.<entityID>.identityRefs",
-                  "sourceLine": 475,
-                  "status": "registry-described",
-                  "visibilityClass": "private",
-                  "storageDomain": "entity-anchor",
-                  "mutability": "read-write",
-                  "sourceOfTruthLabel": "EntityAnchorCell/SproutResolverAdapter",
-                  "derived": false
-                }
-              },
-              "contactEndpointRefs": {
-                "type": "array",
-                "title": "Entity contact endpoint refs",
-                "description": "References to public-safe contact endpoint descriptors associated with an entity record.",
-                "x-haven": {
-                  "keypath": "relations.entities.<entityID>.contactEndpointRefs",
-                  "sourceLine": 477,
-                  "status": "registry-described",
-                  "visibilityClass": "private",
-                  "storageDomain": "entity-anchor",
-                  "mutability": "read-write",
-                  "sourceOfTruthLabel": "ContactEndpointCell/EntityAnchorCell",
-                  "derived": false
-                }
-              }
-            },
-            "allOf": [
-              {
-                "not": {
-                  "required": [
-                    "relationRefs"
-                  ]
-                }
-              }
-            ]
-          },
-          "propertyNames": {
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           }
         },
         "identities": {
@@ -469,7 +395,7 @@
                     "type": "string",
                     "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
                     "maxLength": 36,
-                    "description": "Entitets-uuid for entiteten beviset hevdes å gjelde, ikke bevis- eller identitets-uuid. Referanseoppløsning og identitetslikhet kontrolleres separat."
+                    "description": "Entitets-uuid for entiteten beviset hevdes å gjelde, ikke bevis- eller identitets-uuid. Referanseoppløsning og identitetslikhet kontrolleres separat. Uuid-en slås opp i entities."
                   },
                   "keypaths": {
                     "type": "array",
@@ -1253,12 +1179,12 @@
     "conference": {
       "type": "object",
       "title": "Conference participant slices",
-      "description": "Deltakerens egne poster, én per konferanse, nøklet på konferanse-entitetens uuid. En konferanse er en egen entitet eid av en arrangørgruppe. Deltakerens post conference.<konferanse-uuid> holder bare deltakerens eget og bare referanser til EntityRepresentasjoner. Besluttet 21.11.2026, ikke implementert i Swift.",
+      "description": "Én deltakerskive per konferanse, nøklet på konferansens entitets-uuid i entities (kind = event). Uuid-en slås opp i registeret uten å kjenne noen relasjon. Forslagene conference.<uuid>.cells[] og matchConsent er ikke besluttet og er ikke lagt inn. Besluttet 18.11.2026, ikke implementert i Swift. En konferanse er en egen entitet (kind = event i entities) eid av en arrangørgruppe. Deltakerens post conference.<entity-uuid> holder bare deltakerens eget og bare referanser til EntityRepresentasjoner. Besluttet 21.11.2026, ikke implementert i Swift.",
       "x-haven": {
         "status": "decided-target",
+        "movedFrom": "conference",
         "decidedAt": "2026-11-21",
-        "source": "CellProtocolDocuments Book/conference_entity_template_v0.json",
-        "runtimeImplemented": false
+        "source": "CellProtocolDocuments Book/conference_entity_template_v0.json"
       },
       "propertyNames": {
         "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
@@ -1273,27 +1199,22 @@
       "propertyNames": {
         "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
       },
-      "description": "Grupper nøkles på gruppe-uuid og har uvektede medlemslister over entiteter. Undergrupper peker oppover med partOf; barnelisten persisteres ikke, men bygges ved dekoding som alle andre bakveier i modellen. Hvilke grupper en entitet tilhører bygges også ved dekoding. Relasjoner bærer den vektede perspektivgrafen. JSON Schema kan ikke oppdage sykler i partOf; dekoderen må avvise dem. Referansenes type og eksistens må kontrolleres separat. Målkrav, ikke implementert i Swift.",
+      "description": "Medlemskap og hierarki for grupper. Nøkkelen er gruppens entitets-uuid, og gruppen selv står i entities med kind = group; navnet ligger i entityRepresentation.name der, ikke her. members er en uvektet liste over entitets-uuid-er; partOf peker til foreldregruppen. Barnelister og hvilke grupper en entitet tilhører bygges ved dekoding. JSON Schema kan ikke oppdage sykler eller kontrollere referansetyper; dekoderen må gjøre det. Besluttet 18.11.2026, ikke implementert i Swift.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "name",
           "members"
         ],
         "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1
-          },
           "members": {
             "type": "array",
             "items": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-              "description": "Entitets-uuid til relations.entities. En gruppe-uuid eller relasjons-uuid skal avvises ved referansekontroll; JSON Schema kontrollerer bare UUID-syntaks."
+              "description": "Entitets-uuid i entities, ikke en gruppe. JSON Schema kontrollerer bare UUID-syntaks."
             },
-            "description": "Flat liste med bare entitets-uuid-er til relations.entities, uten vekter eller kopier. Samme entitet kan stå i flere grupper. Gruppe-uuid-er i members skal avvises; gruppemedlemskap og undergrupper blandes ikke i samme felt. Undergrupper bruker partOf. UUID-syntaks skiller ikke referansetypene; dekoderen må kontrollere type og eksistens."
+            "description": "Flat liste med entitets-uuid-er i entities, uten vekter eller kopier. Samme entitet kan stå i flere grupper. En entitet med kind = group skal avvises her; undergrupper bruker partOf."
           },
           "partOf": {
             "type": "string",
@@ -1313,6 +1234,100 @@
             "description": "Valgfrie administratorer, brukt av en arrangørgruppe. At hver administrator er medlem, kontrolleres separat."
           }
         }
+      }
+    },
+    "entities": {
+      "type": "object",
+      "title": "Entity register",
+      "description": "Registeret over alle entiteter eieren kjenner, nøklet på entitets-uuid. Et oppslag på uuid trenger ikke vite om det gjelder et individ, en organisasjon, en gruppe eller en konferanse. relations.records, groups, conference, proofs.credentials.supports og Perspective peker hit. Logisk sannhet er eierens EntityData; registeret er der entiteten bor. Fysisk plassering er ikke en enhet: eieren bruker iPhone, iPad, Mac og sky, og det mest tilgjengelige stedet er ikke nødvendigvis telefonen eller den lokale Mac-en. Registeret skal derfor kunne ha replikaer på flere enheter og i sky, og oppslag går til den replikaen som er tilgjengelig. Valg av replika, synk og konflikthåndtering er en egen lagringskontrakt som ikke er skrevet. Indeks (B-tre eller database) for store registre er lagringsimplementasjon og står ikke i skjemaet. Perspective er en avledet visning bygget fra registeret, ikke et eget lager. Besluttet 18.11.2026, ikke implementert i Swift.",
+      "x-haven": {
+        "keypath": "entities",
+        "sourceLine": 473,
+        "status": "decided-target",
+        "visibilityClass": "private",
+        "storageDomain": "entity-anchor",
+        "mutability": "read-write",
+        "sourceOfTruthLabel": "EntityData/EntityAnchorCell",
+        "derived": false,
+        "movedFrom": "relations.entities"
+      },
+      "propertyNames": {
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        "maxLength": 36
+      },
+      "additionalProperties": {
+        "type": "object",
+        "title": "Entity register record",
+        "description": "Én post per entitet, nøklet på entitets-uuid: person, organisasjon, gruppe eller arrangement. Posten bærer hele entityRepresentation og er det ene stedet entiteten bor. relationRefs persisteres ikke; de bygges fra relasjonenes subject.entityRef ved dekoding, i minnet. Besluttet 18.11.2026, ikke implementert i Swift.",
+        "x-haven": {
+          "keypath": "entities.<entityID>",
+          "sourceLine": 474,
+          "status": "decided-target",
+          "visibilityClass": "private",
+          "storageDomain": "entity-anchor",
+          "mutability": "read-write",
+          "sourceOfTruthLabel": "EntityData/EntityAnchorCell",
+          "derived": false
+        },
+        "properties": {
+          "identityRefs": {
+            "type": "array",
+            "title": "Entity identity refs",
+            "description": "Referanser til relations.identities, lagret bare fra entitet til identitet. Motsatt retning, fra identitet til entiteter, bygges ved dekoding, i minnet.",
+            "x-haven": {
+              "keypath": "entities.<entityID>.identityRefs",
+              "sourceLine": 475,
+              "status": "registry-described",
+              "visibilityClass": "private",
+              "storageDomain": "entity-anchor",
+              "mutability": "read-write",
+              "sourceOfTruthLabel": "EntityAnchorCell/SproutResolverAdapter",
+              "derived": false
+            }
+          },
+          "contactEndpointRefs": {
+            "type": "array",
+            "title": "Entity contact endpoint refs",
+            "description": "References to public-safe contact endpoint descriptors associated with an entity record.",
+            "x-haven": {
+              "keypath": "entities.<entityID>.contactEndpointRefs",
+              "sourceLine": 477,
+              "status": "registry-described",
+              "visibilityClass": "private",
+              "storageDomain": "entity-anchor",
+              "mutability": "read-write",
+              "sourceOfTruthLabel": "ContactEndpointCell/EntityAnchorCell",
+              "derived": false
+            }
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "person",
+              "organization",
+              "group",
+              "event"
+            ],
+            "description": "Hva slags entitet uuid-en er. Et oppslag trenger ikke vite dette på forhånd; det står i posten. group brukes for grupper i groups, event for konferanser og andre arrangementer. Listen er et forslag og kan utvides ved beslutning."
+          },
+          "entityRepresentation": {
+            "$ref": "#/$defs/EntityRepresentation",
+            "description": "Hele representasjonen av entiteten, sett fra eieren. Relasjonsposter, grupper, konferanseskiver, bevis og Perspective refererer hit med uuid i stedet for å bære egne kopier."
+          }
+        },
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "relationRefs"
+              ]
+            }
+          }
+        ],
+        "required": [
+          "kind",
+          "entityRepresentation"
+        ]
       }
     },
     "event": {
@@ -1405,11 +1420,11 @@
     "identity.person": "person",
     "identity.proofs": "proofs"
   },
-  "$comment": "Bygges av apply_decisions_2026_11_21_conference.py etter 16.09-, 22.09-, 23.09-, undergruppe- og skill-stegene. Runtime-grunnlaget er urørt.",
+  "$comment": "Bygges av apply_decisions_2026_12_15_weighted_entity_ref.py etter 16.09-, 22.09-, 23.09-, undergruppe-, skill-, entitetsregister-, konferanse- og omtale/agenda-stegene. Runtime-grunnlaget er urørt.",
   "x-haven": {
     "status": "decision-target-draft",
-    "asOf": "2026-11-21",
-    "decisionsAsOf": "2026-11-21",
+    "asOf": "2026-12-15",
+    "decisionsAsOf": "2026-12-15",
     "reviewSource": "GJENNOMGANG_KJETIL_2026-09-16.md",
     "reviewSourceSHA256": "9e9fd80698156642e8db5419e7650c29c0e4f9b8eafde4e98a998edf5ea452e4",
     "runtimeBaseline": "EntityData.review.schema.json",
@@ -1435,13 +1450,18 @@
     "latestDecisionSourceSHA256": "c4f5357f2892ee81c8b1a48a92d9a14935812cefbcbf24180df06a75fb67da26",
     "deferredDecisions": {
       "skills.proofNodeAddressing": "person.skills[].evidenceRefs er fjernet sammen med listen. proofs.credentials og supports.keypaths er uendret. keypaths tillater en ikke-tom streng, men en stabil sti til en Purpose-node gjennom WeightOfPurpose-lister og value/reference er ikke kontraktfestet eller verifisert. Dagens fixture-oppløser støtter bare objektstier. Åpen sperre: bevis kan ikke hevdes koblet til en bestemt skill-node før nodeadressering og referanseoppløsning er avklart. Ingen nye bevisfelt innføres.",
-      "conference.proofRefForm": "Skjemaet ellers bruker bevis-uuid; konferansekontraktens testdata bruker stien proofs.credentials.<id>. Begge godtas til én form er valgt.",
-      "conference.legacySliceFields": "Den tidligere unøklede skiva (agenda, availability, consentRecords, defaultPublicProfileId, profile, publicProfiles, purposeSnapshot, recommendationPreferences, registration, scheduling, updatedAt, visibilityPolicies) er erstattet. Hvor disse feltene eventuelt skal ligge, og migrering av eksisterende data og celler, er ikke besluttet.",
-      "conference.membershipProof": "Konferansen utsteder deltakerbevis, og en grant-betingelse kan kreve det. Betingelsen hører til Agreement-laget og uttrykkes ikke i dette skjemaet. Bevisets supports-innhold er ikke fastsatt.",
-      "conference.matchConsent": "matchConsent er et objekt hos deltakeren; innholdet fastsettes i fase 5."
+      "conference.cells": "Besluttet 21.11.2026: cells[] flyttes til konferansens egen surfaces. Deltakerposten har ikke cells[].",
+      "conference.matchConsent": "Besluttet 21.11.2026: ja, hos deltakeren. Innholdet i objektet fastsettes i fase 5.",
+      "agreements.membershipProofCondition": "Besluttet 21.11.2026: ja, og konferansen utsteder deltakerbeviset. Betingelsen hører til Agreement-laget og uttrykkes ikke i dette skjemaet. Bevisets supports-innhold er ikke fastsatt.",
+      "relations.records.perspectiveEdges": "Besluttet 15.12.2026: vekten kommer fra Weighted. subject.entityRef er en Weighted med weight og reference til entities.<uuid>, uten innebygd value. Fortsatt åpent: at Weight.reference i Swift slås opp på entitets-uuid er ikke kontraktfestet (i dag nodens reference i Perspective), rollen til subject.perspectiveRef er ikke beskrevet, og vektens verdiområde er ikke fastsatt.",
+      "entities.storageContract": "Replikaer på iPhone, iPad, Mac og sky; valg av replika, synk og konflikt. Ikke skrevet.",
+      "conference.legacySliceFields": "Posten beholder de tolv eldre feltene (agenda, availability, consentRecords, defaultPublicProfileId, profile, publicProfiles, purposeSnapshot, recommendationPreferences, registration, scheduling, updatedAt, visibilityPolicies) fra 18.11 ved siden av feltene fra 21.11. Overlappet mellom agenda og agendaChoices er løst 15.12.2026: valgte sesjoner ligger i agenda.choices. Migrering av eksisterende data og celler er ikke avklart; ConferenceAgendaCell lagrer i dag savedSessionIDs.",
+      "conference.proofRefForm": "Skjemaet ellers bruker bevis-uuid; konferansekontraktens testdata bruker stien proofs.credentials.<id>. Begge godtas til én form er valgt."
     },
     "proofPatternImplementation": "supports og dekodingsbygget byKeypath er kontraktfestet i målskjemaet, ikke implementert i Swift. Skjemaet dokumenterer oppslagsformen; x-haven.persisted=false er metadata, ikke et lagringsforbud håndhevet av JSON Schema.",
     "groupHierarchyImplementation": "partOf og avvikling av relations.bokprosjekt er besluttet i målskjemaet, ikke implementert i Swift. Dekoderen må kontrollere entitetsmedlemmer, gruppeforeldre og sykler, og bygge barnelisten i minnet. Migrering av eksisterende bokprosjektdata gjenstår.",
+    "entityRegisterImplementation": "Ett register entities.<uuid> med hele entityRepresentation og kind. relations.entities, entityRepresentation i relasjonsposten og name i groups er tatt ut. Besluttet 18.11.2026, ikke implementert i Swift. Dekoderen må kontrollere at alle entitetsreferanser finnes og har riktig kind. Migrering av eksisterende relations.entities og relations.records gjenstår.",
+    "entityRegisterStorage": "Logisk sannhet er eierens EntityData; registeret er der entiteten bor. Fysisk plassering er ikke en enhet: eieren bruker iPhone, iPad, Mac og sky, og det mest tilgjengelige stedet er ikke nødvendigvis telefonen eller den lokale Mac-en. Registeret skal derfor kunne ha replikaer på flere enheter og i sky, og oppslag går til den replikaen som er tilgjengelig. Valg av replika, synk og konflikthåndtering er en egen lagringskontrakt som ikke er skrevet. Indeks (B-tre eller database) for store registre er lagringsimplementasjon og står ikke i skjemaet. Perspective er en avledet visning bygget fra registeret, ikke et eget lager.",
     "conferenceDecisionSource": "CellProtocolDocuments Book/conference_entity_template_v0.json"
   },
   "$defs": {
@@ -2474,15 +2494,7 @@
           ]
         },
         "entityRef": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Referanse til entitets-uuid i relations.entities, lagret bare fra relasjon til entitet. Motsatt retning, fra entitet til relasjoner, bygges ved dekoding, i minnet."
+          "$ref": "#/$defs/WeightedEntityReference"
         },
         "perspectiveRef": {
           "anyOf": [
@@ -2506,14 +2518,15 @@
         }
       },
       "required": [
-        "displayName"
+        "displayName",
+        "entityRef"
       ],
       "x-haven": {
         "status": "runtime-model",
         "source": "CellProtocol/Sources/CellBase/PersistingCells/EntityRelationRecordV1.swift",
         "validationBoundary": "Codable structure plus selected constraints; runtime validation is still required."
       },
-      "description": "entityRef er den persisterte kanten til entiteten. Øvrige felt er beholdt som mulige avledede sammendrag, til vurdering; ingen separat autoritativ kontaktprofil."
+      "description": "entityRef er den persisterte, vektede kanten (Weighted) til entiteten. Øvrige felt er beholdt som mulige avledede sammendrag, til vurdering; ingen separat autoritativ kontaktprofil."
     },
     "EntityRelationRecord": {
       "type": "object",
@@ -2568,9 +2581,6 @@
         "revision": {
           "type": "integer",
           "minimum": 1
-        },
-        "entityRepresentation": {
-          "$ref": "#/$defs/EntityRepresentation"
         }
       },
       "required": [
@@ -2583,8 +2593,7 @@
         "tags",
         "createdAt",
         "updatedAt",
-        "revision",
-        "entityRepresentation"
+        "revision"
       ],
       "x-haven": {
         "status": "decided-target-with-open-migration",
@@ -2621,9 +2630,16 @@
               }
             ]
           }
+        },
+        {
+          "not": {
+            "required": [
+              "entityRepresentation"
+            ]
+          }
         }
       ],
-      "description": "Metadata rundt kontaktens EntityRepresentation. Interest/Purpose bæres av grafen; kontaktkanaler ligger i person.contact.endpoints; bevis indekseres under proofs. Formålsoppfyllelse må måles, og er ikke bevist av kantvekten alene. Blokkering, invitasjoner og kilde/proveniens krever en bevart, eksplisitt kontrakt før migrering."
+      "description": "Metadata rundt kontaktens EntityRepresentation. Interest/Purpose bæres av grafen; kontaktkanaler ligger i person.contact.endpoints; bevis indekseres under proofs. Formålsoppfyllelse må måles, og er ikke bevist av kantvekten alene. Blokkering, invitasjoner og kilde/proveniens krever en bevart, eksplisitt kontrakt før migrering. Relasjonsposten bærer ikke entityRepresentation; den ligger i entities.<entityRef>. Relasjonens vekt ligger på kanten subject.entityRef, som er en Weighted (vekt og referanse). Besluttet 15.12.2026. Besluttet 18.11.2026, ikke implementert i Swift."
     },
     "EntityRelationInteractionEvent": {
       "type": "object",
@@ -4703,27 +4719,209 @@
     "ConferenceParticipantSlice": {
       "type": "object",
       "title": "Conference participant slice",
-      "description": "Bare deltakerens eget for én konferanse. Alle feltene er valgfrie. Andre nøkler er gyldige utvidelser. En EntityRepresentation skal ikke ligge noe sted under posten.",
-      "allOf": [
-        {
-          "$ref": "#/$defs/WithoutEmbeddedRepresentation"
-        }
-      ],
+      "description": "Egen domeneskive ved roten. Formålssnapshot fornyes ved påmelding og deltakelse; consentRecords er ikke autoritativt Agreement-samtykke. 21.11: bare deltakerens eget og bare referanser til EntityRepresentasjoner. Alle feltene er valgfrie; andre nøkler er gyldige utvidelser. En EntityRepresentation skal ikke ligge noe sted under posten.",
+      "x-haven": {
+        "status": "decided-target",
+        "movedFrom": "person.conference"
+      },
       "properties": {
+        "registration": {
+          "type": "object",
+          "title": "Conference registration",
+          "description": "Participant registration binding and display metadata.",
+          "x-haven": {
+            "keypath": "person.conference.registration",
+            "sourceLine": 429,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferenceRegistrationCell",
+            "derived": false
+          }
+        },
+        "profile": {
+          "type": "object",
+          "title": "Conference profile draft",
+          "description": "Participant-owned profile data before public publication.",
+          "x-haven": {
+            "keypath": "person.conference.profile",
+            "sourceLine": 430,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferenceOnboardingCell",
+            "derived": false
+          }
+        },
+        "purposeSnapshot": {
+          "type": "object",
+          "title": "Conference purpose snapshot",
+          "description": "Purpose/interests snapshot used for conference matching.",
+          "x-haven": {
+            "keypath": "person.conference.purposeSnapshot",
+            "sourceLine": 431,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferenceOnboardingCell",
+            "derived": false
+          }
+        },
+        "consentRecords": {
+          "type": "object",
+          "title": "Conference consent records",
+          "description": "Consent records keyed by purpose.",
+          "x-haven": {
+            "keypath": "person.conference.consentRecords",
+            "sourceLine": 432,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferencePublicProfileCell",
+            "derived": false
+          }
+        },
+        "visibilityPolicies": {
+          "type": "object",
+          "title": "Conference visibility policies",
+          "description": "Field-level visibility policy for conference publication.",
+          "x-haven": {
+            "keypath": "person.conference.visibilityPolicies",
+            "sourceLine": 433,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferencePublicProfileCell",
+            "derived": false
+          }
+        },
+        "publicProfiles": {
+          "type": "object",
+          "title": "Conference public profiles",
+          "description": "Explicitly published conference profile read models.",
+          "x-haven": {
+            "keypath": "person.conference.publicProfiles",
+            "sourceLine": 434,
+            "status": "registry-described",
+            "visibilityClass": "public",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferencePublicProfileCell",
+            "derived": false
+          }
+        },
+        "defaultPublicProfileId": {
+          "type": "string",
+          "title": "Default public profile id",
+          "description": "Pointer to the active public profile.",
+          "x-haven": {
+            "keypath": "person.conference.defaultPublicProfileId",
+            "sourceLine": 435,
+            "status": "registry-described",
+            "visibilityClass": "public",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferencePublicProfileCell",
+            "derived": false
+          }
+        },
+        "agenda": {
+          "type": "object",
+          "title": "Conference agenda",
+          "description": "Participant-owned agenda preferences. 15.12.2026: valgte sesjoner ligger i choices. Andre nøkler er gyldige utvidelser.",
+          "x-haven": {
+            "keypath": "person.conference.agenda",
+            "sourceLine": 436,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferenceAgendaCell",
+            "derived": false
+          },
+          "properties": {
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "maxLength": 36,
+                "description": "Sesjons-uuid."
+              },
+              "description": "Valgte sesjoner."
+            }
+          }
+        },
+        "recommendationPreferences": {
+          "type": "object",
+          "title": "Recommendation preferences",
+          "description": "Tracks, search and meeting-intent preferences.",
+          "x-haven": {
+            "keypath": "person.conference.recommendationPreferences",
+            "sourceLine": 437,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferenceRecommendationCell",
+            "derived": false
+          }
+        },
+        "availability": {
+          "type": "object",
+          "title": "Meeting availability",
+          "description": "Participant-owned meeting slots.",
+          "x-haven": {
+            "keypath": "person.conference.availability",
+            "sourceLine": 438,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferenceSchedulingCell",
+            "derived": false
+          }
+        },
+        "scheduling": {
+          "type": "object",
+          "title": "Scheduling state",
+          "description": "Meeting export and scheduling state.",
+          "x-haven": {
+            "keypath": "person.conference.scheduling",
+            "sourceLine": 439,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferenceSchedulingCell",
+            "derived": false
+          }
+        },
+        "updatedAt": {
+          "type": "string",
+          "title": "Conference update timestamp",
+          "description": "Last updated timestamp for the conference slice.",
+          "x-haven": {
+            "keypath": "person.conference.updatedAt",
+            "sourceLine": 440,
+            "status": "registry-described",
+            "visibilityClass": "private",
+            "storageDomain": "entity-anchor",
+            "mutability": "read-write",
+            "sourceOfTruthLabel": "ConferenceParticipantEntityContract",
+            "derived": false
+          }
+        },
         "role": {
           "type": "string",
           "description": "Deltakerens rolle ved konferansen."
         },
-        "agendaChoices": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            "maxLength": 36,
-            "description": "Sesjons-uuid."
-          },
-          "description": "Valgte sesjoner."
-        },
+        "agendaChoices": false,
         "matchConsent": {
           "type": "object",
           "description": "Hvilke av deltakerens identiteter som kan matches, og for hvilke formål. Innholdet fastsettes i fase 5."
@@ -4758,9 +4956,14 @@
               }
             ]
           },
-          "description": "Referanser (uuid eller cell:///…) til EntityRepresentasjoner som ligger utenfor posten."
+          "description": "Referanser til EntityRepresentasjoner som ligger utenfor posten: entitets-uuid i entities, eller cell:///…"
         }
-      }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/WithoutEmbeddedRepresentation"
+        }
+      ]
     },
     "WithoutEmbeddedRepresentation": {
       "description": "Rekursiv sperre: ingen nøkkel entityRepresentation eller entityRepresentations, og intet objekt med type EntityRepresentation.",
@@ -4788,6 +4991,32 @@
       },
       "items": {
         "$ref": "#/$defs/WithoutEmbeddedRepresentation"
+      }
+    },
+    "WeightedEntityReference": {
+      "type": "object",
+      "title": "Weighted entity reference",
+      "description": "Weight<EntityRepresentation> i referanseform: weight og reference til en entitet i entities. Samme kant som WeightOfEntityRepresentation, men uten innebygd value, fordi ingen EntityRepresentation ligger under en relasjon. Lagres bare fra relasjon til entitet; motsatt retning bygges ved dekoding, i minnet. Vekt er ikke en sannsynlighet eller et Grant. Besluttet 15.12.2026, ikke implementert i Swift.",
+      "properties": {
+        "weight": {
+          "type": "number"
+        },
+        "reference": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "maxLength": 36,
+          "description": "Entitets-uuid i entities."
+        },
+        "value": false
+      },
+      "required": [
+        "weight",
+        "reference"
+      ],
+      "additionalProperties": true,
+      "x-haven": {
+        "status": "decided-target",
+        "source": "CellProtocol/Sources/CellBase/PurposeAndInterest/Weight.swift"
       }
     }
   },

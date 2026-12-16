@@ -8,6 +8,8 @@ on:
       - "Package.resolved"
       - "Sources/**"
       - "Tests/**"
+      - "commons/help-packs/**"
+      - "commons/skills/cellconfiguration-skeleton-authoring/**"
   push:
     branches:
       - main
@@ -17,6 +19,8 @@ on:
       - "Package.resolved"
       - "Sources/**"
       - "Tests/**"
+      - "commons/help-packs/**"
+      - "commons/skills/cellconfiguration-skeleton-authoring/**"
   workflow_dispatch:
 
 permissions:
@@ -27,6 +31,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  skeleton-help-pack:
+    # purpose://candidate.modellhjelp-skeleton.pack-follows-code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Skeleton help pack is built from its current sources
+        run: python3 commons/help-packs/skeleton/build_pack.py --check
+
   persisted-cell-file-bounds:
     name: Persisted Cell file bounds
     runs-on: ubuntu-latest
@@ -101,7 +113,7 @@ jobs:
             BridgeDiagnosticPrivacyTests BridgeSigningBackpressureTests BridgeSigningBackpressureCodecTests IdentityLinkGenesisClassificationTests \
             FlowElementPusherSecurityTests EntityRelationRecordV1Tests \
             EntityRelationAdmissionSecurityTests CellStoragePathPolicyTests VaultCellTests VaultIdeaRetentionTests \
-            SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases InteropFixturesV1MembershipCases ValueTypeEquatableTests EntityAuthorityReplicaStoreTests FlowPlacementTests \
+            SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests SkeletonHelpPackTests SkeletonHelpTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases InteropFixturesV1MembershipCases ValueTypeEquatableTests EntityAuthorityReplicaStoreTests FlowPlacementTests \
             FlowPlacementRunnerTests IdentityLinkClientTests \
             GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests GroupMembershipTests; do
             cp "Tests/CellBaseTests/${suite}.swift" "${gate_root}/Tests/DeviceIngressLinuxTests/"
@@ -118,6 +130,11 @@ jobs:
           mkdir -p "${gate_root}/fixtures"
           cp -R fixtures/interop "${gate_root}/fixtures/"
           cp -R fixtures/skeleton-wp-r1 "${gate_root}/fixtures/"
+          # The skeleton help pack and the skill reference its tests compare against.
+          mkdir -p "${gate_root}/commons/help-packs" "${gate_root}/commons/skills/cellconfiguration-skeleton-authoring"
+          cp -R commons/help-packs/skeleton "${gate_root}/commons/help-packs/"
+          cp -R commons/skills/cellconfiguration-skeleton-authoring/references \
+            "${gate_root}/commons/skills/cellconfiguration-skeleton-authoring/"
           cp Tests/Linux/DeviceIngressPublicAPINegative.swift \
             "${gate_root}/Tests/DeviceIngressTransportProbe/"
           cp Tests/Linux/DeviceIngressCompositionRootPositive.swift \
