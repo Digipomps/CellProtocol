@@ -20,18 +20,26 @@ OTHER = '33333333-3333-4333-8333-00000000000b'
 
 
 def historical_regressions():
-    """The 25.09 suite asserts byte identity with its own target; run it on that target."""
+    """The 18.11 suite asserts byte identity with its own target; run it on that target.
+
+    The 18.11 validator compares the runtime baseline with `git show HEAD:`, so the
+    temporary copy gets a one-commit repository holding the baseline file.
+    """
     with tempfile.TemporaryDirectory(prefix='entitydata-conference-regression-') as temporary:
         directory = Path(temporary) / 'review'
         shutil.copytree(HERE, directory, ignore=shutil.ignore_patterns('__pycache__'))
-        for script in ('apply_decisions_2026_09_25_skills.py',
-                       'validate_decisions_2026_09_25_skills.py'):
+        git = ['git', '-c', 'user.name=check', '-c', 'user.email=check@example.invalid']
+        subprocess.run(['git', 'init', '-q'], cwd=directory, check=True)
+        subprocess.run(['git', 'add', 'EntityData.review.schema.json'], cwd=directory, check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'baseline'], cwd=directory, check=True)
+        for script in ('apply_decisions_2026_11_18_entity_register.py',
+                       'validate_decisions_2026_11_18_entity_register.py'):
             result = subprocess.run([sys.executable, '-B', script], cwd=directory,
                                     capture_output=True, text=True, env=os.environ.copy())
             if result.returncode:
                 raise RuntimeError(script + '\n' + result.stdout + result.stderr)
-        result = json.loads((directory / 'TARGET-VALIDATION-2026-09-25-SKILLS.json').read_text())
-        return {**result['historicalRegressionChecks'], '2026-09-25-SKILLS': result['checks']}
+        result = json.loads((directory / 'TARGET-VALIDATION-2026-11-18-ENTITY-REGISTER.json').read_text())
+        return {**result['historicalRegressionChecks'], '2026-11-18-ENTITY-REGISTER': result['checks']}
 
 
 def main():
@@ -63,6 +71,8 @@ def main():
         checks.append('Valid Draft 2020-12 schema: ' + value['title'])
     check('Shared definitions identical', graph['$defs'] == schema['$defs'])
     check('Graph metadata mirrors target', graph['x-haven'] == schema['x-haven'])
+    check('Runtime baseline unchanged', hashlib.sha256((HERE / 'EntityData.review.schema.json').read_bytes()).hexdigest() ==
+          'c62ca8f329d229101775158c61fdfce0b0874b0e00211820bea6fb10500c5e2f')
 
     restored = copy.deepcopy(schema)
     del restored['dependentRequired']
@@ -76,8 +86,13 @@ def main():
         restored[field] = old_schema[field]
     check('Schema outside the conference deltas unchanged', restored == old_schema)
     restored_example = copy.deepcopy(example)
-    del restored_example['conference']
+    restored_example['conference'] = old_example['conference']
     check('Previous example data unchanged', restored_example == old_example)
+    old_slice = old_schema['properties']['conference']['additionalProperties']
+    slice_properties = schema['$defs']['ConferenceParticipantSlice']['properties']
+    check('Slice keeps the twelve earlier fields and adds five',
+          set(slice_properties) == current.LEGACY_SLICE_FIELDS | current.NEW_SLICE_FIELDS
+          and all(slice_properties[name] == old_slice['properties'][name] for name in current.LEGACY_SLICE_FIELDS))
 
     key = current.CONFERENCE_UUID
     accepted('Complete example validates', example)
@@ -87,12 +102,13 @@ def main():
     accepted('Cell reference to representation',
              {'conference': {key: {'entityRepresentationRefs': ['cell:///' + MEMBER]}}})
     accepted('Extension key in a post', {'conference': {key: {'fictionalExtension': {'a': 1}}}})
+    accepted('Earlier field inside a keyed post', {'conference': {key: {'agenda': {'x': 1}}}})
     accepted('Proof ref as path, as in contract fixture 11',
              {'conference': {key: {'proofRefs': ['proofs.credentials.c1']}}})
     rejected('Proof ref that is neither uuid nor path', {'conference': {key: {'proofRefs': ['c1']}}})
     rejected('Unkeyed slice', {'conference': {'role': 'participant'}})
     for field in sorted(current.LEGACY_SLICE_FIELDS):
-        rejected('Legacy unkeyed field: ' + field, {'conference': {field: {}}})
+        rejected('Earlier field directly under conference: ' + field, {'conference': {field: {}}})
     node = {'type': 'EntityRepresentation', 'name': 'Fiktiv'}
     for label, post in [
         ('key entityRepresentation', {'entityRepresentation': {}}),
@@ -106,12 +122,18 @@ def main():
     rejected('Reference that is neither uuid nor cell',
              {'conference': {key: {'entityRepresentationRefs': ['Ola']}}})
 
-    organizer = {'name': 'Fiktiv arrangør', 'members': [MEMBER, OTHER], 'admins': [MEMBER]}
+    organizer = {'members': [MEMBER, OTHER], 'admins': [MEMBER]}
     accepted('Organizer group with admins', {'groups': {ORG: organizer}})
     check('Separate check rejects admin who is not a member', bool(current.conference_reference_errors(
         {'groups': {ORG: {**organizer, 'members': [OTHER]}}})))
     check('Separate check rejects unknown proof ref', bool(current.conference_reference_errors(
         {'conference': {key: {'proofRefs': [MEMBER]}}})))
+    check('Separate check rejects unknown entity ref', bool(current.conference_reference_errors(
+        {'entities': {}, 'conference': {key: {'entityRepresentationRefs': [MEMBER]}}})))
+    check('Separate check accepts a cell ref', not current.conference_reference_errors(
+        {'conference': {key: {'entityRepresentationRefs': ['cell:///' + MEMBER]}}}))
+    check('Example passes both reference checks', not current.previous.reference_errors(example)
+          and not current.conference_reference_errors(example))
 
     template = {'ref': '8d3e2a61-6b1f-4c1e-9f5e-2c0b7a4d0001', 'version': '0.1.0'}
     event = {'ownedBy': ORG, 'name': 'Konferanse 1', 'startsAt': '2027-08-10T08:00:00Z',

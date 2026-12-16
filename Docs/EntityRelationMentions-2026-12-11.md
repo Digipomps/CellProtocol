@@ -12,3 +12,7 @@ the owner's entity records it as a relation, and the message as a reference.
 - Events without the field encode exactly as before, so stored events still compare equal on replay.
 
 Writes still go only through the owner-proven batch (`haven.entity-relation-batch.v1`). Nothing here lets anyone but the owner write.
+
+Target schemas: the three additions are applied by the build step
+`Docs/EntityData-Review-2026-09-11/apply_decisions_2026_12_15_mentions_agenda.py`. The schema files are
+generated, so edit the step, not the files (a rebuild on 2026-12-15 dropped the hand-written entries).
