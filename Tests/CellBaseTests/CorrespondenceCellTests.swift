@@ -741,3 +741,54 @@ extension CorrespondenceCellTests {
         XCTAssertTrue(verified)
     }
 }
+
+extension CorrespondenceCellTests {
+    /// `inReplyTo` is an unsigned routing hint. A sender that encodes it wrong
+    /// loses the hint; the signed message must still open.
+    func testMalformedReplyReferenceIsDroppedAndTheMessageStillOpens() async throws {
+        let vault = CorrespondenceTestIdentityVault()
+        CellBase.defaultIdentityVault = vault
+        let owner = await vault.identity(for: "hint-owner", makeNewIfNotFound: true)!
+        let recipient = await vault.identity(for: "hint-recipient", makeNewIfNotFound: true)!
+        let prepared = try await CorrespondenceEnvelopeUtility.prepare(
+            message: ChatMessage(owner: owner, content: "svar", contentType: "text/plain"),
+            cellID: "cell", membershipFingerprint: "members", recipients: [recipient], provider: vault)
+        let outer = CorrespondenceOuterEnvelope(
+            messageID: "message", sequence: 1, cellID: "cell", senderIdentityUUID: owner.uuid,
+            purposeRef: "purpose://contact.communication", createdAt: "t", expiresAt: "t",
+            membershipFingerprint: "members", ciphertextSize: 0)
+        let original = try await CorrespondenceEnvelopeUtility.open(
+            storedEnvelope: .init(outer: outer, innerCiphertext: prepared.envelope),
+            recipient: recipient, sender: owner, provider: vault)
+        let base = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(original.inner)) as? [String: Any])
+
+        let cases: [(wire: Any, expected: String?)] = [
+            ("msg-the-question", "msg-the-question"),
+            (NSNull(), nil),
+            (42, nil),
+            (true, nil),
+            (["id": "x"], nil),
+            (["x"], nil),
+        ]
+        for (wire, expected) in cases {
+            var json = base
+            json["inReplyTo"] = wire
+            let envelope = try await ContentCryptoEnvelopeUtility.seal(
+                plaintext: JSONSerialization.data(withJSONObject: json), sender: owner,
+                recipients: [recipient], provider: vault, suite: CorrespondenceEnvelopeUtility.suite,
+                associatedDataContext: CorrespondenceEnvelopeUtility.associatedDataContext(
+                    cellID: "cell", membershipFingerprint: "members"))
+            do {
+                let opened = try await CorrespondenceEnvelopeUtility.open(
+                    storedEnvelope: .init(outer: outer, innerCiphertext: envelope),
+                    recipient: recipient, sender: owner, provider: vault)
+                XCTAssertEqual(opened.inner.inReplyTo, expected, "inReplyTo: \(wire)")
+                XCTAssertEqual(opened.inner.content, "svar")
+                XCTAssertTrue(opened.senderVerified)
+            } catch {
+                XCTFail("inReplyTo \(wire) made the message unopenable: \(error)")
+            }
+        }
+    }
+}
