@@ -40,12 +40,14 @@ Støttede toppfelter er:
 ## Supported Skeleton Elements
 
 Dette er de faktiske `SkeletonElement`-casene som finnes i koden nå
-(`decodeKnownElement` i `SkeletonDescription.swift`, sjekket 2026-11-21):
+(`decodeKnownElement` i `SkeletonDescription.swift`, sjekket 2026-12-13;
+`SkeletonHelpPackTests` feiler hvis lista og koden skilles):
 
 - Oppsett: `VStack`, `HStack`, `ZStack`, `Grid`, `ScrollView`, `Section`,
   `Tabs`, `NavigationBar`, `Spacer`, `Divider`
 - Tekst og bilde: `Text`, `Image`
-- Inndata: `TextField`, `TextArea`, `Toggle`, `Picker`, `Button`, `FileUpload`
+- Inndata: `TextField`, `TextArea`, `Toggle`, `Picker`, `TimeInput`, `DateInput`,
+  `Button`, `FileUpload`
 - Data: `List`, `Tree`, `Object`, `Reference`, `Visualization`
 - Annet: `Audio`, `AudioQueue`, `ComponentSurface`
 - `AttachmentField` (eldre alias for opplasting; bruk `FileUpload`)
