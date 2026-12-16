@@ -58,9 +58,22 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         var identityDomain: String
         var name: String?
         var feedProperties: FeedProperties?
+        /// Set only by the peer's own description of the Cell behind this bridge.
+        var describedOwner: Identity?
+        var described = false
     }
     private let descriptionStateLock = NSLock()
     private var descriptionState: DescriptionState
+
+    /// The concrete Cell and owner named by the peer's description; nil until
+    /// a description has been received on this bridge.
+    var describedProofTarget: (scope: BridgeIdentityProofScope, owner: Identity?)? {
+        withDescriptionStateLock {
+            guard descriptionState.described else { return nil }
+            return (BridgeIdentityProofScope(domain: descriptionState.identityDomain, resource: descriptionState.uuid),
+                    descriptionState.describedOwner)
+        }
+    }
 
     public var uuid: String {
         get { withDescriptionStateLock { descriptionState.uuid } }
@@ -272,7 +285,9 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         connectionStateLock = lifecycleLock
         auditor = BridgeBaseAuditor(lock: lifecycleLock)
         retirementWork = BridgeRetirementWork(lock: lifecycleLock)
-        identityProofAuthorization = BridgeIdentityProofAuthorization(owner: config.owner, scopes: config.identityProofScopes)
+        identityProofAuthorization = BridgeIdentityProofAuthorization(owner: config.owner, scopes: config.identityProofScopes,
+                                                                      ownNamedRequest: config.identityProofOwnNamedRequest,
+                                                                      describedDomain: config.identityProofDescribedDomain)
         bridgeLog("Bridge base initialized")
         self.owner = config.owner
         
@@ -1289,13 +1304,16 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
     
     private func configure(from description: AnyCell) {
         withDescriptionStateLock {
-            identityProofAuthorization.discovered(domain: description.identityDomain, resource: description.uuid)
+            identityProofAuthorization.discovered(domain: description.identityDomain, resource: description.uuid,
+                                                  owner: description.owner)
             descriptionState = DescriptionState(
                 uuid: description.uuid,
                 agreementTemplate: description.agreementTemplate,
                 identityDomain: description.identityDomain,
                 name: description.name,
-                feedProperties: description.feedProperties
+                feedProperties: description.feedProperties,
+                describedOwner: description.owner?.publicIdentitySnapshot(),
+                described: true
             )
         }
         // Subscriber callbacks and async proof traffic must never run with the

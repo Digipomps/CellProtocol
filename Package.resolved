@@ -73,15 +73,6 @@
       }
     },
     {
-      "identity" : "random-swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/GiacomoLeopizzi/random-swift",
-      "state" : {
-        "revision" : "a716c4b221d862d16730680560e62f749ca689ea",
-        "version" : "1.0.0"
-      }
-    },
-    {
       "identity" : "routing-kit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/vapor/routing-kit.git",

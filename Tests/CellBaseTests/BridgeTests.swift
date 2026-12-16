@@ -1290,6 +1290,78 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(pathComponents[1].count, 36)
     }
 
+    func testExplicitDefaultPortInRemoteCellReferenceStillBuildsAValidChannelEndpoint() async throws {
+        // A deployment names its guest Cell as cell://host:443/PalazzoGuestShell (an explicit
+        // port is required there). The channel audience must not carry :443, or
+        // BridgeChannelAuthentication.Endpoint rejects it as malformed before any handshake.
+        let resolver = CellResolver.sharedInstance
+        let vault = EphemeralIdentityVault()
+        CellBase.defaultCellResolver = resolver
+        CellBase.defaultIdentityVault = vault
+        RecordingBridgeTransport.reset()
+        try await resolver.registerTransport(RecordingBridgeTransport.self, for: "wss")
+        let host = "default-port-guest.example"
+        resolver.registerRemoteCellHost(host, route: RemoteCellHostRoute(websocketEndpoint: "bridgehead", schemePreference: .automatic))
+        defer { resolver.unregisterRemoteCellHost(host) }
+        let requesterValue = await vault.identity(for: "default-port-requester", makeNewIfNotFound: true)
+        let requester = try XCTUnwrap(requesterValue)
+
+        _ = try await resolver.cellAtEndpoint(endpoint: "cell://\(host):443/PalazzoGuestShell", requester: requester)
+        let setupURL = try XCTUnwrap(RecordingBridgeTransport.recordedSetupURL())
+        let components = try XCTUnwrap(URLComponents(url: setupURL, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.scheme, "wss")
+        XCTAssertEqual(components.host, host)
+        XCTAssertNil(components.port, "wss:443 is the default and must not be spelled out")
+        XCTAssertNoThrow(try BridgeChannelAuthentication.Endpoint(url: setupURL, domain: "bridge"))
+
+        XCTAssertNil(CellResolver.nonDefaultWebSocketPort(443, scheme: "wss"))
+        XCTAssertNil(CellResolver.nonDefaultWebSocketPort(80, scheme: "ws"))
+        XCTAssertEqual(CellResolver.nonDefaultWebSocketPort(8443, scheme: "wss"), 8443)
+        XCTAssertEqual(CellResolver.nonDefaultWebSocketPort(443, scheme: "ws"), 443)
+        XCTAssertNil(CellResolver.nonDefaultWebSocketPort(nil, scheme: "wss"))
+    }
+
+    func testOwnedCompanionPolicyAcceptsOnlyExactNamesAndOneDomainFromTheHost() throws {
+        let resolver = CellResolver.sharedInstance
+        let host = "companion-policy.example"
+        defer { resolver.unregisterRemoteOwnedCompanionCells(host: host, publisher: "GuestShell") }
+        XCTAssertNoThrow(try resolver.registerRemoteOwnedCompanionCells(host: host, identityDomain: "scaffold-domain",
+            publisher: "GuestShell", companions: ["EntityAnchor"]))
+        // A concrete domain can only be given for a named Cell of this policy.
+        XCTAssertNoThrow(try resolver.registerRemoteOwnedCompanionCells(host: host, identityDomain: "scaffold-domain",
+            publisher: "GuestShell", companions: ["EntityAnchor"], concreteDomains: ["EntityAnchor": "private"]))
+        for bad in [["Unlisted": "private"], ["EntityAnchor": "*"], ["EntityAnchor": ""]] {
+            XCTAssertThrowsError(try resolver.registerRemoteOwnedCompanionCells(host: host, identityDomain: "scaffold-domain",
+                publisher: "GuestShell", companions: ["EntityAnchor"], concreteDomains: bad))
+        }
+        // A second policy cannot move the host to another domain.
+        XCTAssertThrowsError(try resolver.registerRemoteOwnedCompanionCells(host: host, identityDomain: "other-domain",
+            publisher: "OtherShell", companions: [])) {
+            XCTAssertEqual($0 as? CellResolver.RemoteOwnedCompanionError, .invalidPolicy)
+        }
+        let invalid: [(String, String, String, [String])] = [
+            ("", "scaffold-domain", "GuestShell", ["EntityAnchor"]),
+            (host, "", "GuestShell", ["EntityAnchor"]),
+            (host, "*", "GuestShell", ["EntityAnchor"]),
+            (host, "scaffold-domain", "", ["EntityAnchor"]),
+            (host, "scaffold-domain", "Guest/Shell", ["EntityAnchor"]),
+            (host, "scaffold-domain", "GuestShell", ["*"]),
+            (host, "scaffold-domain", "GuestShell", ["Entity Anchor"]),
+            (host, "scaffold-domain", "GuestShell", ["../EntityAnchor"]),
+            (host, "scaffold-domain", "GuestShell", ["EntityAnchor", "EntityAnchor"]),
+            (host, "scaffold-domain", "GuestShell", ["GuestShell"]),
+            (host, "scaffold-domain", "GuestShell", [UUID().uuidString]),
+            (host, "scaffold-domain", UUID().uuidString, ["EntityAnchor"]),
+            (host, "scaffold-domain", "GuestShell", ["A", "B", "C", "D", "E"])
+        ]
+        for (h, domain, publisher, companions) in invalid {
+            XCTAssertThrowsError(try resolver.registerRemoteOwnedCompanionCells(host: h, identityDomain: domain,
+                publisher: publisher, companions: companions), "\(domain) \(publisher) \(companions)") {
+                XCTAssertEqual($0 as? CellResolver.RemoteOwnedCompanionError, .invalidPolicy)
+            }
+        }
+    }
+
     func testCellResolverAutomaticRemoteRoutesUseCleartextOnlyForLoopback() async throws {
         let previousWebSocketSecurityPolicy = CellBase.webSocketSecurityPolicy
         CellBase.webSocketSecurityPolicy = .developmentOnlyInsecureAllowed

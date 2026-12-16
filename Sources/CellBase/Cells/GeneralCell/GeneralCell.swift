@@ -503,9 +503,41 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
               await checkIdentityOrigin(runtimeOwner, against: owner) else {
             return false
         }
+        // The requester has proven control of the owner key above. A bridge
+        // vault is only a signing proxy back to a remote peer: it must not
+        // replace a local vault already attached to the stored owner. The
+        // owner object can be shared with the local session that created this
+        // Cell; overwriting its vault with the proxy made that session unable
+        // to sign its own origin proofs (HD-0455).
+        guard Self.shouldRebindOwnerVault(existing: owner.identityVault, incoming: runtimeOwner.identityVault) else {
+            return true
+        }
         owner.identityVault = runtimeOwner.identityVault
         owner.homeVaultReference = runtimeOwner.homeVaultReference
         return true
+    }
+
+    /// For the resolver only: the requester has just proven control of the owner
+    /// key for the named request that selected this Cell (fresh nonce, verified
+    /// against the key whose fingerprint equals the stored owner's). Binds the
+    /// runtime vault without a second, concrete challenge the remote requester
+    /// cannot yet be bound to.
+    func bindStoredOwnerAfterNamedRequestProof(_ runtimeOwner: Identity) -> Bool {
+        guard identitiesReferenceSame(owner, runtimeOwner), runtimeOwner.identityVault != nil else {
+            return false
+        }
+        if Self.shouldRebindOwnerVault(existing: owner.identityVault, incoming: runtimeOwner.identityVault) {
+            owner.identityVault = runtimeOwner.identityVault
+            owner.homeVaultReference = runtimeOwner.homeVaultReference
+        }
+        return true
+    }
+
+    /// A local vault is never displaced by a bridge signing proxy. Every other
+    /// combination keeps the existing per-request rebinding.
+    static func shouldRebindOwnerVault(existing: IdentityVaultProtocol?, incoming: IdentityVaultProtocol?) -> Bool {
+        guard incoming is BridgeIdentityVault, let existing else { return true }
+        return existing is BridgeIdentityVault
     }
 
     /// Returns true only when the requester references the stored owner and
