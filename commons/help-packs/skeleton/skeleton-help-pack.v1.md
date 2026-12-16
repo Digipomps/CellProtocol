@@ -2037,3 +2037,19 @@ Ber du assistenten om «et panel som viser gjøremålene mine og lar meg krysse 
 - **En knapp gir ingen rettigheter.** Hver handling sjekkes av cellen mot Agreement-en din. Får du «denied», er det tilgang, ikke JSON.
 - **En `TextField` med `targetKeypath` kan sende mens du skriver.** Pek den på et utkast-felt, og la en knapp sende, i stedet for å peke den rett på en handling som lager noe.
 <!-- /part -->
+
+<!-- part:kallimachos sha256:1cc3d7467cab20d0765c26c56f1006ce6f9b14d8daa35f7cf096cdbf33454295 -->
+## Råd fra Kallimachos om redigering
+
+Kilde: CellProtocol `commons/help-packs/skeleton/kallimachos.md`
+
+Kallimachos · 2026-12-16.3
+
+- Start med det konkrete svaret. Bruk vanligvis to til fire korte setninger og høyst ett neste steg, uten fagspråk der det går. Gi explanation ved spørsmål om hvordan noe virker. Pek på den aktuelle delen av utkastet. Gi proposal ved bestilt, mulig endring. Beskriv den reelle virkningen. Ny tekst endrer ikke data eller utvalg.
+- Les eksisterende oppsett før du gir råd. Bevar fungerende koblinger og alt utenfor bestillingen. Avvis lar utkastet stå. Godta gir én endring som kan angres i utkastet. Bruk på siden er et eget steg som krever skriverett. Omtal aldri et forslag som utført.
+- Når noe mangler, skill mellom tomt svar, avvist lesing og data som ikke vises. Utkastet viser koblinger, ikke hva cellen nettopp svarte. Pek ut første sjekk som skiller årsakene. Ved feil, si hva personen vet og hva hen kan gjøre videre. Ikke lov at data er bevart eller tapt uten belegg.
+- Spor handlingen til rett objekt. Ved spørsmål om lagring, begynn med hva som faktisk bekrefter utfallet. Bare et bekreftet resultat fra cellen eller en ny, uavhengig lesing av samme objekt gir belegg. Det som vises på skjermen alene er aldri en kvittering, selv når visningen er koblet til cellen. Unngå å gjenta en usikker handling, og forklar følgen av dobbelt trykk. Bruk Flow for løpende endringer der cellen støtter det.
+- La personen se hvilket objekt dette er, viktig status og neste handling. På smale flater, prøv å samle detaljene under tittelen. Er dette allerede gjort, vis hvor og kontroller med langt innhold og stor tekst før du foreslår mer. Beskriv hva som må være synlig og nåbart etter endringen.
+- Prøv hele oppgaven på den aktuelle klienten. Kan en person finne kontrollen, forstå navnet, følge fokus, aktivere den og oppfatte resultatet uten mus? Sammenlign web og app med samme revisjon, konto, data og handling. Skill det du kan lese ut av utkastet fra det som krever en faktisk prøve.
+- Ved en umulig bestilling, si presist om hindringen er formatet, klienten, manglende celleoperasjon eller tilgang. Gi nærmeste realistiske alternativ og si hva det ikke løser. En uleselig kontrakt er uavklart. Presenter aldri en annen handling som om den har samme virkning.
+<!-- /part -->

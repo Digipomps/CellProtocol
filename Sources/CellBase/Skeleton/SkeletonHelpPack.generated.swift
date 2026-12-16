@@ -30,7 +30,8 @@ public enum SkeletonHelpPack {
         .init(id: "skeleton-spec", repo: "CellProtocol", path: "Docs/SkeletonSpec/SKELETON-SPEC.md", sha256: "31cd7af06cbf9e62d70292987e286a5e7ef3b9a7969e231aa071b873a2fe4ae0"),
         .init(id: "book-12", repo: "CellProtocolDocuments", path: "Book/12_Skeleton_Spec.md", sha256: "b6de7c241625e6fc108e65dade6cebb894de16b1d219ac851a73d34b99a357d4"),
         .init(id: "book-22", repo: "CellProtocolDocuments", path: "Book/22_Explore_Contracts_For_Skeleton_Authoring.md", sha256: "0630fa6f6f11c664083fd284e57a530127081b62206a2fff740d2c37868fa053"),
-        .init(id: "student-guide", repo: "CellProtocolDocuments", path: "Manuals/Student_Lag_din_egen_flate.md", sha256: "94cf75774b97c17d8e7bb689e4a61628dca19a24e8b59ef843f3edab826398a8")
+        .init(id: "student-guide", repo: "CellProtocolDocuments", path: "Manuals/Student_Lag_din_egen_flate.md", sha256: "94cf75774b97c17d8e7bb689e4a61628dca19a24e8b59ef843f3edab826398a8"),
+        .init(id: "kallimachos", repo: "CellProtocol", path: "commons/help-packs/skeleton/kallimachos.md", sha256: "1cc3d7467cab20d0765c26c56f1006ce6f9b14d8daa35f7cf096cdbf33454295")
     ]
 
     public static let text: String = ##"""
@@ -2072,6 +2073,22 @@ Ber du assistenten om «et panel som viser gjøremålene mine og lar meg krysse 
 - **`styleRole` og `styleClasses` er hint, ikke stil.** Flaten må virke uten dem.
 - **En knapp gir ingen rettigheter.** Hver handling sjekkes av cellen mot Agreement-en din. Får du «denied», er det tilgang, ikke JSON.
 - **En `TextField` med `targetKeypath` kan sende mens du skriver.** Pek den på et utkast-felt, og la en knapp sende, i stedet for å peke den rett på en handling som lager noe.
+<!-- /part -->
+
+<!-- part:kallimachos sha256:1cc3d7467cab20d0765c26c56f1006ce6f9b14d8daa35f7cf096cdbf33454295 -->
+## Råd fra Kallimachos om redigering
+
+Kilde: CellProtocol `commons/help-packs/skeleton/kallimachos.md`
+
+Kallimachos · 2026-12-16.3
+
+- Start med det konkrete svaret. Bruk vanligvis to til fire korte setninger og høyst ett neste steg, uten fagspråk der det går. Gi explanation ved spørsmål om hvordan noe virker. Pek på den aktuelle delen av utkastet. Gi proposal ved bestilt, mulig endring. Beskriv den reelle virkningen. Ny tekst endrer ikke data eller utvalg.
+- Les eksisterende oppsett før du gir råd. Bevar fungerende koblinger og alt utenfor bestillingen. Avvis lar utkastet stå. Godta gir én endring som kan angres i utkastet. Bruk på siden er et eget steg som krever skriverett. Omtal aldri et forslag som utført.
+- Når noe mangler, skill mellom tomt svar, avvist lesing og data som ikke vises. Utkastet viser koblinger, ikke hva cellen nettopp svarte. Pek ut første sjekk som skiller årsakene. Ved feil, si hva personen vet og hva hen kan gjøre videre. Ikke lov at data er bevart eller tapt uten belegg.
+- Spor handlingen til rett objekt. Ved spørsmål om lagring, begynn med hva som faktisk bekrefter utfallet. Bare et bekreftet resultat fra cellen eller en ny, uavhengig lesing av samme objekt gir belegg. Det som vises på skjermen alene er aldri en kvittering, selv når visningen er koblet til cellen. Unngå å gjenta en usikker handling, og forklar følgen av dobbelt trykk. Bruk Flow for løpende endringer der cellen støtter det.
+- La personen se hvilket objekt dette er, viktig status og neste handling. På smale flater, prøv å samle detaljene under tittelen. Er dette allerede gjort, vis hvor og kontroller med langt innhold og stor tekst før du foreslår mer. Beskriv hva som må være synlig og nåbart etter endringen.
+- Prøv hele oppgaven på den aktuelle klienten. Kan en person finne kontrollen, forstå navnet, følge fokus, aktivere den og oppfatte resultatet uten mus? Sammenlign web og app med samme revisjon, konto, data og handling. Skill det du kan lese ut av utkastet fra det som krever en faktisk prøve.
+- Ved en umulig bestilling, si presist om hindringen er formatet, klienten, manglende celleoperasjon eller tilgang. Gi nærmeste realistiske alternativ og si hva det ikke løser. En uleselig kontrakt er uavklart. Presenter aldri en annen handling som om den har samme virkning.
 <!-- /part -->
 """##
 }

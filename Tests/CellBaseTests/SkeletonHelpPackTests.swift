@@ -21,7 +21,7 @@ final class SkeletonHelpPackTests: XCTestCase {
     func testPackNamesItsSources() {
         let ids = SkeletonHelpPack.sources.map(\.id)
         XCTAssertEqual(ids, ["haven-grunnmur", "skill", "schema-and-limits", "examples", "skeleton-spec",
-                             "book-12", "book-22", "student-guide"])
+                             "book-12", "book-22", "student-guide", "kallimachos"])
         for source in SkeletonHelpPack.sources {
             XCTAssertEqual(source.sha256.count, 64, source.id)
             XCTAssertTrue(SkeletonHelpPack.text.contains("<!-- part:\(source.id) sha256:\(source.sha256) -->"), source.id)

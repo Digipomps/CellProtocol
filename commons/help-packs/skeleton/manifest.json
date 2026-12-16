@@ -12,6 +12,7 @@
     {"id": "skeleton-spec", "repo": "CellProtocol", "path": "Docs/SkeletonSpec/SKELETON-SPEC.md", "title": "Skeleton-spesifikasjonen (utdrag)", "sections": ["1. Rammeverk", "2.1 Felt", "3. DateInput", "6. Elementer som ikke er normativt beskrevet ennå", "7. Implementeringsstatus per renderer", "8.1 Felt"]},
     {"id": "book-12", "repo": "CellProtocolDocuments", "path": "Book/12_Skeleton_Spec.md", "title": "Book 12: Skeleton (utdrag)", "sections": ["1. Encoding Rule", "2. Modifiers", "3. Elements", "4. Keypath Rules", "5. Encoding Caveats", "6. Current Practical Gaps"]},
     {"id": "book-22", "repo": "CellProtocolDocuments", "path": "Book/22_Explore_Contracts_For_Skeleton_Authoring.md", "title": "Book 22: Utforskningskontrakter (utdrag)", "sections": ["Current Implementation Ground Truth", "Normative Operation Contract", "Skeleton Binding Rules", "Authoring Workflow"]},
-    {"id": "student-guide", "repo": "CellProtocolDocuments", "path": "Manuals/Student_Lag_din_egen_flate.md", "title": "Studentguiden: Lag din egen flate (utdrag)", "sections": ["2. Hva en flate kan inneholde", "4. Et eksempel", "5. Feller du bør kjenne"]}
+    {"id": "student-guide", "repo": "CellProtocolDocuments", "path": "Manuals/Student_Lag_din_egen_flate.md", "title": "Studentguiden: Lag din egen flate (utdrag)", "sections": ["2. Hva en flate kan inneholde", "4. Et eksempel", "5. Feller du bør kjenne"]},
+    {"id": "kallimachos", "repo": "CellProtocol", "path": "commons/help-packs/skeleton/kallimachos.md", "title": "Råd fra Kallimachos om redigering"}
   ]
 }
