@@ -421,3 +421,62 @@ extension BridgeFeedAndRPCOrderingTests {
         }
     }
 }
+
+private final class FlowRaceLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [String] = []
+    let completed = DispatchSemaphore(value: 0)
+    func add(_ event: String) { lock.withLock { events.append(event) } }
+    var all: [String] { lock.withLock { events } }
+}
+
+extension BridgeFeedAndRPCOrderingTests {
+    // A channel lost while a subscriber is halfway through subscribing to flow()
+    // must still reach it as a failure. OpenCombine's PassthroughSubject can
+    // complete a subscriber before handing it its subscription, and first()
+    // drops such a completion. Apple Combine does not, so this proves it on Linux.
+    func testChannelLossDuringFlowSubscriptionReachesFirst() async throws {
+        let events = try await flowEventsAfterChannelLoss { $0.first().eraseToAnyPublisher() }
+        XCTAssertEqual(events, ["failure"])
+    }
+
+    func testChannelLossDuringFlowSubscriptionReachesPlainSink() async throws {
+        let events = try await flowEventsAfterChannelLoss { $0 }
+        XCTAssertEqual(events, ["failure"])
+    }
+
+    private func flowEventsAfterChannelLoss(
+        _ shape: (AnyPublisher<FlowElement, Error>) -> AnyPublisher<FlowElement, Error>
+    ) async throws -> [String] {
+        let owner = await MockIdentityVault().identity(for: "ordering", makeNewIfNotFound: true)!
+        let wire = BridgeLifecycleWire(), bridge = BridgeBase(owner: owner)
+        wire.channelSession = try await authenticatedSessionFixture(principal: owner)
+        try await bridge.setTransport(wire, connection: .outbound); try bridge.activateAuthenticatedChannel()
+        let publisher = shape(try await bridge.flow(requester: owner))
+        return subscribeDuringChannelLoss(to: publisher, bridge: bridge, owner: owner)
+    }
+
+    private func subscribeDuringChannelLoss(to publisher: AnyPublisher<FlowElement, Error>,
+                                            bridge: BridgeBase, owner: Identity) -> [String] {
+        let log = FlowRaceLog(), held = DispatchSemaphore(value: 0), closed = DispatchSemaphore(value: 0)
+        // The observer runs with the bridge lock held. The subscription below
+        // therefore parks where flow() counts its subscriber, which is after
+        // the subject has registered it and before it has its subscription.
+        bridge.inboundCacheAccessObserver = {
+            held.signal()
+            Thread.sleep(forTimeInterval: 0.5)
+            bridge.close(requester: owner)
+        }
+        Thread { _ = bridge.inboundCacheSnapshot; closed.signal() }.start()
+        held.wait()
+        let subscription = publisher.sink(receiveCompletion: {
+            if case .failure = $0 { log.add("failure") } else { log.add("finished") }
+            log.completed.signal()
+        }, receiveValue: { _ in log.add("value") })
+        closed.wait()
+        _ = log.completed.wait(timeout: .now() + 2)
+        subscription.cancel()
+        bridge.inboundCacheAccessObserver = nil
+        return log.all
+    }
+}
