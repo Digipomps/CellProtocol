@@ -93,6 +93,20 @@ public struct CorrespondenceInnerEnvelope: Codable {
         self.inReplyTo = inReplyTo
     }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        subject = try container.decodeIfPresent(String.self, forKey: .subject)
+        contentType = try container.decode(String.self, forKey: .contentType)
+        content = try container.decode(String.self, forKey: .content)
+        clientMessageID = try container.decode(String.self, forKey: .clientMessageID)
+        owner = try container.decode(Identity.self, forKey: .owner)
+        senderSignature = try container.decode(Data.self, forKey: .senderSignature)
+        attachment = try container.decodeIfPresent(CorrespondenceAttachment.self, forKey: .attachment)
+        // An unsigned hint: a value that is not a string is dropped, so it
+        // cannot make an otherwise valid message unopenable.
+        inReplyTo = try? container.decode(String.self, forKey: .inReplyTo)
+    }
+
     public func chatMessage(
         messageID: String,
         purposeRef: String,
