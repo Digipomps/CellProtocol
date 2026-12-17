@@ -22,6 +22,14 @@ public struct LookupCondition: Codable, Condition {
     }
     
     public func isMet(context: ConnectContext) async -> ConditionState {
+        await isMet(context: context, readTarget: nil)
+    }
+
+    // Only the caller doing this evaluation can supply a scoped target read.
+    // Task-local state inherited while resolving the path carries no authority.
+    typealias TargetRead = (Meddle, String, Identity) async throws -> ValueType
+
+    func isMet(context: ConnectContext, readTarget: TargetRead?) async -> ConditionState {
         if CellBase.debugValidateAccessForEverything { return .met }
         guard let identity = context.identity else {
             return .unresolved
@@ -42,11 +50,12 @@ public struct LookupCondition: Codable, Condition {
                 keypathComponents: keypathArray,
                 resolvedKeypath: resolvedKeypath,
                 identity: identity,
-                context: context
+                context: context, readTarget: readTarget
             )
             return value == expectedValue ? .met : .unmet
         } catch {
-            CellBase.diagnosticLog("LookupCondition failed for \(resolvedKeypath): \(error)", domain: .agreement)
+            // An evaluator's error can contain the value it was asked to check.
+            CellBase.diagnosticLog("LookupCondition could not resolve a value", domain: .agreement)
             return .unresolved
         }
     }
@@ -84,7 +93,7 @@ public struct LookupCondition: Codable, Condition {
         keypathComponents: [Substring],
         resolvedKeypath: String,
         identity: Identity,
-        context: ConnectContext
+        context: ConnectContext, readTarget: TargetRead?
     ) async throws -> ValueType {
         switch contextKey {
         case "identity":
@@ -104,6 +113,7 @@ public struct LookupCondition: Codable, Condition {
             guard let target = try await context.target as? Meddle else {
                 throw ConnectContextError.noTarget
             }
+            if let readTarget { return try await readTarget(target, childKeypath, identity) }
             return try await target.get(keypath: childKeypath, requester: identity)
         case "resolve":
             guard keypathComponents.count > 2 else {

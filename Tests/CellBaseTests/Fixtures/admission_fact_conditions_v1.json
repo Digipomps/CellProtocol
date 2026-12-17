@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "templates": {
+    "oneFact": [
+      {
+        "type": "lookup",
+        "condition": {
+          "uuid": "00000000-0000-0000-0000-000000000001",
+          "name": "Lookup condition",
+          "keypath": "target.admission.friend",
+          "expectedValue": true
+        }
+      }
+    ],
+    "twoFacts": [
+      {
+        "type": "lookup",
+        "condition": {
+          "uuid": "00000000-0000-0000-0000-000000000001",
+          "name": "Lookup condition",
+          "keypath": "target.admission.friend",
+          "expectedValue": true
+        }
+      },
+      {
+        "type": "lookup",
+        "condition": {
+          "uuid": "00000000-0000-0000-0000-000000000002",
+          "name": "Lookup condition",
+          "keypath": "target.admission.colleague",
+          "expectedValue": true
+        }
+      }
+    ],
+    "factAndClaim": [
+      {
+        "type": "prove",
+        "condition": {
+          "uuid": "00000000-0000-0000-0000-000000000001",
+          "name": "conference-attendance",
+          "statement": "identity.claims.ticket = \"oslo-2026\"",
+          "requiredCredentialType": "ConferenceTicket",
+          "subjectClaimPath": "conference"
+        }
+      },
+      {
+        "type": "lookup",
+        "condition": {
+          "uuid": "00000000-0000-0000-0000-000000000002",
+          "name": "Lookup condition",
+          "keypath": "target.admission.friend",
+          "expectedValue": true
+        }
+      }
+    ]
+  },
+  "deviations": [
+    {
+      "id": "reordered",
+      "template": "twoFacts",
+      "matchesTemplate": false,
+      "conditions": [
+        {
+          "type": "lookup",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000002",
+            "name": "Lookup condition",
+            "keypath": "target.admission.colleague",
+            "expectedValue": true
+          }
+        },
+        {
+          "type": "lookup",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "name": "Lookup condition",
+            "keypath": "target.admission.friend",
+            "expectedValue": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "changedValue",
+      "template": "twoFacts",
+      "matchesTemplate": false,
+      "conditions": [
+        {
+          "type": "lookup",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "name": "Lookup condition",
+            "keypath": "target.admission.friend",
+            "expectedValue": false
+          }
+        },
+        {
+          "type": "lookup",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000002",
+            "name": "Lookup condition",
+            "keypath": "target.admission.colleague",
+            "expectedValue": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "changedValueType",
+      "template": "twoFacts",
+      "matchesTemplate": false,
+      "conditions": [
+        {
+          "type": "lookup",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "name": "Lookup condition",
+            "keypath": "target.admission.friend",
+            "expectedValue": "true"
+          }
+        },
+        {
+          "type": "lookup",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000002",
+            "name": "Lookup condition",
+            "keypath": "target.admission.colleague",
+            "expectedValue": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "changedConditionType",
+      "template": "twoFacts",
+      "matchesTemplate": false,
+      "conditions": [
+        {
+          "type": "prove",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "name": "conference-attendance",
+            "statement": "identity.claims.ticket = \"oslo-2026\"",
+            "requiredCredentialType": "ConferenceTicket",
+            "subjectClaimPath": "conference"
+          }
+        },
+        {
+          "type": "lookup",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000002",
+            "name": "Lookup condition",
+            "keypath": "target.admission.colleague",
+            "expectedValue": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "removed",
+      "template": "twoFacts",
+      "matchesTemplate": false,
+      "conditions": [
+        {
+          "type": "lookup",
+          "condition": {
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "name": "Lookup condition",
+            "keypath": "target.admission.friend",
+            "expectedValue": true
+          }
+        }
+      ]
+    }
+  ]
+}

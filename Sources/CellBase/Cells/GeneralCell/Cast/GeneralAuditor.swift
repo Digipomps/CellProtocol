@@ -160,16 +160,49 @@ private final class FlowSubscriptionResources: @unchecked Sendable {
     }
 }
 
+// Independent from UUID-wide owner removals. Match the signed condition
+// by path/value rather than the per-template LookupCondition UUID.
+struct AdmissionFactScope: Codable, Hashable, Sendable {
+    let uuid: String
+    let fingerprint: String
+    let path: String
+
+    init?(_ identity: Identity, path: String) {
+        guard let key = identity.signingPublicKeyFingerprint else { return nil }
+        uuid = identity.uuid
+        fingerprint = key
+        self.path = path
+    }
+
+    func matches(_ identity: Identity) -> Bool {
+        uuid == identity.uuid && fingerprint == identity.signingPublicKeyFingerprint
+    }
+
+    static func scopes(_ agreement: Agreement, for subject: Identity) -> [AdmissionFactScope] {
+        agreement.conditions.compactMap {
+            guard let lookup = $0 as? LookupCondition, case .bool(true) = lookup.expectedValue,
+                  lookup.keypath.hasPrefix("target.") else { return nil }
+            return AdmissionFactScope(subject, path: lookup.keypath)
+        }
+    }
+}
+
 actor GeneralAuditor {
-    typealias AuthorizationSnapshot = (revision: Int, contracts: [Contract], members: [Identity], revokedBefore: [String: TimeInterval])
+    typealias AuthorizationSnapshot = (revision: Int, contracts: [Contract], members: [Identity],
+                                  revokedBefore: [String: TimeInterval], factCutoffs: [AdmissionFactScope: TimeInterval])
     private var subscribedFeeds: [String: AnyPublisher<FlowElement, Error>] = [:]
     private var pendingFlowSubscriptionIDs: [String: String] = [:]
     private var pendingFlowSubscriptionFlights: [String: FlowSubscriptionFlight] = [:]
     private var activeFlowSubscriptionIDs: [String: String] = [:]
     private var flowSubscriptionResources: [String: FlowSubscriptionResources] = [:]
     private var connectedCellEmitters: [String: Emit] = [:]
-    private var admissionSessionsByLabel: [String: AdmissionSession] = [:]
-    private var admissionTargetsByLabel: [String: Emit] = [:]
+    // Session identifiers are wire metadata, never bearer credentials.
+    private struct PendingAdmission {
+        let session: AdmissionSession
+        let target: Emit
+        let subject: Identity
+    }
+    private var pendingAdmissions: [String: PendingAdmission] = [:]
     
     private var setValueForKeyPublisher: PassthroughSubject<SetValueState, Error>?
     
@@ -392,39 +425,31 @@ actor GeneralAuditor {
         return label
     }
 
-    func loadAdmissionSessionForLabel(_ label: String) -> AdmissionSession? {
-        admissionSessionsByLabel[label]
+    func loadAdmissionSessionForLabel(_ label: String, subject: Identity) -> AdmissionSession? {
+        guard let pending = pendingAdmissions[label],
+              pending.subject.referencesSameSigningIdentity(as: subject) else { return nil }
+        return pending.session
     }
 
-    func loadAdmissionSession(id: String) -> AdmissionSession? {
-        admissionSessionsByLabel.values.first(where: { $0.id == id })
+    func admissionForRetry(id: String, principal: Identity, owner: Identity) -> (AdmissionSession, Emit)? {
+        guard let pending = pendingAdmissions.values.first(where: { $0.session.id == id }),
+              pending.subject.referencesSameSigningIdentity(as: principal) ||
+                owner.referencesSameSigningIdentity(as: principal) else { return nil }
+        return (pending.session, pending.target)
     }
 
-    func loadAdmissionSessions() -> [AdmissionSession] {
-        Array(admissionSessionsByLabel.values)
-    }
-
-    func storeAdmissionSession(_ session: AdmissionSession) {
-        admissionSessionsByLabel[session.label] = session
-    }
-
-    func storeAdmissionTarget(_ target: Emit, for label: String) {
-        admissionTargetsByLabel[label] = target
-    }
-
-    func loadAdmissionTargetForLabel(_ label: String) -> Emit? {
-        admissionTargetsByLabel[label]
+    func storeAdmissionSession(_ session: AdmissionSession, target: Emit, subject: Identity) {
+        pendingAdmissions[session.label] = PendingAdmission(session: session, target: target,
+                                                             subject: subject.publicIdentitySnapshot())
     }
 
     func removeAdmissionSessionForLabel(_ label: String) {
-        admissionSessionsByLabel.removeValue(forKey: label)
-        admissionTargetsByLabel.removeValue(forKey: label)
+        pendingAdmissions.removeValue(forKey: label)
     }
-    
-    
 
     private var contracts = [Contract]()
     private var authorizationRevision = 0
+    private var factCutoffs: [AdmissionFactScope: TimeInterval] = [:]
     private var revokedBefore: [String: TimeInterval] = [:]
     func loadContracts() -> [Contract] {
         return contracts
@@ -457,18 +482,52 @@ actor GeneralAuditor {
         restoring persisted: AuthorizationSnapshot
     ) -> AuthorizationSnapshot {
         hydrateAuthorizationIfEmpty(from: persisted)
-        guard contract.issuedAt > (revokedBefore[contract.subject.uuid] ?? -.infinity) else {
+        guard contract.issuedAt > (revokedBefore[contract.subject.uuid] ?? -.infinity),
+              AdmissionFactScope.scopes(contract.agreement, for: contract.subject).allSatisfy({
+                  contract.issuedAt > (factCutoffs[$0] ?? -.infinity)
+              }) else {
             return authorizationSnapshot()
         }
         if contract.targetCellUUID != nil {
-            let previous = contracts.filter { $0.subject.uuid == contract.subject.uuid && $0.targetCellUUID == contract.targetCellUUID }
+            let previous = contracts.filter { $0.subject.referencesSameSigningIdentity(as: contract.subject) && $0.targetCellUUID == contract.targetCellUUID }
             guard previous.allSatisfy({ $0.uuid == contract.uuid || $0.expiresAt < contract.expiresAt }) else {
                 return authorizationSnapshot()
             }
-            contracts.removeAll { $0.subject.uuid == contract.subject.uuid && $0.targetCellUUID == contract.targetCellUUID }
+            contracts.removeAll { $0.subject.referencesSameSigningIdentity(as: contract.subject) && $0.targetCellUUID == contract.targetCellUUID }
         }
         addContract(contract)
         addMember(member)
+        authorizationRevision += 1
+        return authorizationSnapshot()
+    }
+
+    func observedContract(requiring scope: AdmissionFactScope, restoring persisted: AuthorizationSnapshot) -> Contract? {
+        hydrateAuthorizationIfEmpty(from: persisted)
+        return contracts.first {
+            scope.matches($0.subject) && AdmissionFactScope.scopes($0.agreement, for: $0.subject).contains(scope)
+        }
+    }
+
+    func endAgreements(
+        requiring scope: AdmissionFactScope, at time: TimeInterval, observed: Contract,
+        restoring persisted: AuthorizationSnapshot
+    ) -> AuthorizationSnapshot? {
+        hydrateAuthorizationIfEmpty(from: persisted)
+        let affected = contracts.filter {
+            scope.matches($0.subject) && AdmissionFactScope.scopes($0.agreement, for: $0.subject).contains(scope)
+        }
+        // A suspended check must not remove a replacement agreement.
+        if !affected.contains(where: { $0.uuid == observed.uuid && $0.issuedAt == observed.issuedAt }) {
+            return nil
+        }
+        guard let latest = affected.map(\.issuedAt).max() else { return nil }
+        factCutoffs[scope] = max(time, latest, factCutoffs[scope]?.nextUp ?? -.infinity)
+        contracts.removeAll { contract in
+            scope.matches(contract.subject) && affected.contains { $0.uuid == contract.uuid }
+        }
+        if !contracts.contains(where: { scope.matches($0.subject) }) {
+            members.removeAll { scope.matches($0) }
+        }
         authorizationRevision += 1
         return authorizationSnapshot()
     }
@@ -505,13 +564,15 @@ actor GeneralAuditor {
         contracts: [Contract],
         members: [Identity],
         revision: Int,
-        revokedBefore: [String: TimeInterval]
+        revokedBefore: [String: TimeInterval],
+        factCutoffs: [AdmissionFactScope: TimeInterval]
     ) -> AuthorizationSnapshot {
         guard revision >= authorizationRevision else {
             return authorizationSnapshot()
         }
         self.contracts = contracts
         self.revokedBefore = revokedBefore
+        self.factCutoffs = factCutoffs
         self.members = members
         authorizationRevision = max(authorizationRevision, revision)
         return authorizationSnapshot()
@@ -522,11 +583,12 @@ actor GeneralAuditor {
               members.isEmpty,
               authorizationRevision == 0,
               persisted.revision >= authorizationRevision,
-              persisted.contracts.isEmpty == false || persisted.members.isEmpty == false || !persisted.revokedBefore.isEmpty else {
+              persisted.contracts.isEmpty == false || persisted.members.isEmpty == false || !persisted.revokedBefore.isEmpty || !persisted.factCutoffs.isEmpty else {
             return
         }
         contracts = persisted.contracts
         revokedBefore = persisted.revokedBefore
+        factCutoffs = persisted.factCutoffs
         members = persisted.members
         authorizationRevision = max(authorizationRevision, persisted.revision)
     }
@@ -537,7 +599,7 @@ actor GeneralAuditor {
     }
 
     func authorizationSnapshot() -> AuthorizationSnapshot {
-        (authorizationRevision, contracts, members, revokedBefore)
+        (authorizationRevision, contracts, members, revokedBefore, factCutoffs)
     }
     
     func loadMembers() -> [Identity] {
@@ -545,7 +607,7 @@ actor GeneralAuditor {
     }
     func addMember(_ member: Identity) {
         members.removeAll(where: { storedMember in
-            storedMember.uuid == member.uuid
+            storedMember.referencesSameSigningIdentity(as: member)
         })
         members.append(member)
     }
@@ -566,7 +628,6 @@ actor GeneralAuditor {
 
     
     func auditorState() -> String {
-        let state = "connectedCellPublishers: \(connectedCellEmitters) subscribedFeeds: \(subscribedFeeds) pendingFlowSubscriptionIDs: \(pendingFlowSubscriptionIDs) activeFlowSubscriptionIDs: \(activeFlowSubscriptionIDs) members: \(members) admissionSessions: \(admissionSessionsByLabel) admissionTargets: \(admissionTargetsByLabel)"
-        return state
+        "connectedCellPublishers: \(connectedCellEmitters.count) subscribedFeeds: \(subscribedFeeds.count)"
     }
 }

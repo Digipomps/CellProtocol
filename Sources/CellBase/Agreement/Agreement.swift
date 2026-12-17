@@ -4,17 +4,66 @@
 import Foundation
 
 public class Agreement: Codable, Grantable {
-    public var uuid: String
-    public var name: String
-    var state: AgreementState
-    var owner: Identity
-    public var signatories = [Identity]() 
-    public var conditions = [any Condition]()
-    public var grants = [Grant]()
-    public var authorizationPolicyBinding: AuthorizationPolicyBinding?
-    public var duration: Int = 60*60*24*365 // Remember to add start date...
-    var timestamp: Int? // seconds from 01.01.71
-    
+    // Local mutation history only. A template may be edited via a retained
+    // Agreement reference, even changed back while admission is suspended.
+    private let mutationLock = NSRecursiveLock()
+    private var revision: UInt64 = 0
+
+    func withRevision<T>(_ body: (UInt64) -> T) -> T {
+        mutationLock.withLock { body(revision) }
+    }
+
+    private var _uuid: String
+    public var uuid: String {
+        get { mutationLock.withLock { _uuid } }
+        set { mutationLock.withLock { _uuid = newValue; revision += 1 } }
+    }
+    private var _name: String
+    public var name: String {
+        get { mutationLock.withLock { _name } }
+        set { mutationLock.withLock { _name = newValue; revision += 1 } }
+    }
+    private var _state: AgreementState
+    var state: AgreementState {
+        get { mutationLock.withLock { _state } }
+        set { mutationLock.withLock { _state = newValue; revision += 1 } }
+    }
+    private var _owner: Identity
+    var owner: Identity {
+        get { mutationLock.withLock { _owner } }
+        set { mutationLock.withLock { _owner = newValue; revision += 1 } }
+    }
+    private var _signatories: [Identity] = []
+    public var signatories: [Identity] {
+        get { mutationLock.withLock { _signatories } }
+        set { mutationLock.withLock { _signatories = newValue; revision += 1 } }
+    }
+    private var _conditions: [any Condition] = []
+    public var conditions: [any Condition] {
+        get { mutationLock.withLock { _conditions } }
+        set { mutationLock.withLock { _conditions = newValue; revision += 1 } }
+    }
+    private var _grants: [Grant] = []
+    public var grants: [Grant] {
+        get { mutationLock.withLock { _grants } }
+        set { mutationLock.withLock { _grants = newValue; revision += 1 } }
+    }
+    private var _authorizationPolicyBinding: AuthorizationPolicyBinding?
+    public var authorizationPolicyBinding: AuthorizationPolicyBinding? {
+        get { mutationLock.withLock { _authorizationPolicyBinding } }
+        set { mutationLock.withLock { _authorizationPolicyBinding = newValue; revision += 1 } }
+    }
+    private var _duration: Int = Agreement.defaultDuration
+    public var duration: Int {
+        get { mutationLock.withLock { _duration } }
+        set { mutationLock.withLock { _duration = newValue; revision += 1 } }
+    }
+    private var _timestamp: Int?
+    var timestamp: Int? {
+        get { mutationLock.withLock { _timestamp } }
+        set { mutationLock.withLock { _timestamp = newValue; revision += 1 } }
+    }
+
     enum CodingKeys: String, CodingKey
     {
         case uuid
@@ -31,11 +80,11 @@ public class Agreement: Codable, Grantable {
     
     required public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        uuid = try values.decodeIfPresent(String.self, forKey: .uuid) ?? UUID().uuidString
-        name = try values.decode(String.self, forKey: .name)
+        _uuid = try values.decodeIfPresent(String.self, forKey: .uuid) ?? UUID().uuidString
+        _name = try values.decode(String.self, forKey: .name)
         if CellBase.usesExplicitObjectWire { _ = try values.decodeIfPresent(String.self, forKey: .state) }
-        state = Self.decodeState(from: values)
-        owner = try values.decode(Identity.self, forKey: .owner)
+        _state = Self.decodeState(from: values)
+        _owner = try values.decode(Identity.self, forKey: .owner)
         
         if values.contains(.signatories) {
             signatories = try values.decode([Identity].self, forKey: .signatories)
@@ -59,10 +108,10 @@ public class Agreement: Codable, Grantable {
     }
     
     public init() async {
-        uuid = UUID.init().uuidString
-        name = "Contract name here"
-        state = .template
-        owner = await CellBase.defaultIdentityVault?.identity(
+        _uuid = UUID.init().uuidString
+        _name = "Contract name here"
+        _state = .template
+        _owner = await CellBase.defaultIdentityVault?.identity(
             for: "private",
             makeNewIfNotFound: true
         ) ?? Identity()
@@ -100,10 +149,10 @@ public class Agreement: Codable, Grantable {
     }
     
     public init(owner: Identity) {
-        uuid = UUID.init().uuidString
-        name = "Contract name here"
-        state = .template
-        self.owner = owner
+        _uuid = UUID.init().uuidString
+        _name = "Contract name here"
+        _state = .template
+        _owner = owner
         signatories = [owner]
         grants = [Grant(),Grant("Feed grant", keypath: "feed", permission: "r---")]
         conditions = [GrantCondition()]
