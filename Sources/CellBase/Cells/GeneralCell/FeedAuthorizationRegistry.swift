@@ -28,15 +28,21 @@ final class FeedAuthorizationRegistry {
     private let lock = NSLock()
     private var leases: [UUID: Lease] = [:]
 
+    struct Subject: Hashable {
+        let uuid: String
+        let signingKeyFingerprint: String?
+    }
+
     func publisher(
         upstream: AnyPublisher<FlowElement, Error>,
         subjectUUID: String,
+        signingKeyFingerprint: String? = nil,
         authorize: @escaping () async -> Bool
     ) -> AnyPublisher<FlowElement, Error> {
         AuthorizedFeedPublisher(
             registry: self,
             upstream: upstream,
-            subjectUUID: subjectUUID,
+            subject: Subject(uuid: subjectUUID, signingKeyFingerprint: signingKeyFingerprint),
             authorize: authorize
         ).eraseToAnyPublisher()
     }
@@ -44,14 +50,23 @@ final class FeedAuthorizationRegistry {
     /// Complete before removeMember returns. Public/owner access that remains
     /// valid is preserved; only subscriptions that lost authority are denied.
     func revalidate(subjectUUID: String) async {
-        let matching = lock.withLock { leases.values.filter { $0.subjectUUID == subjectUUID } }
+        await revalidate { $0.uuid == subjectUUID }
+    }
+
+    // Even a successful authorization can prompt the subscriber's vault.
+    func revalidate(lapsedSubjects: Set<Subject>) async {
+        await revalidate { lapsedSubjects.contains($0) }
+    }
+
+    private func revalidate(matching matches: (Subject) -> Bool) async {
+        let matching = lock.withLock { leases.values.filter { matches($0.subject) } }
         for lease in matching where !(await lease.subscription.authorize()) {
             lease.subscription.fail(StreamState.denied)
         }
     }
 
     private struct Lease {
-        let subjectUUID: String
+        let subject: Subject
         let subscription: AuthorizedFeedSubscription
     }
 
@@ -64,7 +79,7 @@ final class FeedAuthorizationRegistry {
 
         weak var registry: FeedAuthorizationRegistry?
         let upstream: AnyPublisher<FlowElement, Error>
-        let subjectUUID: String
+        let subject: Subject
         let authorize: () async -> Bool
 
         func receive<S: Subscriber>(subscriber: S) where S.Input == FlowElement, S.Failure == Error {
@@ -80,7 +95,7 @@ final class FeedAuthorizationRegistry {
                 return
             }
             subscription.start {
-                registry.insert(Lease(subjectUUID: subjectUUID, subscription: subscription), id: id)
+                registry.insert(Lease(subject: subject, subscription: subscription), id: id)
             }
             if !subscription.isClosed { upstream.subscribe(subscription) }
         }
