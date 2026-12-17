@@ -38,13 +38,14 @@ public class PerspectiveCell: GeneralCell {
 //    var running: Bool = false
     
     
-    let contextGate = ContextTransactionGate()
-    let contextConnectionGate = ContextTransactionGate()
-    var contextState = PerspectiveContextState()
-    var contextSources: [String: ContextRuntimeSource] = [:]
-    var contextEmitter: ((FlowElement) -> Void)?
-    var lastContextDecision: ContextDecision?
-    var contextExpiryTask: Task<Void, Never>?
+    // PerspectiveContextHost: the intake itself is shared code in CellBase.
+    public let contextGate = ContextTransactionGate()
+    public let contextConnectionGate = ContextTransactionGate()
+    public var contextState = PerspectiveContextState()
+    public var contextSources: [String: ContextRuntimeSource] = [:]
+    public var contextEmitter: ((FlowElement) -> Void)?
+    public var lastContextDecision: ContextDecision?
+    public var contextExpiryTask: Task<Void, Never>?
     var context: Perspective
     var publicPurposeDict = ["Test": "Test"]
     let prespectiveFilename = "Perspective.json"
