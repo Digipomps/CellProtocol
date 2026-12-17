@@ -1,0 +1,2228 @@
+{
+  "cell" : {
+    "agreementAdmissionPolicy" : "automaticWhenConditionsMet",
+    "audienceMode" : "hybrid",
+    "cellScope" : "template",
+    "chatMessageHistory" : [
+
+    ],
+    "composerDraftsByRequester" : {
+
+    },
+    "contractTemplate" : {
+      "conditions" : [
+        {
+          "condition" : {
+            "expectedValue" : true,
+            "keypath" : "target.audience.admission.member",
+            "name" : "Lookup condition",
+            "uuid" : "B60C1E17-62A0-4A1A-8221-3FD71A02E067"
+          },
+          "type" : "lookup"
+        }
+      ],
+      "duration" : 31536000,
+      "grants" : [
+        {
+          "keypath" : "identity.displayName",
+          "name" : "test grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "2C96A840-EDFE-4A09-AD6D-84C3AA70A2BA"
+          },
+          "uuid" : "6415D210-F4F4-4368-A9E4-93D2C4915562"
+        },
+        {
+          "keypath" : "feed",
+          "name" : "Feed grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "69F0734C-343E-49C0-AD15-7DF0C4AEA5F8"
+          },
+          "uuid" : "88B588D7-0DE4-478C-86E6-7612DA67E132"
+        },
+        {
+          "keypath" : "chat",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "87B3F75D-69C0-4E6B-98F9-6E2D03120EC4"
+          },
+          "uuid" : "44953D73-ECB8-4953-8C67-57E2DCCC8917"
+        },
+        {
+          "keypath" : "status",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "9133DD37-91F2-4108-8FC9-AFA2C1ACAEC0"
+          },
+          "uuid" : "8EAED3F4-4FA3-44AB-82B0-9621D62CC425"
+        },
+        {
+          "keypath" : "state",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "B0B0656F-E1E3-40B3-9E90-60CE9D1E7CAA"
+          },
+          "uuid" : "D5850B22-1176-4F67-9C92-291363339B5F"
+        },
+        {
+          "keypath" : "messages",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "045983DF-3F45-477A-8C89-5FFC5CF15309"
+          },
+          "uuid" : "80F345DA-0A4A-468B-B7B0-8E183127F476"
+        },
+        {
+          "keypath" : "participants",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "3472CDBE-779E-4DE5-A518-740FB7218A74"
+          },
+          "uuid" : "ECB99AF6-B0F0-4C37-A6FB-7FC776B5A2ED"
+        },
+        {
+          "keypath" : "members",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "A82B6550-8A69-4846-AE99-7AAD9912A24C"
+          },
+          "uuid" : "E41200E0-32CC-47D7-AF12-F4E0EE312B63"
+        },
+        {
+          "keypath" : "audience",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "81B610A3-FE8A-4372-A5C5-5A35976D594C"
+          },
+          "uuid" : "7CDDB8D6-1D1A-4FB0-970A-DE8A76A15F15"
+        },
+        {
+          "keypath" : "audience.mode",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "09792AF4-7030-4D0B-B57F-1E709D98D7D8"
+          },
+          "uuid" : "AE7B31DB-9CD0-41BA-A447-40A181F08CD6"
+        },
+        {
+          "keypath" : "audience.inheritedRecipients",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "7CD3F213-5025-4647-9897-9CDB61538F0E"
+          },
+          "uuid" : "27B55FDE-09CF-41D8-89B9-7E0251AA5AB5"
+        },
+        {
+          "keypath" : "audience.invitedRecipients",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "A3556873-6A19-4C87-9C80-F8452C74D754"
+          },
+          "uuid" : "BB571EF4-4AEB-4ED5-AB9E-603C763F0128"
+        },
+        {
+          "keypath" : "audience.resolvedRecipients",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "A461F334-786E-448A-BAF6-C87B015F80C1"
+          },
+          "uuid" : "6A4A31CE-B261-4ECF-8F33-A643525D8AB6"
+        },
+        {
+          "keypath" : "audience.invitations",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "3C76FBF8-F26E-410E-8708-A5AD9CDB9E02"
+          },
+          "uuid" : "1B2F9DF1-8EB9-4FE2-9BDC-3FBBB5B6B586"
+        },
+        {
+          "keypath" : "audience.invitationLedger",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "F4D972D4-D7ED-47AB-9CFF-2F0C71CA9E13"
+          },
+          "uuid" : "FD4EDE7D-A983-4EFA-AB57-14488E143A69"
+        },
+        {
+          "keypath" : "audience.invitationArtifacts",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "8BB6EBF7-8F0F-413E-870B-84354F727AD0"
+          },
+          "uuid" : "C5B8BC71-0BB6-4965-8D5F-02ABF87383ED"
+        },
+        {
+          "keypath" : "audience.inspectInvitationArtifact",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 2,
+            "other" : 0,
+            "uuid" : "FDC3D6B9-B061-4316-8DF9-F43816EA080F"
+          },
+          "uuid" : "22C0BA3D-EBC9-433F-A956-CBD128F11A07"
+        },
+        {
+          "keypath" : "audience.inviteIdentities",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "C2255005-ED2D-4601-B8FA-F841CC6C380C"
+          },
+          "uuid" : "5AFDE6C1-A672-49F1-B4B0-8A4C68276B0E"
+        },
+        {
+          "keypath" : "audience.generateInvitationArtifacts",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "A68D1C34-E244-4CAA-AB45-4CA67FE741E8"
+          },
+          "uuid" : "7DCD9AF2-FE3C-4892-9288-A3A9FAA8F89B"
+        },
+        {
+          "keypath" : "audience.generateInvitationAcceptance",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "DEA1D830-F4D5-46C8-8BBB-3A5BF623D486"
+          },
+          "uuid" : "CE248177-CC24-4A9F-A4D9-04BE06C0201C"
+        },
+        {
+          "keypath" : "audience.acceptInvitationArtifact",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "134C945F-5A3A-455E-A3CB-C812C9AFE223"
+          },
+          "uuid" : "CF01A4D5-2F7D-4FA0-A2D9-FDD1291069E5"
+        },
+        {
+          "keypath" : "audience.acceptInvites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "7728E6F7-A2AD-4979-AC94-A1AEB85E41D6"
+          },
+          "uuid" : "5572CA9F-C3E3-4479-858B-C7CBEBAE2283"
+        },
+        {
+          "keypath" : "audience.declineInvites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "84260532-757D-4704-9D50-63BFCE0DA354"
+          },
+          "uuid" : "44AAA0BF-EE2A-400D-B4EF-B6B83CF64C3C"
+        },
+        {
+          "keypath" : "audience.revokeInvites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "34E23533-2566-4027-8804-8F3F25C78F47"
+          },
+          "uuid" : "857C602A-1E2E-4ED2-AE60-8FC68311875C"
+        },
+        {
+          "keypath" : "audience.removeContextMembers",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "34AA0607-4809-476E-A5F3-536921A19220"
+          },
+          "uuid" : "17BFCF4A-0E0D-40EF-B35D-39D21257678C"
+        },
+        {
+          "keypath" : "audience.clearInvites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "9FD95798-9FEA-4212-BC24-8CC5242871CC"
+          },
+          "uuid" : "2228E27C-1C6A-46ED-ADAA-8B13D4BD2F23"
+        },
+        {
+          "keypath" : "compose",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "C8D0495E-608E-41AB-88EA-E8AD3929ECBF"
+          },
+          "uuid" : "6DB08446-EF84-47D1-928C-70201A507E72"
+        },
+        {
+          "keypath" : "compose.body",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "6197732D-21B1-4602-B424-AA940F8FED94"
+          },
+          "uuid" : "B47B803A-5FBF-4B41-AE7D-FAB83D18B8E3"
+        },
+        {
+          "keypath" : "compose.contentType",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "11F83014-8756-4DD6-8F85-94963D8B99A7"
+          },
+          "uuid" : "F4729002-F785-4651-BDC5-221BC05A8A15"
+        },
+        {
+          "keypath" : "compose.state",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "D9D0A94A-0550-463D-B958-5B3BFA8E7C3D"
+          },
+          "uuid" : "D176D259-0381-4384-B725-1800110C542C"
+        },
+        {
+          "keypath" : "compose.previewRows",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "ABC247FA-3FF0-4354-8F9D-8980048B0382"
+          },
+          "uuid" : "9E5F6C49-1A61-4B59-9DC6-ED4502BD65C8"
+        },
+        {
+          "keypath" : "crypto",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "5384E566-321D-4326-A39B-D42FAEFC216E"
+          },
+          "uuid" : "315607C3-CF95-4272-BFFC-1F27C5FC04C5"
+        },
+        {
+          "keypath" : "crypto.state",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "3B1B6E90-836E-4D8B-8E77-D4FB98829D5A"
+          },
+          "uuid" : "210182A3-9D1F-4A9A-B67D-E5A80F284DA3"
+        },
+        {
+          "keypath" : "crypto.policy",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "D0DA8391-9538-4EEA-8A9E-9BD4AF194936"
+          },
+          "uuid" : "F1AFF749-2F96-47CE-9ACE-E2D64B519FE5"
+        },
+        {
+          "keypath" : "crypto.supportedSuites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "A2B5C808-4329-43DD-AE7A-9C314F8D7725"
+          },
+          "uuid" : "8CA9E8E3-03EE-4AC2-8F6B-9EED93BF8BED"
+        },
+        {
+          "keypath" : "crypto.recipients",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "7808439F-DC21-4273-BF10-DEECFBFC1A4C"
+          },
+          "uuid" : "D127806B-CEB1-4B39-94A4-2D5CE08107F8"
+        },
+        {
+          "keypath" : "crypto.membership",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "7B73A98A-066E-4D0D-A5F6-008DBDBFC595"
+          },
+          "uuid" : "B32AD570-D6E1-47FA-A618-38CB3E29F83B"
+        },
+        {
+          "keypath" : "crypto.rekeyStatus",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "7F7308C1-6F1D-46C5-8BDA-EF9661B61896"
+          },
+          "uuid" : "A0ABF4A4-2B5C-40CF-AC46-DE091344C057"
+        },
+        {
+          "keypath" : "crypto.persistencePolicy",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "B30A720C-C768-4063-9E4C-BF885CC99B42"
+          },
+          "uuid" : "02F3AFFB-97AA-4D36-9BE1-20C6C452440B"
+        },
+        {
+          "keypath" : "crypto.persistenceMode",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "A0F2B000-7F2B-454E-9A7B-C1DB26848FD9"
+          },
+          "uuid" : "89861CF8-4CA6-4EA6-808B-0A41685E6426"
+        },
+        {
+          "keypath" : "crypto.encryptedMessages",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "049B87D7-8531-4E9A-97EA-0A0DCFC2621D"
+          },
+          "uuid" : "1E7F176B-25AC-4D38-A210-666393EC9533"
+        },
+        {
+          "keypath" : "crypto.draftEnvelope",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "394845DE-7594-4EC1-9BD7-EB5840858297"
+          },
+          "uuid" : "2AE9C4A7-5C1C-4206-9071-B3A3AE586226"
+        },
+        {
+          "keypath" : "crypto.persistenceMode",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "D6814EF2-E03F-45BF-A2B7-26127405B578"
+          },
+          "uuid" : "175D3A19-E26C-4482-A572-8E5C8B413F9B"
+        },
+        {
+          "keypath" : "crypto.requestRekey",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "10211114-8C1C-4D9F-BC10-371BE91857FD"
+          },
+          "uuid" : "6436DC7B-E3E4-432E-B58D-10ADB97CB393"
+        },
+        {
+          "keypath" : "crypto.prepareDraftEnvelope",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "A11B3F9D-146F-4E16-9904-E5AA30E16511"
+          },
+          "uuid" : "1DE1480F-3199-497E-AFC1-7326032FB136"
+        },
+        {
+          "keypath" : "crypto.openEnvelope",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "DB21D563-2CB1-49E9-86B5-B762531C4F06"
+          },
+          "uuid" : "34961D98-78B9-48FC-B291-4D6F6B55D289"
+        },
+        {
+          "keypath" : "crypto.clearDraftEnvelope",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "FF201E0B-242D-4019-8C04-969C1A769339"
+          },
+          "uuid" : "C81CDA28-5A05-4581-9B77-02F9BD89E3D1"
+        },
+        {
+          "keypath" : "crypto.clearEncryptedMessages",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "3B814772-372B-443A-8612-29BB32E8AAAE"
+          },
+          "uuid" : "D81739F1-79E3-412D-81C8-9E69D46C012C"
+        },
+        {
+          "keypath" : "sendMessage",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "24A8D1BC-3985-4A52-8E30-453E4D5AF6BA"
+          },
+          "uuid" : "CC88F0A8-3B63-4AC4-835B-39564BF923CC"
+        },
+        {
+          "keypath" : "sendComposedMessage",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "ABF74F29-71C1-4E2D-99CA-D25DA06C170A"
+          },
+          "uuid" : "A3A98F0D-A009-4313-8019-4EAE215FBC9C"
+        },
+        {
+          "keypath" : "clearComposer",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "39E88189-8244-4EAD-849C-E76A09EB1207"
+          },
+          "uuid" : "794E5689-AE3A-4E35-AF93-F49BF51F0897"
+        },
+        {
+          "keypath" : "addMessage",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "2890DDDC-7DDA-4A24-A49C-4888539ECB4D"
+          },
+          "uuid" : "36806EB4-DDE5-4BED-AC85-B801912F85B2"
+        },
+        {
+          "keypath" : "start",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "E1FD2082-E6AB-4534-8F32-88903AC7ADB3"
+          },
+          "uuid" : "DC22E70E-325D-4D2D-A33E-CBE0C2EA22AF"
+        },
+        {
+          "keypath" : "stop",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "58BE4518-FF69-4419-B19D-0B45298C578B"
+          },
+          "uuid" : "97FCF294-3217-4194-9925-920511259DC6"
+        }
+      ],
+      "name" : "Contract name here",
+      "owner" : {
+        "displayName" : "fixture owner",
+        "homeVaultReference" : "ephemeral:90A49015-6B99-4546-836A-C80C6BB71FC6",
+        "properties" : {
+
+        },
+        "publicKeyAgreementSecureKey" : {
+          "algorithm" : "X25519",
+          "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+          "curveType" : "Curve25519",
+          "date" : 819199412.594952,
+          "privateKey" : false,
+          "size" : 32,
+          "use" : "keyAgreement"
+        },
+        "publicSecureKey" : {
+          "algorithm" : "EdDSA",
+          "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+          "curveType" : "Curve25519",
+          "date" : 819199412.59489,
+          "privateKey" : false,
+          "size" : 32,
+          "use" : "signature"
+        },
+        "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+      },
+      "signatories" : [
+        {
+          "displayName" : "fixture owner",
+          "homeVaultReference" : "ephemeral:90A49015-6B99-4546-836A-C80C6BB71FC6",
+          "properties" : {
+
+          },
+          "publicKeyAgreementSecureKey" : {
+            "algorithm" : "X25519",
+            "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.594952,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "keyAgreement"
+          },
+          "publicSecureKey" : {
+            "algorithm" : "EdDSA",
+            "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.59489,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "signature"
+          },
+          "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+        }
+      ],
+      "state" : "template",
+      "uuid" : "6D97EAD6-8099-482F-8514-8A08E60A9121"
+    },
+    "contracts" : [
+      {
+        "agreement" : {
+          "conditions" : [
+            {
+              "condition" : {
+                "expectedValue" : true,
+                "keypath" : "target.audience.admission.member",
+                "name" : "Lookup condition",
+                "uuid" : "B60C1E17-62A0-4A1A-8221-3FD71A02E067"
+              },
+              "type" : "lookup"
+            }
+          ],
+          "duration" : 31536000,
+          "grants" : [
+            {
+              "keypath" : "identity.displayName",
+              "name" : "test grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "2C96A840-EDFE-4A09-AD6D-84C3AA70A2BA"
+              },
+              "uuid" : "6415D210-F4F4-4368-A9E4-93D2C4915562"
+            },
+            {
+              "keypath" : "feed",
+              "name" : "Feed grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "69F0734C-343E-49C0-AD15-7DF0C4AEA5F8"
+              },
+              "uuid" : "88B588D7-0DE4-478C-86E6-7612DA67E132"
+            },
+            {
+              "keypath" : "chat",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "87B3F75D-69C0-4E6B-98F9-6E2D03120EC4"
+              },
+              "uuid" : "44953D73-ECB8-4953-8C67-57E2DCCC8917"
+            },
+            {
+              "keypath" : "status",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "9133DD37-91F2-4108-8FC9-AFA2C1ACAEC0"
+              },
+              "uuid" : "8EAED3F4-4FA3-44AB-82B0-9621D62CC425"
+            },
+            {
+              "keypath" : "state",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "B0B0656F-E1E3-40B3-9E90-60CE9D1E7CAA"
+              },
+              "uuid" : "D5850B22-1176-4F67-9C92-291363339B5F"
+            },
+            {
+              "keypath" : "messages",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "045983DF-3F45-477A-8C89-5FFC5CF15309"
+              },
+              "uuid" : "80F345DA-0A4A-468B-B7B0-8E183127F476"
+            },
+            {
+              "keypath" : "participants",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "3472CDBE-779E-4DE5-A518-740FB7218A74"
+              },
+              "uuid" : "ECB99AF6-B0F0-4C37-A6FB-7FC776B5A2ED"
+            },
+            {
+              "keypath" : "members",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "A82B6550-8A69-4846-AE99-7AAD9912A24C"
+              },
+              "uuid" : "E41200E0-32CC-47D7-AF12-F4E0EE312B63"
+            },
+            {
+              "keypath" : "audience",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "81B610A3-FE8A-4372-A5C5-5A35976D594C"
+              },
+              "uuid" : "7CDDB8D6-1D1A-4FB0-970A-DE8A76A15F15"
+            },
+            {
+              "keypath" : "audience.mode",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "09792AF4-7030-4D0B-B57F-1E709D98D7D8"
+              },
+              "uuid" : "AE7B31DB-9CD0-41BA-A447-40A181F08CD6"
+            },
+            {
+              "keypath" : "audience.inheritedRecipients",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "7CD3F213-5025-4647-9897-9CDB61538F0E"
+              },
+              "uuid" : "27B55FDE-09CF-41D8-89B9-7E0251AA5AB5"
+            },
+            {
+              "keypath" : "audience.invitedRecipients",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "A3556873-6A19-4C87-9C80-F8452C74D754"
+              },
+              "uuid" : "BB571EF4-4AEB-4ED5-AB9E-603C763F0128"
+            },
+            {
+              "keypath" : "audience.resolvedRecipients",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "A461F334-786E-448A-BAF6-C87B015F80C1"
+              },
+              "uuid" : "6A4A31CE-B261-4ECF-8F33-A643525D8AB6"
+            },
+            {
+              "keypath" : "audience.invitations",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "3C76FBF8-F26E-410E-8708-A5AD9CDB9E02"
+              },
+              "uuid" : "1B2F9DF1-8EB9-4FE2-9BDC-3FBBB5B6B586"
+            },
+            {
+              "keypath" : "audience.invitationLedger",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "F4D972D4-D7ED-47AB-9CFF-2F0C71CA9E13"
+              },
+              "uuid" : "FD4EDE7D-A983-4EFA-AB57-14488E143A69"
+            },
+            {
+              "keypath" : "audience.invitationArtifacts",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "8BB6EBF7-8F0F-413E-870B-84354F727AD0"
+              },
+              "uuid" : "C5B8BC71-0BB6-4965-8D5F-02ABF87383ED"
+            },
+            {
+              "keypath" : "audience.inspectInvitationArtifact",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 2,
+                "other" : 0,
+                "uuid" : "FDC3D6B9-B061-4316-8DF9-F43816EA080F"
+              },
+              "uuid" : "22C0BA3D-EBC9-433F-A956-CBD128F11A07"
+            },
+            {
+              "keypath" : "audience.inviteIdentities",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "C2255005-ED2D-4601-B8FA-F841CC6C380C"
+              },
+              "uuid" : "5AFDE6C1-A672-49F1-B4B0-8A4C68276B0E"
+            },
+            {
+              "keypath" : "audience.generateInvitationArtifacts",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "A68D1C34-E244-4CAA-AB45-4CA67FE741E8"
+              },
+              "uuid" : "7DCD9AF2-FE3C-4892-9288-A3A9FAA8F89B"
+            },
+            {
+              "keypath" : "audience.generateInvitationAcceptance",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "DEA1D830-F4D5-46C8-8BBB-3A5BF623D486"
+              },
+              "uuid" : "CE248177-CC24-4A9F-A4D9-04BE06C0201C"
+            },
+            {
+              "keypath" : "audience.acceptInvitationArtifact",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "134C945F-5A3A-455E-A3CB-C812C9AFE223"
+              },
+              "uuid" : "CF01A4D5-2F7D-4FA0-A2D9-FDD1291069E5"
+            },
+            {
+              "keypath" : "audience.acceptInvites",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "7728E6F7-A2AD-4979-AC94-A1AEB85E41D6"
+              },
+              "uuid" : "5572CA9F-C3E3-4479-858B-C7CBEBAE2283"
+            },
+            {
+              "keypath" : "audience.declineInvites",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "84260532-757D-4704-9D50-63BFCE0DA354"
+              },
+              "uuid" : "44AAA0BF-EE2A-400D-B4EF-B6B83CF64C3C"
+            },
+            {
+              "keypath" : "audience.revokeInvites",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "34E23533-2566-4027-8804-8F3F25C78F47"
+              },
+              "uuid" : "857C602A-1E2E-4ED2-AE60-8FC68311875C"
+            },
+            {
+              "keypath" : "audience.removeContextMembers",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "34AA0607-4809-476E-A5F3-536921A19220"
+              },
+              "uuid" : "17BFCF4A-0E0D-40EF-B35D-39D21257678C"
+            },
+            {
+              "keypath" : "audience.clearInvites",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "9FD95798-9FEA-4212-BC24-8CC5242871CC"
+              },
+              "uuid" : "2228E27C-1C6A-46ED-ADAA-8B13D4BD2F23"
+            },
+            {
+              "keypath" : "compose",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "C8D0495E-608E-41AB-88EA-E8AD3929ECBF"
+              },
+              "uuid" : "6DB08446-EF84-47D1-928C-70201A507E72"
+            },
+            {
+              "keypath" : "compose.body",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "6197732D-21B1-4602-B424-AA940F8FED94"
+              },
+              "uuid" : "B47B803A-5FBF-4B41-AE7D-FAB83D18B8E3"
+            },
+            {
+              "keypath" : "compose.contentType",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "11F83014-8756-4DD6-8F85-94963D8B99A7"
+              },
+              "uuid" : "F4729002-F785-4651-BDC5-221BC05A8A15"
+            },
+            {
+              "keypath" : "compose.state",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "D9D0A94A-0550-463D-B958-5B3BFA8E7C3D"
+              },
+              "uuid" : "D176D259-0381-4384-B725-1800110C542C"
+            },
+            {
+              "keypath" : "compose.previewRows",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "ABC247FA-3FF0-4354-8F9D-8980048B0382"
+              },
+              "uuid" : "9E5F6C49-1A61-4B59-9DC6-ED4502BD65C8"
+            },
+            {
+              "keypath" : "crypto",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "5384E566-321D-4326-A39B-D42FAEFC216E"
+              },
+              "uuid" : "315607C3-CF95-4272-BFFC-1F27C5FC04C5"
+            },
+            {
+              "keypath" : "crypto.state",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "3B1B6E90-836E-4D8B-8E77-D4FB98829D5A"
+              },
+              "uuid" : "210182A3-9D1F-4A9A-B67D-E5A80F284DA3"
+            },
+            {
+              "keypath" : "crypto.policy",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "D0DA8391-9538-4EEA-8A9E-9BD4AF194936"
+              },
+              "uuid" : "F1AFF749-2F96-47CE-9ACE-E2D64B519FE5"
+            },
+            {
+              "keypath" : "crypto.supportedSuites",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "A2B5C808-4329-43DD-AE7A-9C314F8D7725"
+              },
+              "uuid" : "8CA9E8E3-03EE-4AC2-8F6B-9EED93BF8BED"
+            },
+            {
+              "keypath" : "crypto.recipients",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "7808439F-DC21-4273-BF10-DEECFBFC1A4C"
+              },
+              "uuid" : "D127806B-CEB1-4B39-94A4-2D5CE08107F8"
+            },
+            {
+              "keypath" : "crypto.membership",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "7B73A98A-066E-4D0D-A5F6-008DBDBFC595"
+              },
+              "uuid" : "B32AD570-D6E1-47FA-A618-38CB3E29F83B"
+            },
+            {
+              "keypath" : "crypto.rekeyStatus",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "7F7308C1-6F1D-46C5-8BDA-EF9661B61896"
+              },
+              "uuid" : "A0ABF4A4-2B5C-40CF-AC46-DE091344C057"
+            },
+            {
+              "keypath" : "crypto.persistencePolicy",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "B30A720C-C768-4063-9E4C-BF885CC99B42"
+              },
+              "uuid" : "02F3AFFB-97AA-4D36-9BE1-20C6C452440B"
+            },
+            {
+              "keypath" : "crypto.persistenceMode",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "A0F2B000-7F2B-454E-9A7B-C1DB26848FD9"
+              },
+              "uuid" : "89861CF8-4CA6-4EA6-808B-0A41685E6426"
+            },
+            {
+              "keypath" : "crypto.encryptedMessages",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "049B87D7-8531-4E9A-97EA-0A0DCFC2621D"
+              },
+              "uuid" : "1E7F176B-25AC-4D38-A210-666393EC9533"
+            },
+            {
+              "keypath" : "crypto.draftEnvelope",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 4,
+                "other" : 0,
+                "uuid" : "394845DE-7594-4EC1-9BD7-EB5840858297"
+              },
+              "uuid" : "2AE9C4A7-5C1C-4206-9071-B3A3AE586226"
+            },
+            {
+              "keypath" : "crypto.persistenceMode",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "D6814EF2-E03F-45BF-A2B7-26127405B578"
+              },
+              "uuid" : "175D3A19-E26C-4482-A572-8E5C8B413F9B"
+            },
+            {
+              "keypath" : "crypto.requestRekey",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "10211114-8C1C-4D9F-BC10-371BE91857FD"
+              },
+              "uuid" : "6436DC7B-E3E4-432E-B58D-10ADB97CB393"
+            },
+            {
+              "keypath" : "crypto.prepareDraftEnvelope",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "A11B3F9D-146F-4E16-9904-E5AA30E16511"
+              },
+              "uuid" : "1DE1480F-3199-497E-AFC1-7326032FB136"
+            },
+            {
+              "keypath" : "crypto.openEnvelope",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "DB21D563-2CB1-49E9-86B5-B762531C4F06"
+              },
+              "uuid" : "34961D98-78B9-48FC-B291-4D6F6B55D289"
+            },
+            {
+              "keypath" : "crypto.clearDraftEnvelope",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "FF201E0B-242D-4019-8C04-969C1A769339"
+              },
+              "uuid" : "C81CDA28-5A05-4581-9B77-02F9BD89E3D1"
+            },
+            {
+              "keypath" : "crypto.clearEncryptedMessages",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "3B814772-372B-443A-8612-29BB32E8AAAE"
+              },
+              "uuid" : "D81739F1-79E3-412D-81C8-9E69D46C012C"
+            },
+            {
+              "keypath" : "sendMessage",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "24A8D1BC-3985-4A52-8E30-453E4D5AF6BA"
+              },
+              "uuid" : "CC88F0A8-3B63-4AC4-835B-39564BF923CC"
+            },
+            {
+              "keypath" : "sendComposedMessage",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "ABF74F29-71C1-4E2D-99CA-D25DA06C170A"
+              },
+              "uuid" : "A3A98F0D-A009-4313-8019-4EAE215FBC9C"
+            },
+            {
+              "keypath" : "clearComposer",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "39E88189-8244-4EAD-849C-E76A09EB1207"
+              },
+              "uuid" : "794E5689-AE3A-4E35-AF93-F49BF51F0897"
+            },
+            {
+              "keypath" : "addMessage",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "2890DDDC-7DDA-4A24-A49C-4888539ECB4D"
+              },
+              "uuid" : "36806EB4-DDE5-4BED-AC85-B801912F85B2"
+            },
+            {
+              "keypath" : "start",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "E1FD2082-E6AB-4534-8F32-88903AC7ADB3"
+              },
+              "uuid" : "DC22E70E-325D-4D2D-A33E-CBE0C2EA22AF"
+            },
+            {
+              "keypath" : "stop",
+              "name" : "Condition grant",
+              "permission" : {
+                "group" : 6,
+                "other" : 0,
+                "uuid" : "58BE4518-FF69-4419-B19D-0B45298C578B"
+              },
+              "uuid" : "97FCF294-3217-4194-9925-920511259DC6"
+            }
+          ],
+          "name" : "Contract name here",
+          "owner" : {
+            "displayName" : "fixture owner",
+            "homeVaultReference" : "ephemeral:90A49015-6B99-4546-836A-C80C6BB71FC6",
+            "properties" : {
+
+            },
+            "publicKeyAgreementSecureKey" : {
+              "algorithm" : "X25519",
+              "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+              "curveType" : "Curve25519",
+              "date" : 819199412.594952,
+              "privateKey" : false,
+              "size" : 32,
+              "use" : "keyAgreement"
+            },
+            "publicSecureKey" : {
+              "algorithm" : "EdDSA",
+              "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+              "curveType" : "Curve25519",
+              "date" : 819199412.59489,
+              "privateKey" : false,
+              "size" : 32,
+              "use" : "signature"
+            },
+            "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+          },
+          "signatories" : [
+            {
+              "displayName" : "fixture owner",
+              "homeVaultReference" : "ephemeral:90A49015-6B99-4546-836A-C80C6BB71FC6",
+              "properties" : {
+
+              },
+              "publicKeyAgreementSecureKey" : {
+                "algorithm" : "X25519",
+                "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+                "curveType" : "Curve25519",
+                "date" : 819199412.594952,
+                "privateKey" : false,
+                "size" : 32,
+                "use" : "keyAgreement"
+              },
+              "publicSecureKey" : {
+                "algorithm" : "EdDSA",
+                "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+                "curveType" : "Curve25519",
+                "date" : 819199412.59489,
+                "privateKey" : false,
+                "size" : 32,
+                "use" : "signature"
+              },
+              "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+            },
+            {
+              "displayName" : "fixture guest",
+              "homeVaultReference" : "ephemeral:31F13254-0BE0-4031-962A-770D3E9D6863",
+              "properties" : {
+
+              },
+              "publicKeyAgreementSecureKey" : {
+                "algorithm" : "X25519",
+                "compressedKey" : "gtz0cAPwu8clybhAwgXWMEQpRSwZSHFv3cDyDrWR8Q8=",
+                "curveType" : "Curve25519",
+                "date" : 819199412.595048,
+                "privateKey" : false,
+                "size" : 32,
+                "use" : "keyAgreement"
+              },
+              "publicSecureKey" : {
+                "algorithm" : "EdDSA",
+                "compressedKey" : "6dt\/euZXfMsy+fqjYJ5A21Rv8c8P7R4WpDDV+KeHYWM=",
+                "curveType" : "Curve25519",
+                "date" : 819199412.595033,
+                "privateKey" : false,
+                "size" : 32,
+                "use" : "signature"
+              },
+              "uuid" : "5CCA9585-C1A5-49CB-9683-79E517B40FFC"
+            }
+          ],
+          "state" : "signed",
+          "uuid" : "69B07D99-9EF8-460D-9BCD-0E117F6B2AC1"
+        },
+        "domain" : "private",
+        "expiresAt" : 1829042612.681717,
+        "issuedAt" : 1797506612.681717,
+        "issuer" : {
+          "displayName" : "fixture owner",
+          "properties" : {
+
+          },
+          "publicKeyAgreementSecureKey" : {
+            "algorithm" : "X25519",
+            "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.594952,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "keyAgreement"
+          },
+          "publicSecureKey" : {
+            "algorithm" : "EdDSA",
+            "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.59489,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "signature"
+          },
+          "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+        },
+        "signature" : "K2sU5GuxDFtcZ4859JueDwgKriusJ8BZat\/enEINi7u35i3b1dA\/XoCBCfRTr0hZJGlET9y+R7LlF\/HIRFskBQ==",
+        "subject" : {
+          "displayName" : "fixture guest",
+          "properties" : {
+
+          },
+          "publicKeyAgreementSecureKey" : {
+            "algorithm" : "X25519",
+            "compressedKey" : "gtz0cAPwu8clybhAwgXWMEQpRSwZSHFv3cDyDrWR8Q8=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.595048,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "keyAgreement"
+          },
+          "publicSecureKey" : {
+            "algorithm" : "EdDSA",
+            "compressedKey" : "6dt\/euZXfMsy+fqjYJ5A21Rv8c8P7R4WpDDV+KeHYWM=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.595033,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "signature"
+          },
+          "uuid" : "5CCA9585-C1A5-49CB-9683-79E517B40FFC"
+        },
+        "uuid" : "22EDFA19-B32C-4B3A-A726-02B9B413BA7C"
+      }
+    ],
+    "currentEnvelopeGeneration" : 1,
+    "currentMembershipFingerprint" : "ef69f6efc221b4add4d8b93b35bc9b91045b0c689cc168fc3c829367713d9429",
+    "encryptedMessageRecordsByMessageID" : {
+
+    },
+    "encryptedPersistenceMode" : "draftCacheOnly",
+    "feedProperties" : {
+      "endpoint" : "ws:\/\/localhost\/dev\/null",
+      "type" : "continous"
+    },
+    "identityDomain" : "private",
+    "invitationArtifactLedgerByInvitationID" : {
+
+    },
+    "invitationConsumptionRecordsByInvitationID" : {
+
+    },
+    "invitationRecordsByIdentityUUID" : {
+      "5CCA9585-C1A5-49CB-9683-79E517B40FFC" : {
+        "createdAt" : "2026-12-17T11:23:32.599Z",
+        "identity" : {
+          "displayName" : "fixture guest",
+          "publicKeyAgreementSecureKey" : {
+            "algorithm" : "X25519",
+            "compressedKey" : "gtz0cAPwu8clybhAwgXWMEQpRSwZSHFv3cDyDrWR8Q8=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.595048,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "keyAgreement"
+          },
+          "publicSecureKey" : {
+            "algorithm" : "EdDSA",
+            "compressedKey" : "6dt\/euZXfMsy+fqjYJ5A21Rv8c8P7R4WpDDV+KeHYWM=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.595033,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "signature"
+          },
+          "uuid" : "5CCA9585-C1A5-49CB-9683-79E517B40FFC"
+        },
+        "source" : "manual",
+        "status" : "accepted",
+        "updatedAt" : "2026-12-17T11:23:32.600Z"
+      }
+    },
+    "invitedIdentitiesByUUID" : {
+      "5CCA9585-C1A5-49CB-9683-79E517B40FFC" : {
+        "displayName" : "fixture guest",
+        "publicKeyAgreementSecureKey" : {
+          "algorithm" : "X25519",
+          "compressedKey" : "gtz0cAPwu8clybhAwgXWMEQpRSwZSHFv3cDyDrWR8Q8=",
+          "curveType" : "Curve25519",
+          "date" : 819199412.595048,
+          "privateKey" : false,
+          "size" : 32,
+          "use" : "keyAgreement"
+        },
+        "publicSecureKey" : {
+          "algorithm" : "EdDSA",
+          "compressedKey" : "6dt\/euZXfMsy+fqjYJ5A21Rv8c8P7R4WpDDV+KeHYWM=",
+          "curveType" : "Curve25519",
+          "date" : 819199412.595033,
+          "privateKey" : false,
+          "size" : 32,
+          "use" : "signature"
+        },
+        "uuid" : "5CCA9585-C1A5-49CB-9683-79E517B40FFC"
+      }
+    },
+    "lastMembershipChangeAt" : "2026-12-17T11:23:32.600Z",
+    "lastMembershipChangeReason" : "invitationStatusChanged:accepted",
+    "lastRekeyCheckpoint" : {
+      "audienceMode" : "hybrid",
+      "envelopeGeneration" : 1,
+      "fingerprint" : "abe67c3324a4a44e2161d06c2a0148928048c229dba643a377ff1fa174d6e371",
+      "membershipVersion" : 1,
+      "persistenceMode" : "draftCacheOnly",
+      "reason" : "initialized",
+      "recipientIdentityUUIDs" : [
+        "BF3B19AF-814D-4703-A674-3E6D75009D74"
+      ],
+      "suiteID" : "haven.chat.message.v1",
+      "updatedAt" : "2026-12-17T11:23:32.595Z"
+    },
+    "members" : [
+      {
+        "displayName" : "fixture guest",
+        "homeVaultReference" : "ephemeral:31F13254-0BE0-4031-962A-770D3E9D6863",
+        "properties" : {
+
+        },
+        "publicKeyAgreementSecureKey" : {
+          "algorithm" : "X25519",
+          "compressedKey" : "gtz0cAPwu8clybhAwgXWMEQpRSwZSHFv3cDyDrWR8Q8=",
+          "curveType" : "Curve25519",
+          "date" : 819199412.595048,
+          "privateKey" : false,
+          "size" : 32,
+          "use" : "keyAgreement"
+        },
+        "publicSecureKey" : {
+          "algorithm" : "EdDSA",
+          "compressedKey" : "6dt\/euZXfMsy+fqjYJ5A21Rv8c8P7R4WpDDV+KeHYWM=",
+          "curveType" : "Curve25519",
+          "date" : 819199412.595033,
+          "privateKey" : false,
+          "size" : 32,
+          "use" : "signature"
+        },
+        "uuid" : "5CCA9585-C1A5-49CB-9683-79E517B40FFC"
+      }
+    ],
+    "membershipVersion" : 2,
+    "messagesLimit" : 200,
+    "owner" : {
+      "displayName" : "fixture owner",
+      "homeVaultReference" : "ephemeral:90A49015-6B99-4546-836A-C80C6BB71FC6",
+      "properties" : {
+
+      },
+      "publicKeyAgreementSecureKey" : {
+        "algorithm" : "X25519",
+        "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.594952,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "keyAgreement"
+      },
+      "publicSecureKey" : {
+        "algorithm" : "EdDSA",
+        "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.59489,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "signature"
+      },
+      "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+    },
+    "participantRecords" : {
+
+    },
+    "persistancy" : "ephemeral",
+    "preparedEnvelopeDraftsByRequester" : {
+
+    },
+    "revokedBefore" : {
+
+    },
+    "running" : false,
+    "topic" : "chat",
+    "uuid" : "87B10C54-8FFB-4B82-99E0-7302CCD02567"
+  },
+  "contract" : {
+    "agreement" : {
+      "conditions" : [
+        {
+          "condition" : {
+            "expectedValue" : true,
+            "keypath" : "target.audience.admission.member",
+            "name" : "Lookup condition",
+            "uuid" : "B60C1E17-62A0-4A1A-8221-3FD71A02E067"
+          },
+          "type" : "lookup"
+        }
+      ],
+      "duration" : 31536000,
+      "grants" : [
+        {
+          "keypath" : "identity.displayName",
+          "name" : "test grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "2C96A840-EDFE-4A09-AD6D-84C3AA70A2BA"
+          },
+          "uuid" : "6415D210-F4F4-4368-A9E4-93D2C4915562"
+        },
+        {
+          "keypath" : "feed",
+          "name" : "Feed grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "69F0734C-343E-49C0-AD15-7DF0C4AEA5F8"
+          },
+          "uuid" : "88B588D7-0DE4-478C-86E6-7612DA67E132"
+        },
+        {
+          "keypath" : "chat",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "87B3F75D-69C0-4E6B-98F9-6E2D03120EC4"
+          },
+          "uuid" : "44953D73-ECB8-4953-8C67-57E2DCCC8917"
+        },
+        {
+          "keypath" : "status",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "9133DD37-91F2-4108-8FC9-AFA2C1ACAEC0"
+          },
+          "uuid" : "8EAED3F4-4FA3-44AB-82B0-9621D62CC425"
+        },
+        {
+          "keypath" : "state",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "B0B0656F-E1E3-40B3-9E90-60CE9D1E7CAA"
+          },
+          "uuid" : "D5850B22-1176-4F67-9C92-291363339B5F"
+        },
+        {
+          "keypath" : "messages",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "045983DF-3F45-477A-8C89-5FFC5CF15309"
+          },
+          "uuid" : "80F345DA-0A4A-468B-B7B0-8E183127F476"
+        },
+        {
+          "keypath" : "participants",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "3472CDBE-779E-4DE5-A518-740FB7218A74"
+          },
+          "uuid" : "ECB99AF6-B0F0-4C37-A6FB-7FC776B5A2ED"
+        },
+        {
+          "keypath" : "members",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "A82B6550-8A69-4846-AE99-7AAD9912A24C"
+          },
+          "uuid" : "E41200E0-32CC-47D7-AF12-F4E0EE312B63"
+        },
+        {
+          "keypath" : "audience",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "81B610A3-FE8A-4372-A5C5-5A35976D594C"
+          },
+          "uuid" : "7CDDB8D6-1D1A-4FB0-970A-DE8A76A15F15"
+        },
+        {
+          "keypath" : "audience.mode",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "09792AF4-7030-4D0B-B57F-1E709D98D7D8"
+          },
+          "uuid" : "AE7B31DB-9CD0-41BA-A447-40A181F08CD6"
+        },
+        {
+          "keypath" : "audience.inheritedRecipients",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "7CD3F213-5025-4647-9897-9CDB61538F0E"
+          },
+          "uuid" : "27B55FDE-09CF-41D8-89B9-7E0251AA5AB5"
+        },
+        {
+          "keypath" : "audience.invitedRecipients",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "A3556873-6A19-4C87-9C80-F8452C74D754"
+          },
+          "uuid" : "BB571EF4-4AEB-4ED5-AB9E-603C763F0128"
+        },
+        {
+          "keypath" : "audience.resolvedRecipients",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "A461F334-786E-448A-BAF6-C87B015F80C1"
+          },
+          "uuid" : "6A4A31CE-B261-4ECF-8F33-A643525D8AB6"
+        },
+        {
+          "keypath" : "audience.invitations",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "3C76FBF8-F26E-410E-8708-A5AD9CDB9E02"
+          },
+          "uuid" : "1B2F9DF1-8EB9-4FE2-9BDC-3FBBB5B6B586"
+        },
+        {
+          "keypath" : "audience.invitationLedger",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "F4D972D4-D7ED-47AB-9CFF-2F0C71CA9E13"
+          },
+          "uuid" : "FD4EDE7D-A983-4EFA-AB57-14488E143A69"
+        },
+        {
+          "keypath" : "audience.invitationArtifacts",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "8BB6EBF7-8F0F-413E-870B-84354F727AD0"
+          },
+          "uuid" : "C5B8BC71-0BB6-4965-8D5F-02ABF87383ED"
+        },
+        {
+          "keypath" : "audience.inspectInvitationArtifact",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 2,
+            "other" : 0,
+            "uuid" : "FDC3D6B9-B061-4316-8DF9-F43816EA080F"
+          },
+          "uuid" : "22C0BA3D-EBC9-433F-A956-CBD128F11A07"
+        },
+        {
+          "keypath" : "audience.inviteIdentities",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "C2255005-ED2D-4601-B8FA-F841CC6C380C"
+          },
+          "uuid" : "5AFDE6C1-A672-49F1-B4B0-8A4C68276B0E"
+        },
+        {
+          "keypath" : "audience.generateInvitationArtifacts",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "A68D1C34-E244-4CAA-AB45-4CA67FE741E8"
+          },
+          "uuid" : "7DCD9AF2-FE3C-4892-9288-A3A9FAA8F89B"
+        },
+        {
+          "keypath" : "audience.generateInvitationAcceptance",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "DEA1D830-F4D5-46C8-8BBB-3A5BF623D486"
+          },
+          "uuid" : "CE248177-CC24-4A9F-A4D9-04BE06C0201C"
+        },
+        {
+          "keypath" : "audience.acceptInvitationArtifact",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "134C945F-5A3A-455E-A3CB-C812C9AFE223"
+          },
+          "uuid" : "CF01A4D5-2F7D-4FA0-A2D9-FDD1291069E5"
+        },
+        {
+          "keypath" : "audience.acceptInvites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "7728E6F7-A2AD-4979-AC94-A1AEB85E41D6"
+          },
+          "uuid" : "5572CA9F-C3E3-4479-858B-C7CBEBAE2283"
+        },
+        {
+          "keypath" : "audience.declineInvites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "84260532-757D-4704-9D50-63BFCE0DA354"
+          },
+          "uuid" : "44AAA0BF-EE2A-400D-B4EF-B6B83CF64C3C"
+        },
+        {
+          "keypath" : "audience.revokeInvites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "34E23533-2566-4027-8804-8F3F25C78F47"
+          },
+          "uuid" : "857C602A-1E2E-4ED2-AE60-8FC68311875C"
+        },
+        {
+          "keypath" : "audience.removeContextMembers",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "34AA0607-4809-476E-A5F3-536921A19220"
+          },
+          "uuid" : "17BFCF4A-0E0D-40EF-B35D-39D21257678C"
+        },
+        {
+          "keypath" : "audience.clearInvites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "9FD95798-9FEA-4212-BC24-8CC5242871CC"
+          },
+          "uuid" : "2228E27C-1C6A-46ED-ADAA-8B13D4BD2F23"
+        },
+        {
+          "keypath" : "compose",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "C8D0495E-608E-41AB-88EA-E8AD3929ECBF"
+          },
+          "uuid" : "6DB08446-EF84-47D1-928C-70201A507E72"
+        },
+        {
+          "keypath" : "compose.body",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "6197732D-21B1-4602-B424-AA940F8FED94"
+          },
+          "uuid" : "B47B803A-5FBF-4B41-AE7D-FAB83D18B8E3"
+        },
+        {
+          "keypath" : "compose.contentType",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "11F83014-8756-4DD6-8F85-94963D8B99A7"
+          },
+          "uuid" : "F4729002-F785-4651-BDC5-221BC05A8A15"
+        },
+        {
+          "keypath" : "compose.state",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "D9D0A94A-0550-463D-B958-5B3BFA8E7C3D"
+          },
+          "uuid" : "D176D259-0381-4384-B725-1800110C542C"
+        },
+        {
+          "keypath" : "compose.previewRows",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "ABC247FA-3FF0-4354-8F9D-8980048B0382"
+          },
+          "uuid" : "9E5F6C49-1A61-4B59-9DC6-ED4502BD65C8"
+        },
+        {
+          "keypath" : "crypto",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "5384E566-321D-4326-A39B-D42FAEFC216E"
+          },
+          "uuid" : "315607C3-CF95-4272-BFFC-1F27C5FC04C5"
+        },
+        {
+          "keypath" : "crypto.state",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "3B1B6E90-836E-4D8B-8E77-D4FB98829D5A"
+          },
+          "uuid" : "210182A3-9D1F-4A9A-B67D-E5A80F284DA3"
+        },
+        {
+          "keypath" : "crypto.policy",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "D0DA8391-9538-4EEA-8A9E-9BD4AF194936"
+          },
+          "uuid" : "F1AFF749-2F96-47CE-9ACE-E2D64B519FE5"
+        },
+        {
+          "keypath" : "crypto.supportedSuites",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "A2B5C808-4329-43DD-AE7A-9C314F8D7725"
+          },
+          "uuid" : "8CA9E8E3-03EE-4AC2-8F6B-9EED93BF8BED"
+        },
+        {
+          "keypath" : "crypto.recipients",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "7808439F-DC21-4273-BF10-DEECFBFC1A4C"
+          },
+          "uuid" : "D127806B-CEB1-4B39-94A4-2D5CE08107F8"
+        },
+        {
+          "keypath" : "crypto.membership",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "7B73A98A-066E-4D0D-A5F6-008DBDBFC595"
+          },
+          "uuid" : "B32AD570-D6E1-47FA-A618-38CB3E29F83B"
+        },
+        {
+          "keypath" : "crypto.rekeyStatus",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "7F7308C1-6F1D-46C5-8BDA-EF9661B61896"
+          },
+          "uuid" : "A0ABF4A4-2B5C-40CF-AC46-DE091344C057"
+        },
+        {
+          "keypath" : "crypto.persistencePolicy",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "B30A720C-C768-4063-9E4C-BF885CC99B42"
+          },
+          "uuid" : "02F3AFFB-97AA-4D36-9BE1-20C6C452440B"
+        },
+        {
+          "keypath" : "crypto.persistenceMode",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "A0F2B000-7F2B-454E-9A7B-C1DB26848FD9"
+          },
+          "uuid" : "89861CF8-4CA6-4EA6-808B-0A41685E6426"
+        },
+        {
+          "keypath" : "crypto.encryptedMessages",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "049B87D7-8531-4E9A-97EA-0A0DCFC2621D"
+          },
+          "uuid" : "1E7F176B-25AC-4D38-A210-666393EC9533"
+        },
+        {
+          "keypath" : "crypto.draftEnvelope",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 4,
+            "other" : 0,
+            "uuid" : "394845DE-7594-4EC1-9BD7-EB5840858297"
+          },
+          "uuid" : "2AE9C4A7-5C1C-4206-9071-B3A3AE586226"
+        },
+        {
+          "keypath" : "crypto.persistenceMode",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "D6814EF2-E03F-45BF-A2B7-26127405B578"
+          },
+          "uuid" : "175D3A19-E26C-4482-A572-8E5C8B413F9B"
+        },
+        {
+          "keypath" : "crypto.requestRekey",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "10211114-8C1C-4D9F-BC10-371BE91857FD"
+          },
+          "uuid" : "6436DC7B-E3E4-432E-B58D-10ADB97CB393"
+        },
+        {
+          "keypath" : "crypto.prepareDraftEnvelope",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "A11B3F9D-146F-4E16-9904-E5AA30E16511"
+          },
+          "uuid" : "1DE1480F-3199-497E-AFC1-7326032FB136"
+        },
+        {
+          "keypath" : "crypto.openEnvelope",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "DB21D563-2CB1-49E9-86B5-B762531C4F06"
+          },
+          "uuid" : "34961D98-78B9-48FC-B291-4D6F6B55D289"
+        },
+        {
+          "keypath" : "crypto.clearDraftEnvelope",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "FF201E0B-242D-4019-8C04-969C1A769339"
+          },
+          "uuid" : "C81CDA28-5A05-4581-9B77-02F9BD89E3D1"
+        },
+        {
+          "keypath" : "crypto.clearEncryptedMessages",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "3B814772-372B-443A-8612-29BB32E8AAAE"
+          },
+          "uuid" : "D81739F1-79E3-412D-81C8-9E69D46C012C"
+        },
+        {
+          "keypath" : "sendMessage",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "24A8D1BC-3985-4A52-8E30-453E4D5AF6BA"
+          },
+          "uuid" : "CC88F0A8-3B63-4AC4-835B-39564BF923CC"
+        },
+        {
+          "keypath" : "sendComposedMessage",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "ABF74F29-71C1-4E2D-99CA-D25DA06C170A"
+          },
+          "uuid" : "A3A98F0D-A009-4313-8019-4EAE215FBC9C"
+        },
+        {
+          "keypath" : "clearComposer",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "39E88189-8244-4EAD-849C-E76A09EB1207"
+          },
+          "uuid" : "794E5689-AE3A-4E35-AF93-F49BF51F0897"
+        },
+        {
+          "keypath" : "addMessage",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "2890DDDC-7DDA-4A24-A49C-4888539ECB4D"
+          },
+          "uuid" : "36806EB4-DDE5-4BED-AC85-B801912F85B2"
+        },
+        {
+          "keypath" : "start",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "E1FD2082-E6AB-4534-8F32-88903AC7ADB3"
+          },
+          "uuid" : "DC22E70E-325D-4D2D-A33E-CBE0C2EA22AF"
+        },
+        {
+          "keypath" : "stop",
+          "name" : "Condition grant",
+          "permission" : {
+            "group" : 6,
+            "other" : 0,
+            "uuid" : "58BE4518-FF69-4419-B19D-0B45298C578B"
+          },
+          "uuid" : "97FCF294-3217-4194-9925-920511259DC6"
+        }
+      ],
+      "name" : "Contract name here",
+      "owner" : {
+        "displayName" : "fixture owner",
+        "homeVaultReference" : "ephemeral:90A49015-6B99-4546-836A-C80C6BB71FC6",
+        "properties" : {
+
+        },
+        "publicKeyAgreementSecureKey" : {
+          "algorithm" : "X25519",
+          "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+          "curveType" : "Curve25519",
+          "date" : 819199412.594952,
+          "privateKey" : false,
+          "size" : 32,
+          "use" : "keyAgreement"
+        },
+        "publicSecureKey" : {
+          "algorithm" : "EdDSA",
+          "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+          "curveType" : "Curve25519",
+          "date" : 819199412.59489,
+          "privateKey" : false,
+          "size" : 32,
+          "use" : "signature"
+        },
+        "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+      },
+      "signatories" : [
+        {
+          "displayName" : "fixture owner",
+          "homeVaultReference" : "ephemeral:90A49015-6B99-4546-836A-C80C6BB71FC6",
+          "properties" : {
+
+          },
+          "publicKeyAgreementSecureKey" : {
+            "algorithm" : "X25519",
+            "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.594952,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "keyAgreement"
+          },
+          "publicSecureKey" : {
+            "algorithm" : "EdDSA",
+            "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.59489,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "signature"
+          },
+          "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+        },
+        {
+          "displayName" : "fixture guest",
+          "homeVaultReference" : "ephemeral:31F13254-0BE0-4031-962A-770D3E9D6863",
+          "properties" : {
+
+          },
+          "publicKeyAgreementSecureKey" : {
+            "algorithm" : "X25519",
+            "compressedKey" : "gtz0cAPwu8clybhAwgXWMEQpRSwZSHFv3cDyDrWR8Q8=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.595048,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "keyAgreement"
+          },
+          "publicSecureKey" : {
+            "algorithm" : "EdDSA",
+            "compressedKey" : "6dt\/euZXfMsy+fqjYJ5A21Rv8c8P7R4WpDDV+KeHYWM=",
+            "curveType" : "Curve25519",
+            "date" : 819199412.595033,
+            "privateKey" : false,
+            "size" : 32,
+            "use" : "signature"
+          },
+          "uuid" : "5CCA9585-C1A5-49CB-9683-79E517B40FFC"
+        }
+      ],
+      "state" : "signed",
+      "uuid" : "69B07D99-9EF8-460D-9BCD-0E117F6B2AC1"
+    },
+    "domain" : "private",
+    "expiresAt" : 1829042612.681717,
+    "issuedAt" : 1797506612.681717,
+    "issuer" : {
+      "displayName" : "fixture owner",
+      "properties" : {
+
+      },
+      "publicKeyAgreementSecureKey" : {
+        "algorithm" : "X25519",
+        "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.594952,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "keyAgreement"
+      },
+      "publicSecureKey" : {
+        "algorithm" : "EdDSA",
+        "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.59489,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "signature"
+      },
+      "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+    },
+    "signature" : "K2sU5GuxDFtcZ4859JueDwgKriusJ8BZat\/enEINi7u35i3b1dA\/XoCBCfRTr0hZJGlET9y+R7LlF\/HIRFskBQ==",
+    "subject" : {
+      "displayName" : "fixture guest",
+      "properties" : {
+
+      },
+      "publicKeyAgreementSecureKey" : {
+        "algorithm" : "X25519",
+        "compressedKey" : "gtz0cAPwu8clybhAwgXWMEQpRSwZSHFv3cDyDrWR8Q8=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.595048,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "keyAgreement"
+      },
+      "publicSecureKey" : {
+        "algorithm" : "EdDSA",
+        "compressedKey" : "6dt\/euZXfMsy+fqjYJ5A21Rv8c8P7R4WpDDV+KeHYWM=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.595033,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "signature"
+      },
+      "uuid" : "5CCA9585-C1A5-49CB-9683-79E517B40FFC"
+    },
+    "uuid" : "22EDFA19-B32C-4B3A-A726-02B9B413BA7C"
+  },
+  "guest" : {
+    "identity" : {
+      "displayName" : "fixture guest",
+      "publicKeyAgreementSecureKey" : {
+        "algorithm" : "X25519",
+        "compressedKey" : "gtz0cAPwu8clybhAwgXWMEQpRSwZSHFv3cDyDrWR8Q8=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.595048,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "keyAgreement"
+      },
+      "publicSecureKey" : {
+        "algorithm" : "EdDSA",
+        "compressedKey" : "6dt\/euZXfMsy+fqjYJ5A21Rv8c8P7R4WpDDV+KeHYWM=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.595033,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "signature"
+      },
+      "uuid" : "5CCA9585-C1A5-49CB-9683-79E517B40FFC"
+    },
+    "keyAgreement" : "EDxfCUehi7ga98IgBxpUoSNpAX57OcE50UIdc\/IkjEw=",
+    "signing" : "y3niYq718UyvvqLcgjk2\/GwOICglXy1oCgWxBiabzmU="
+  },
+  "owner" : {
+    "identity" : {
+      "displayName" : "fixture owner",
+      "publicKeyAgreementSecureKey" : {
+        "algorithm" : "X25519",
+        "compressedKey" : "7UO1PCpt1QqjMFnmeg22AUL+V9fJpkCAz\/WjAAjV8hk=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.594952,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "keyAgreement"
+      },
+      "publicSecureKey" : {
+        "algorithm" : "EdDSA",
+        "compressedKey" : "K9C6Gbv6fpp0cCV+IGa3jeefno\/v28NE6+8Fcu90su0=",
+        "curveType" : "Curve25519",
+        "date" : 819199412.59489,
+        "privateKey" : false,
+        "size" : 32,
+        "use" : "signature"
+      },
+      "uuid" : "BF3B19AF-814D-4703-A674-3E6D75009D74"
+    },
+    "keyAgreement" : "eBxwSrA9kEj6gqHIcisLcgMe5VCMaV+FU0o9mNdoYXM=",
+    "signing" : "WrjOIeA0RQcyApN4\/bD3ODnuRoenwRBukkTGSWz+3Is="
+  },
+  "revision" : "026c8e75bb8d86fd48f0e6dcfdb087552bee3f66"
+}

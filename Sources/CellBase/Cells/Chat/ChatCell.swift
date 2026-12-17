@@ -389,6 +389,7 @@ public final class ChatCell: GeneralCell {
     private var participantRecords = [String: ChatParticipantRecord]()
     private var participantIdentitiesByUUID = [String: Identity]()
     private var audienceMode: ChatAudienceMode = .hybrid
+    private var factHandles: [ChatAdmissionCondition: AdmissionFactHandle] = [:]
     private var invitedIdentitiesByUUID = [String: Identity]()
     private var invitationRecordsByIdentityUUID = [String: ChatInvitationRecord]()
     private var invitationConsumptionRecordsByInvitationID = [String: ChatInvitationConsumptionRecord]()
@@ -432,6 +433,8 @@ public final class ChatCell: GeneralCell {
         case running
         case generalCell
     }
+
+    override var replacesDefaultGrantOnAdmissionSelection: Bool { true }
 
     public required init(owner: Identity) async {
         await super.init(owner: owner)
@@ -490,6 +493,10 @@ public final class ChatCell: GeneralCell {
     }
 
     public override func encode(to encoder: Encoder) throws {
+        try readAdmissionFactState { try encodeChat(to: encoder) }
+    }
+
+    private func encodeChat(to encoder: Encoder) throws {
         try super.encode(to: encoder)
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(chatMessageHistory, forKey: .chatMessageHistory)
@@ -704,13 +711,13 @@ public final class ChatCell: GeneralCell {
         await registerSet(key: "audience.inspectInvitationArtifact", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.inspectInvitationArtifact") else { return .string("denied") }
-            return self.inspectInvitationArtifact(payload: payload)
+            return await self.inspectInvitationArtifact(payload: payload, requester: requester)
         }
 
         await registerSet(key: "audience.inviteIdentities", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.inviteIdentities") else { return .string("denied") }
-            return .object(self.inviteIdentities(from: payload, source: "manual", requester: requester))
+            return .object(await self.inviteIdentities(from: payload, source: "manual", requester: requester))
         }
 
         await registerSet(key: "audience.generateInvitationArtifacts", owner: owner) { [weak self] requester, payload in
@@ -731,51 +738,32 @@ public final class ChatCell: GeneralCell {
             return await self.acceptInvitationArtifact(payload: payload, requester: requester)
         }
 
-        // Agreement conditions read these as the requester. Each answers only
-        // for the requester itself, so no grant is needed to read them.
         for condition in ChatAdmissionCondition.allCases {
-            await registerGet(key: condition.keypath, owner: owner) { [weak self] requester in
-                guard let self else { return .bool(false) }
-                return .bool(self.admissionConditionHolds(condition, for: requester))
+            factHandles[condition] = try await registerAdmissionFact(name: condition.rawValue, keypath: condition.keypath) { [weak self] subject in
+                guard let self else { throw FlowError.denied }
+                return try self.readAdmissionFactState {
+                    try self.admissionConditionHolds(condition, for: subject)
+                }
             }
         }
-
-        await registerGet(key: "audience.admissionConditions", owner: owner) { [weak self] requester in
-            guard let self else { return .string("failure") }
-            guard await self.canRead(requester, keypath: "audience") else { return .string("denied") }
-            return .list(self.currentAdmissionConditions().map { .string($0.rawValue) })
-        }
-
-        await registerSet(key: "audience.admissionConditions", owner: owner) { [weak self] requester, payload in
-            guard let self else { return .string("failure") }
-            // Owner only. Members' grants on "audience" do not cover the Agreement itself.
-            guard requester.referencesSameSigningIdentity(as: self.owner),
-                  await self.checkIdentityOrigin(requester, against: self.owner) else {
-                return .string("denied")
-            }
-            guard let conditions = self.admissionConditions(from: payload) else {
-                return .string("error: admission conditions must be a list of \(ChatAdmissionCondition.allCases.map(\.rawValue))")
-            }
-            self.applyAdmissionConditions(conditions)
-            return .list(conditions.map { .string($0.rawValue) })
-        }
+        try await registerAdmissionFactSelection(keypath: "audience.admissionConditions")
 
         await registerSet(key: "audience.acceptInvites", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.acceptInvites") else { return .string("denied") }
-            return self.updateInvitationStatuses(from: payload, to: .accepted, requester: requester)
+            return await self.updateInvitationStatuses(from: payload, to: .accepted, requester: requester)
         }
 
         await registerSet(key: "audience.declineInvites", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.declineInvites") else { return .string("denied") }
-            return self.updateInvitationStatuses(from: payload, to: .declined, requester: requester)
+            return await self.updateInvitationStatuses(from: payload, to: .declined, requester: requester)
         }
 
         await registerSet(key: "audience.revokeInvites", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.revokeInvites") else { return .string("denied") }
-            return self.updateInvitationStatuses(from: payload, to: .revoked, requester: requester)
+            return await self.updateInvitationStatuses(from: payload, to: .revoked, requester: requester)
         }
 
         await registerSet(key: "audience.removeContextMembers", owner: owner) { [weak self] requester, payload in
@@ -788,12 +776,16 @@ public final class ChatCell: GeneralCell {
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.clearInvites") else { return .string("denied") }
             guard self.isSupportedTriggerPayload(payload) else { return .string("error: invalid trigger payload") }
-            self.persistInvitationArtifactLedgerBeforeClearingInvites()
-            self.invitedIdentitiesByUUID.removeAll()
-            self.invitationRecordsByIdentityUUID.removeAll()
-            self.noteAudienceMembershipMutation(reason: "invitesCleared")
-            self.invalidateAllPreparedEnvelopeDrafts()
-            return .object(self.audiencePayload(for: requester))
+            return await self.withAdmissionFactChanges { report in
+                self.persistInvitationArtifactLedgerBeforeClearingInvites()
+                self.invitedIdentitiesByUUID.removeAll()
+                let previous = self.invitationRecordsByIdentityUUID.values
+                self.invitationRecordsByIdentityUUID.removeAll()
+                for record in previous { self.reportLoss(of: record, replacedBy: nil, report: report) }
+                self.noteAudienceMembershipMutation(reason: "invitesCleared")
+                self.invalidateAllPreparedEnvelopeDrafts()
+                return .object(self.audiencePayload(for: requester))
+            }
         }
 
         await registerGet(key: "compose.body", owner: owner) { [weak self] requester in
@@ -1423,6 +1415,10 @@ public final class ChatCell: GeneralCell {
     }
 
     private func audiencePayload(for requester: Identity) -> Object {
+        readAdmissionFactState { audienceSnapshot(for: requester) }
+    }
+
+    private func audienceSnapshot(for requester: Identity) -> Object {
         let inheritedRecipients = contextRecipientIdentities()
         let resolvedRecipients = currentRecipientIdentities()
         let invitationRecords = sortedInvitationRecords()
@@ -1470,14 +1466,14 @@ public final class ChatCell: GeneralCell {
     }
 
     private func invitedRecipientIdentities() -> [Identity] {
-        let invited = invitedIdentitiesByUUID.values.sorted {
+        let invited = readAdmissionFactState { invitedIdentitiesByUUID.values }.sorted {
             $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }
         return deduplicatedIdentities(from: [owner] + invited)
     }
 
     private func sortedInvitationRecords() -> [ChatInvitationRecord] {
-        invitationRecordsByIdentityUUID.values.sorted { lhs, rhs in
+        readAdmissionFactState { invitationRecordsByIdentityUUID.values }.sorted { lhs, rhs in
             if lhs.status != rhs.status {
                 return lhs.status.rawValue < rhs.status.rawValue
             }
@@ -1564,7 +1560,7 @@ public final class ChatCell: GeneralCell {
     }
 
     private func invitationArtifactLedgerObjects() -> [ValueType] {
-        invitationArtifactLedgerByInvitationID.values.sorted { lhs, rhs in
+        readAdmissionFactState { invitationArtifactLedgerByInvitationID.values }.sorted { lhs, rhs in
             if lhs.lastUpdatedAt != rhs.lastUpdatedAt {
                 return lhs.lastUpdatedAt > rhs.lastUpdatedAt
             }
@@ -1582,11 +1578,48 @@ public final class ChatCell: GeneralCell {
         }
     }
 
-    private func inspectInvitationArtifact(payload: ValueType) -> ValueType {
+    private enum RegistryAccess { case owner, invitee }
+
+    private func registryAccess(_ artifact: ChatInvitationArtifact, requester: Identity) async -> RegistryAccess? {
+        let presented = requester.publicIdentitySnapshot()
+        if owner.referencesSameSigningIdentity(as: presented) {
+            guard await verifyRequesterIdentityControl(requester) else { return nil }
+            return presented.referencesSameSigningIdentity(as: requester) ? .owner : nil
+        }
+        let invited = ChatInvitationProofUtility.identity(from: artifact.invitedIdentity)
+        guard artifact.chatCellUUID == uuid,
+              owner.referencesSameSigningIdentity(as: ChatInvitationProofUtility.identity(from: artifact.inviterIdentity)),
+              invited.referencesSameSigningIdentity(as: presented),
+              Self.hasValidSignature(artifact),
+              await verifyRequesterIdentityControl(requester),
+              invited.referencesSameSigningIdentity(as: requester) else { return nil }
+        // An old invitation cannot disclose a replacement key's record.
+        return readAdmissionFactState {
+            if let record = invitationRecordsByIdentityUUID[invited.uuid],
+               !record.identity.referencesSameSigningIdentity(as: invited) { return nil }
+            return .invitee
+        }
+    }
+
+    // Signature validity and expiry are independent, including for old invitations.
+    private static func hasValidSignature(_ artifact: ChatInvitationArtifact) -> Bool {
+        guard let proof = artifact.proof, let signature = proof.signature,
+              proof.type == "signature", proof.byIdentityUUID == artifact.inviterIdentity.uuid,
+              proof.algorithm == artifact.inviterIdentity.algorithm, proof.curveType == artifact.inviterIdentity.curveType,
+              let data = try? artifact.canonicalPayloadData() else { return false }
+        return IdentityPublicKeySignatureVerifier.verify(signature: signature, messageData: data,
+                                                          descriptor: artifact.inviterIdentity)
+    }
+
+    private func inspectInvitationArtifact(payload: ValueType, requester: Identity) async -> ValueType {
         guard let artifact = invitationArtifactValue(from: payload) else {
             return .string("error: invalid invitation artifact payload")
         }
-        return .object(invitationArtifactInspectionObject(for: artifact))
+        guard await registryAccess(artifact, requester: requester) != nil else {
+            return .object(["signatureValid": .bool(Self.hasValidSignature(artifact)),
+                            "expired": .bool(ChatInvitationProofUtility.isExpired(artifact.expiresAt))])
+        }
+        return readAdmissionFactState { .object(invitationArtifactInspectionObject(for: artifact)) }
     }
 
     private func preparedEnvelopeDraftValue(for requester: Identity) -> ValueType {
@@ -1817,11 +1850,13 @@ public final class ChatCell: GeneralCell {
 
     private func generateInvitationArtifacts(from payload: ValueType, requester: Identity) async -> ValueType? {
         _ = requester
-        let eligibleInvitationIDs = Set(
-            invitationRecordsByIdentityUUID.compactMap { identityUUID, record in
-                record.status == .revoked ? nil : identityUUID
-            }
-        )
+        let eligibleInvitationIDs = readAdmissionFactState {
+            Set(
+                invitationRecordsByIdentityUUID.compactMap { identityUUID, record in
+                    record.status == .revoked ? nil : identityUUID
+                }
+            )
+        }
         let idsToGenerate: Set<String>
         switch invitationTargetSelection(from: payload, allowBooleanTrigger: true) {
         case .all:
@@ -1839,14 +1874,19 @@ public final class ChatCell: GeneralCell {
         var artifacts = [ValueType]()
 
         for id in idsToGenerate {
-            guard var record = invitationRecordsByIdentityUUID[id], record.status != .revoked else { continue }
-            if let artifact = record.artifact,
-               invitationArtifactInspectionState(for: artifact, currentRecord: record) == .issued {
-                syncInvitationArtifactLedger(for: artifact, record: record, stateOverride: .issued, at: record.updatedAt)
-                artifacts.append(.object(Self.invitationArtifactObject(artifact)))
-                continue
+            let pending = await withAdmissionFactChanges { _ -> ChatInvitationRecord? in
+                guard let record = invitationRecordsByIdentityUUID[id], record.status != .revoked else { return nil }
+                if let artifact = record.artifact,
+                   invitationArtifactInspectionState(for: artifact, currentRecord: record) == .issued {
+                    syncInvitationArtifactLedger(for: artifact, record: record, stateOverride: .issued, at: record.updatedAt)
+                    artifacts.append(.object(Self.invitationArtifactObject(artifact)))
+                    return nil
+                }
+                return record
             }
+            guard var record = pending else { continue }
 
+            let originalStatus = record.status
             if record.status == .declined {
                 record.status = .pending
             }
@@ -1866,24 +1906,34 @@ public final class ChatCell: GeneralCell {
                     createdAt: createdAt,
                     expiresAt: expiresAt
                 )
-                record.artifact = artifact
-                record.acceptance = nil
-                record.updatedAt = createdAt
-                invitationRecordsByIdentityUUID[id] = record
-                if let priorInvitationID {
-                    invitationConsumptionRecordsByInvitationID.removeValue(forKey: priorInvitationID)
+                await withAdmissionFactChanges { report in
+                    // Signing suspended. Never overwrite a removal, revocation or
+                    // replacement that happened while the signer was busy.
+                    guard let current = invitationRecordsByIdentityUUID[id],
+                          current.status == originalStatus,
+                          current.identity.referencesSameSigningIdentity(as: record.identity),
+                          current.artifact?.invitationID == priorInvitationID,
+                          current.acceptance?.acceptanceID == record.acceptance?.acceptanceID else { return }
+                    record.artifact = artifact
+                    record.acceptance = nil
+                    record.updatedAt = createdAt
+                    invitationRecordsByIdentityUUID[id] = record
+                    if let priorInvitationID {
+                        invitationConsumptionRecordsByInvitationID.removeValue(forKey: priorInvitationID)
+                    }
+                    if let priorArtifact {
+                        syncInvitationArtifactLedger(
+                            for: priorArtifact,
+                            record: record,
+                            stateOverride: .superseded,
+                            at: createdAt,
+                            supersededByInvitationID: artifact.invitationID
+                        )
+                    }
+                    syncInvitationArtifactLedger(for: artifact, record: record, stateOverride: .issued, at: createdAt)
+                    artifacts.append(.object(Self.invitationArtifactObject(artifact)))
+                    reportLoss(of: current, replacedBy: record, report: report)
                 }
-                if let priorArtifact {
-                    syncInvitationArtifactLedger(
-                        for: priorArtifact,
-                        record: record,
-                        stateOverride: .superseded,
-                        at: createdAt,
-                        supersededByInvitationID: artifact.invitationID
-                    )
-                }
-                syncInvitationArtifactLedger(for: artifact, record: record, stateOverride: .issued, at: createdAt)
-                artifacts.append(.object(Self.invitationArtifactObject(artifact)))
             } catch {
                 return .string("error: \(error)")
             }
@@ -1929,10 +1979,28 @@ public final class ChatCell: GeneralCell {
         }
     }
 
-    private func admissionConditionHolds(_ condition: ChatAdmissionCondition, for requester: Identity) -> Bool {
+    public func applyAdmissionConditions(_ conditions: [ChatAdmissionCondition], requester: Identity) async throws {
+        try await setAdmissionFacts(conditions.map(\.rawValue), requester: requester)
+    }
+
+    private func reportLoss(of previous: ChatInvitationRecord, replacedBy current: ChatInvitationRecord?,
+                            report: AdmissionFactLapseReporter) {
+        guard previous.status == .accepted else { return }
+        let lostMember = current?.status != .accepted ||
+            current?.identity.referencesSameSigningIdentity(as: previous.identity) != true
+        if lostMember, let handle = factHandles[.member] {
+            report(ChatAdmissionCondition.member.rawValue, previous.identity, handle)
+        }
+        if previous.acceptance != nil && (lostMember || current?.acceptance == nil),
+           let handle = factHandles[.invitationAccepted] {
+            report(ChatAdmissionCondition.invitationAccepted.rawValue, previous.identity, handle)
+        }
+    }
+
+    private func admissionConditionHolds(_ condition: ChatAdmissionCondition, for requester: VerifiedAdmissionSubject) throws -> Bool {
         guard let record = invitationRecordsByIdentityUUID[requester.uuid],
               record.status == .accepted,
-              requester.referencesSameSigningIdentity(as: record.identity) else {
+              requester.matches(record.identity) else {
             return false
         }
         switch condition {
@@ -1941,69 +2009,65 @@ public final class ChatCell: GeneralCell {
         case .invitationAccepted:
             guard let artifact = record.artifact,
                   let acceptance = record.acceptance,
-                  let consumption = invitationConsumptionRecordsByInvitationID[artifact.invitationID],
-                  let artifactHash = try? ChatInvitationProofUtility.invitationHash(for: artifact) else {
+                  let consumption = invitationConsumptionRecordsByInvitationID[artifact.invitationID] else {
                 return false
             }
+            let artifactHash = try ChatInvitationProofUtility.invitationHash(for: artifact)
             return consumption.matches(artifact: artifact, acceptance: acceptance, artifactHash: artifactHash)
                 && !ChatInvitationProofUtility.isExpired(artifact.expiresAt)
         }
     }
 
-    /// Keys anyone may use before holding a contract. The admission keys answer
-    /// only for the requester. An invitation artifact and its acceptance carry
-    /// the owner's and the invitee's signatures, so the proof is the authority,
-    /// whoever delivers it.
-    private static let keysOpenBeforeAdmission: [String: String] = Dictionary(
-        uniqueKeysWithValues: ChatAdmissionCondition.allCases.map { ($0.keypath, "r---") } + [
-            ("audience.acceptInvitationArtifact", "-w--"),
-            ("audience.inspectInvitationArtifact", "-w--")
-        ]
-    )
+    /// The signed invitation and acceptance may be relayed before admission.
+    private static let keysOpenBeforeAdmission: [String: String] = [
+        "audience.acceptInvitationArtifact": "-w--",
+        "audience.inspectInvitationArtifact": "-w--"
+    ]
 
     public override func validateCellSpecificAccess(_ requestedAccess: String, at keypath: String, for identity: Identity) async -> Bool {
         Self.keysOpenBeforeAdmission[keypath] == requestedAccess
     }
 
-    private func currentAdmissionConditions() -> [ChatAdmissionCondition] {
-        agreementTemplate.conditions.compactMap { condition in
-            guard let lookup = condition as? LookupCondition else { return nil }
-            return ChatAdmissionCondition.allCases.first { lookup.keypath == "target.\($0.keypath)" }
-        }
-    }
-
-    private func admissionConditions(from payload: ValueType) -> [ChatAdmissionCondition]? {
-        guard case let .list(values) = payload else { return nil }
-        var conditions = [ChatAdmissionCondition]()
-        for value in values {
-            guard case let .string(name) = value,
-                  let condition = ChatAdmissionCondition(rawValue: name) else {
-                return nil
-            }
-            if !conditions.contains(condition) {
-                conditions.append(condition)
-            }
-        }
-        return conditions
-    }
-
-    /// Replaces the Agreement's conditions. With conditions the host signs a
-    /// requester's contract when they hold; without, the owner approves each one.
-    /// Contracts signed under other conditions stop matching the template.
-    public func applyAdmissionConditions(_ conditions: [ChatAdmissionCondition]) {
-        agreementTemplate.conditions = conditions.map(\.lookupCondition)
-        agreementAdmissionPolicy = conditions.isEmpty ? .ownerApprovalRequired : .automaticWhenConditionsMet
-    }
-
     private func acceptInvitationArtifact(payload: ValueType, requester: Identity) async -> ValueType? {
-        _ = requester
         let object = objectValue(payload) ?? [:]
         guard let artifact = invitationArtifactValue(from: object["artifact"] ?? payload),
               let acceptance = invitationAcceptanceValue(from: object["acceptance"]) else {
             return .string("error: invalid invitation artifact acceptance payload")
         }
 
+        let outcome = await recordAcceptance(artifact, acceptance)
+        guard let access = await registryAccess(artifact, requester: requester) else {
+            return .object(["status": .string("received")])
+        }
+        switch outcome {
+        case let .failure(message):
+            return .string(message)
+        case let .accepted(record, idempotent):
+            var receipt: Object = [
+                "status": .string("accepted"),
+                "idempotent": .bool(idempotent),
+                "invitationID": .string(artifact.invitationID),
+                "acceptanceID": .string(acceptance.acceptanceID),
+                "invitation": .object(record.objectValue())
+            ]
+            if access == .owner {
+                receipt["audience"] = .object(audiencePayload(for: requester))
+            }
+            return .object(receipt)
+        }
+    }
+
+    private enum AcceptanceOutcome {
+        case failure(String)
+        case accepted(ChatInvitationRecord, idempotent: Bool)
+    }
+
+    private func recordAcceptance(_ artifact: ChatInvitationArtifact,
+                                  _ acceptance: ChatInvitationAcceptance) async -> AcceptanceOutcome {
         do {
+            guard owner.referencesSameSigningIdentity(as: ChatInvitationProofUtility.identity(from: artifact.inviterIdentity)) else {
+                return .failure("error: invitation signer mismatch")
+            }
             _ = try await ChatInvitationProofUtility.verifyInvitationArtifact(
                 artifact,
                 expectedChatCellUUID: uuid,
@@ -2015,17 +2079,25 @@ public final class ChatCell: GeneralCell {
                 expectedChatCellUUID: uuid
             )
 
-            let inviteeIdentity = resolveInvitationIdentity(
-                from: artifact.invitedIdentity,
-                keyAgreementKey: acceptance.inviteeKeyAgreementKey
-            )
-            let now = Self.timestampString()
+            return await withAdmissionFactChanges { _ in
+                consumeVerifiedAcceptance(artifact, acceptance)
+            }
+        } catch {
+            return .failure("error: \(error)")
+        }
+    }
+
+    private func consumeVerifiedAcceptance(_ artifact: ChatInvitationArtifact,
+                                           _ acceptance: ChatInvitationAcceptance) -> AcceptanceOutcome {
+        do {
+            let inviteeIdentity = ChatInvitationProofUtility.identity(from: artifact.invitedIdentity)
             guard var record = invitationRecordsByIdentityUUID[inviteeIdentity.uuid] else {
-                return .string("error: invitation record not found for artifact")
+                return .failure("error: invitation record not found for artifact")
             }
 
-            guard let currentArtifact = record.artifact else {
-                return .string("error: invitation artifact is no longer active")
+            guard record.identity.referencesSameSigningIdentity(as: inviteeIdentity),
+                  let currentArtifact = record.artifact else {
+                return .failure("error: invitation artifact is no longer active")
             }
 
             let artifactHash = try ChatInvitationProofUtility.invitationHash(for: artifact)
@@ -2033,51 +2105,39 @@ public final class ChatCell: GeneralCell {
 
             guard currentArtifact.invitationID == artifact.invitationID,
                   currentArtifactHash == artifactHash else {
-                return .string("error: invitation artifact has been superseded")
+                return .failure("error: invitation artifact has been superseded")
             }
 
             if record.status == .revoked {
-                return .string("error: invitation artifact has been revoked")
+                return .failure("error: invitation artifact has been revoked")
             }
 
             if record.status == .declined {
-                return .string("error: invitation artifact has been declined")
+                return .failure("error: invitation artifact has been declined")
             }
 
             if invitationArtifactInspectionState(for: artifact, currentRecord: record) == .expired {
-                return .string("error: invitation artifact has expired")
+                return .failure("error: invitation artifact has expired")
             }
 
-            if let existingConsumption = invitationConsumptionRecordsByInvitationID[artifact.invitationID] {
-                if existingConsumption.matches(artifact: artifact, acceptance: acceptance, artifactHash: artifactHash) {
-                    record.identity = inviteeIdentity
-                    record.status = .accepted
-                    record.source = "artifactAccepted"
-                    record.updatedAt = now
-                    record.artifact = artifact
-                    record.acceptance = acceptance
-                    invitationRecordsByIdentityUUID[inviteeIdentity.uuid] = record
-                    syncInvitationArtifactLedger(for: artifact, record: record, stateOverride: .consumed, at: now)
-                    syncAcceptedInvitedIdentitiesFromInvitationRecords()
-                    noteAudienceMembershipMutation(reason: "artifactAccepted")
-                    invalidateAllPreparedEnvelopeDrafts()
-                    return .object([
-                        "status": .string("accepted"),
-                        "idempotent": .bool(true),
-                        "invitationID": .string(artifact.invitationID),
-                        "acceptanceID": .string(acceptance.acceptanceID),
-                        "audience": .object(audiencePayload(for: requester)),
-                        "invitation": .object(record.objectValue())
-                    ])
+            if let existing = invitationConsumptionRecordsByInvitationID[artifact.invitationID] {
+                guard record.status == .accepted, record.acceptance?.acceptanceID == acceptance.acceptanceID,
+                      existing.matches(artifact: artifact, acceptance: acceptance, artifactHash: artifactHash) else {
+                    return .failure("error: invitation artifact already consumed")
                 }
-                return .string("error: invitation artifact already consumed")
+                return .accepted(record, idempotent: true)
             }
-
             if invitationConsumptionRecordsByInvitationID.values.contains(where: { $0.acceptanceID == acceptance.acceptanceID }) {
-                return .string("error: acceptance proof already consumed")
+                return .failure("error: acceptance proof already consumed")
             }
 
-            record.identity = inviteeIdentity
+            let now = Self.timestampString()
+            // Enrich only this verified record, never a UUID-matching participant
+            // or a revoked or superseded invitation.
+            if record.identity.publicKeyAgreementSecureKey == nil,
+               let key = acceptance.inviteeKeyAgreementKey, !key.isEmpty {
+                record.identity.publicKeyAgreementSecureKey = ChatInvitationProofUtility.keyAgreementSecureKey(key)
+            }
             record.status = .accepted
             record.source = "artifactAccepted"
             record.updatedAt = now
@@ -2097,91 +2157,96 @@ public final class ChatCell: GeneralCell {
             noteAudienceMembershipMutation(reason: "artifactAccepted")
             invalidateAllPreparedEnvelopeDrafts()
 
-            return .object([
-                "status": .string("accepted"),
-                "idempotent": .bool(false),
-                "invitationID": .string(artifact.invitationID),
-                "acceptanceID": .string(acceptance.acceptanceID),
-                "audience": .object(audiencePayload(for: requester)),
-                "invitation": .object(record.objectValue())
-            ])
+            return .accepted(record, idempotent: false)
         } catch {
-            return .string("error: \(error)")
+            return .failure("error: \(error)")
         }
     }
 
-    private func inviteIdentities(from payload: ValueType, source: String, requester: Identity) -> Object {
-        let newIdentities = identities(from: payload)
-        let resolvedFromIDs = stringListValue(payload)?.compactMap { resolveIdentity(explicitUUID: $0) } ?? []
-        let allIdentities = deduplicatedIdentities(from: newIdentities + resolvedFromIDs)
-        let timestamp = Self.timestampString()
+    private func inviteIdentities(from payload: ValueType, source: String, requester: Identity) async -> Object {
+        await withAdmissionFactChanges { report in
+            let newIdentities = identities(from: payload)
+            let resolvedFromIDs = stringListValue(payload)?.compactMap { resolveIdentity(explicitUUID: $0) } ?? []
+            let allIdentities = deduplicatedIdentities(from: newIdentities + resolvedFromIDs)
+            let timestamp = Self.timestampString()
 
-        for identity in allIdentities where identity.uuid != owner.uuid {
-            if var existing = invitationRecordsByIdentityUUID[identity.uuid] {
-                existing.identity = identity
-                if existing.status != .accepted {
-                    existing.status = .pending
+            for identity in allIdentities where identity.uuid != owner.uuid {
+                if var existing = invitationRecordsByIdentityUUID[identity.uuid] {
+                    let previous = existing
+                    if !existing.identity.referencesSameSigningIdentity(as: identity) {
+                        existing.status = .pending
+                        existing.artifact = nil
+                    }
+                    existing.identity = identity
+                    if existing.status != .accepted {
+                        existing.status = .pending
+                    }
+                    existing.source = source
+                    existing.updatedAt = timestamp
+                    existing.acceptance = nil
+                    invitationRecordsByIdentityUUID[identity.uuid] = existing
+                    if let artifact = existing.artifact {
+                        syncInvitationArtifactLedger(for: artifact, record: existing, at: timestamp)
+                    }
+                    reportLoss(of: previous, replacedBy: existing, report: report)
+                } else {
+                    invitationRecordsByIdentityUUID[identity.uuid] = ChatInvitationRecord(
+                        identity: identity,
+                        status: .pending,
+                        source: source,
+                        createdAt: timestamp,
+                        updatedAt: timestamp,
+                        artifact: nil,
+                        acceptance: nil
+                    )
                 }
-                existing.source = source
-                existing.updatedAt = timestamp
-                existing.acceptance = nil
-                invitationRecordsByIdentityUUID[identity.uuid] = existing
-                if let artifact = existing.artifact {
-                    syncInvitationArtifactLedger(for: artifact, record: existing, at: timestamp)
-                }
-            } else {
-                invitationRecordsByIdentityUUID[identity.uuid] = ChatInvitationRecord(
-                    identity: identity,
-                    status: .pending,
-                    source: source,
-                    createdAt: timestamp,
-                    updatedAt: timestamp,
-                    artifact: nil,
-                    acceptance: nil
-                )
             }
-        }
 
-        syncAcceptedInvitedIdentitiesFromInvitationRecords()
-        noteAudienceMembershipMutation(reason: "inviteesUpdated")
-        invalidateAllPreparedEnvelopeDrafts()
-        return audiencePayload(for: requester)
+            syncAcceptedInvitedIdentitiesFromInvitationRecords()
+            noteAudienceMembershipMutation(reason: "inviteesUpdated")
+            invalidateAllPreparedEnvelopeDrafts()
+            return audiencePayload(for: requester)
+        }
     }
 
     private func updateInvitationStatuses(
         from payload: ValueType,
         to status: ChatInvitationStatus,
         requester: Identity
-    ) -> ValueType {
-        let knownInvitationIDs = Set(invitationRecordsByIdentityUUID.keys)
-        let idsToUpdate: Set<String>
-        switch invitationTargetSelection(from: payload) {
-        case .all:
-            idsToUpdate = knownInvitationIDs
-        case .selected(let targetUUIDs):
-            guard targetUUIDs.isSubset(of: knownInvitationIDs) else {
-                return .string("error: invitation targets must all reference known invitation records")
+    ) async -> ValueType {
+        await withAdmissionFactChanges { report in
+            let knownInvitationIDs = Set(invitationRecordsByIdentityUUID.keys)
+            let idsToUpdate: Set<String>
+            switch invitationTargetSelection(from: payload) {
+            case .all:
+                idsToUpdate = knownInvitationIDs
+            case .selected(let targetUUIDs):
+                guard targetUUIDs.isSubset(of: knownInvitationIDs) else {
+                    return .string("error: invitation targets must all reference known invitation records")
+                }
+                idsToUpdate = targetUUIDs
+            case .invalid:
+                return .string("error: invalid invitation target payload")
             }
-            idsToUpdate = targetUUIDs
-        case .invalid:
-            return .string("error: invalid invitation target payload")
-        }
-        let timestamp = Self.timestampString()
+            let timestamp = Self.timestampString()
 
-        for id in idsToUpdate {
-            guard var existing = invitationRecordsByIdentityUUID[id] else { continue }
-            existing.status = status
-            existing.updatedAt = timestamp
-            invitationRecordsByIdentityUUID[id] = existing
-            if let artifact = existing.artifact {
-                syncInvitationArtifactLedger(for: artifact, record: existing, at: timestamp)
+            for id in idsToUpdate {
+                guard var existing = invitationRecordsByIdentityUUID[id] else { continue }
+                let previous = existing
+                existing.status = status
+                existing.updatedAt = timestamp
+                invitationRecordsByIdentityUUID[id] = existing
+                if let artifact = existing.artifact {
+                    syncInvitationArtifactLedger(for: artifact, record: existing, at: timestamp)
+                }
+                reportLoss(of: previous, replacedBy: existing, report: report)
             }
-        }
 
-        syncAcceptedInvitedIdentitiesFromInvitationRecords()
-        noteAudienceMembershipMutation(reason: "invitationStatusChanged:\(status.rawValue)")
-        invalidateAllPreparedEnvelopeDrafts()
-        return .object(audiencePayload(for: requester))
+            syncAcceptedInvitedIdentitiesFromInvitationRecords()
+            noteAudienceMembershipMutation(reason: "invitationStatusChanged:\(status.rawValue)")
+            invalidateAllPreparedEnvelopeDrafts()
+            return .object(audiencePayload(for: requester))
+        }
     }
 
     private func removeContextMembers(from payload: ValueType, requester: Identity) -> ValueType {
@@ -2590,7 +2655,7 @@ public final class ChatCell: GeneralCell {
 
     private func invitationArtifactLedgerRecord(for artifact: ChatInvitationArtifact) -> ChatInvitationArtifactLedgerRecord? {
         guard let artifactHash = try? ChatInvitationProofUtility.invitationHash(for: artifact),
-              let ledgerRecord = invitationArtifactLedgerByInvitationID[artifact.invitationID],
+              let ledgerRecord = readAdmissionFactState({ invitationArtifactLedgerByInvitationID[artifact.invitationID] }),
               ledgerRecord.artifactHash == artifactHash else {
             return nil
         }
@@ -2668,26 +2733,6 @@ public final class ChatCell: GeneralCell {
         }
     }
 
-    private func resolveInvitationIdentity(
-        from descriptor: IdentityPublicKeyDescriptor,
-        keyAgreementKey: Data? = nil
-    ) -> Identity {
-        if let resolved = resolveIdentity(explicitUUID: descriptor.uuid) {
-            // An invitee known only by signing key gains the key-agreement key
-            // its signed acceptance carried; a key already on file is kept.
-            if resolved.publicKeyAgreementSecureKey == nil,
-               let keyAgreementKey, !keyAgreementKey.isEmpty {
-                resolved.publicKeyAgreementSecureKey = ChatInvitationProofUtility.keyAgreementSecureKey(keyAgreementKey)
-            }
-            return resolved
-        }
-        return ChatInvitationProofUtility.identity(
-            from: descriptor,
-            keyAgreementKey: keyAgreementKey,
-            identityVault: CellBase.defaultIdentityVault
-        )
-    }
-
     private func stringListValue(_ value: ValueType?) -> [String]? {
         guard case let .list(values) = value else { return nil }
         let strings = values.compactMap { stringValue($0) }
@@ -2728,13 +2773,9 @@ public final class ChatCell: GeneralCell {
         if let participant = participantIdentitiesByUUID[explicitUUID] {
             return participant
         }
-        if let invitationIdentity = invitationRecordsByIdentityUUID[explicitUUID]?.identity {
-            return invitationIdentity
+        return readAdmissionFactState {
+            invitationRecordsByIdentityUUID[explicitUUID]?.identity ?? invitedIdentitiesByUUID[explicitUUID]
         }
-        if let invited = invitedIdentitiesByUUID[explicitUUID] {
-            return invited
-        }
-        return nil
     }
 
     private func envelopeValue(from payload: ValueType) -> EncryptedContentEnvelope? {
@@ -3338,8 +3379,13 @@ public final class ChatCell: GeneralCell {
             method: .set,
             input: Self.invitationArtifactSchema(),
             returns: ExploreContract.oneOfSchema(
-                options: [Self.invitationArtifactInspectionSchema(), ExploreContract.schema(type: "string")],
-                description: "Returns the current lifecycle/inspection state for a provided invitation artifact or a denial/failure string."
+                options: [Self.invitationArtifactInspectionSchema(),
+                          ExploreContract.objectSchema(properties: ["signatureValid": ExploreContract.schema(type: "bool"),
+                                                                    "expired": ExploreContract.schema(type: "bool")],
+                                                       requiredKeys: ["signatureValid", "expired"],
+                                                       description: "Public artifact checks without registry information."),
+                          ExploreContract.schema(type: "string")],
+                description: "Only the proven owner or invitee receives registry state. Others receive artifact checks."
             ),
             permissions: ["-w--"],
             required: false,
@@ -3405,47 +3451,6 @@ public final class ChatCell: GeneralCell {
             description: .string("Lets the invited identity sign acceptance for a chat invitation artifact. This is intended for same-app or local proof generation before transport.")
         )
 
-        for condition in ChatAdmissionCondition.allCases {
-            await registerExploreContract(
-                requester: requester,
-                key: condition.keypath,
-                method: .get,
-                input: .null,
-                returns: ExploreContract.schema(type: "bool", description: "Whether the requester meets this admission condition."),
-                permissions: [],
-                required: false,
-                description: .string("Read by the chat's Agreement condition as the requester. Answers only for the requester and needs no grant.")
-            )
-        }
-
-        await registerExploreContract(
-            requester: requester,
-            key: "audience.admissionConditions",
-            method: .get,
-            input: .null,
-            returns: ExploreContract.oneOfSchema(
-                options: [ExploreContract.listSchema(item: ExploreContract.schema(type: "string")), ExploreContract.schema(type: "string")],
-                description: "The conditions in the chat's Agreement, or a denial string."
-            ),
-            permissions: ["r---"],
-            required: false,
-            description: .string("Lists the admission conditions in the chat's Agreement: invitationAccepted, member.")
-        )
-
-        await registerExploreContract(
-            requester: requester,
-            key: "audience.admissionConditions",
-            method: .set,
-            input: ExploreContract.listSchema(item: ExploreContract.schema(type: "string")),
-            returns: ExploreContract.oneOfSchema(
-                options: [ExploreContract.listSchema(item: ExploreContract.schema(type: "string")), ExploreContract.schema(type: "string")],
-                description: "The applied conditions, or a denial/error string."
-            ),
-            permissions: ["-w--"],
-            required: false,
-            description: .string("Owner only. Sets the chat's Agreement conditions. With conditions, the host signs a requester's contract when they hold; with none, the owner approves each contract.")
-        )
-
         await registerExploreContract(
             requester: requester,
             key: "audience.acceptInvitationArtifact",
@@ -3472,6 +3477,8 @@ public final class ChatCell: GeneralCell {
                         requiredKeys: ["status", "idempotent", "invitationID", "acceptanceID", "audience", "invitation"],
                         description: "Successful proof-based invitation acceptance response."
                     ),
+                    ExploreContract.objectSchema(properties: ["status": ExploreContract.schema(type: "string")],
+                        requiredKeys: ["status"], description: "Neutral receipt for a relay, independent of acceptance."),
                     ExploreContract.schema(type: "string")
                 ],
                 description: "Returns the updated invitation state or a denial/failure string."

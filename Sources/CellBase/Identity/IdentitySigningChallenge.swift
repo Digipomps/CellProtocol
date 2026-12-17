@@ -158,7 +158,7 @@ public struct IdentitySigningChallenge: Codable, Equatable, Sendable {
         guard challenge.issuedAt <= nowInterval + Self.allowedClockSkew else {
             throw IdentitySigningChallengeError.issuedInFuture
         }
-        guard challenge.expiresAt >= nowInterval else {
+        guard challenge.expiresAt > nowInterval else {
             throw IdentitySigningChallengeError.expired
         }
         return challenge
@@ -198,6 +198,7 @@ public struct IdentitySigningChallenge: Codable, Equatable, Sendable {
             guard let signature = try await identity.sign(data: data) else {
                 return false
             }
+            _ = try validateSigningData(data, for: identity, now: Date())
             return IdentityPublicKeySignatureVerifier.verify(
                 signature: signature,
                 messageData: data,
