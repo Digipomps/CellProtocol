@@ -652,7 +652,14 @@ public final class BridgeChannelTransport: BridgeTransportProtocol, BridgeDelega
     public func identityVault(for identity: Identity?) async -> IdentityVaultProtocol {
         BridgeIdentityVault(cloudBridge: lock.withLock { delegate as? BridgeProtocol })
     }
-    public func pushError(errorMessage: String?, error: Error?) async { await close() }
+    /// The close frame the peer ended the physical connection with, when it sent
+    /// one that carries information (`BridgePeerClose`). Set before the channel closes.
+    public var peerClose: BridgePeerClose? { lock.withLock { lastPeerClose } }
+    private var lastPeerClose: BridgePeerClose?
+    public func pushError(errorMessage: String?, error: Error?) async {
+        if let close = error as? BridgePeerClose { lock.withLock { lastPeerClose = close } }
+        await close()
+    }
     public func ready() async throws {
         try lock.withLock {
             guard !stopped else { throw Auth.Failure.closed }

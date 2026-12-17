@@ -53,6 +53,11 @@ private final class MockLightweightWebSocketClient: LightweightWebSocketClient, 
         }
     }
 
+    func peerClosed(_ close: BridgePeerClose?) async {
+        connected = false
+        await delegate?.clientDidDisconnect(self, error: close)
+    }
+
     func emit(command: BridgeCommand) async throws {
         let data = try command.cmd.hasPrefix("channelAuth") ? BridgeChannelAuthentication.encode(command) : JSONEncoder().encode(command)
         await delegate?.client(self, didReceive: data)
@@ -100,8 +105,14 @@ private actor RecordingBridgeDelegate: BridgeDelegateProtocol {
         sentSetValueStates.append((requestedKey, setValueState))
     }
 
+    var peerCloses: [BridgePeerClose] = []
+    private var pushObserver: (@Sendable () -> Void)?
+    func observePush(_ observer: @escaping @Sendable () -> Void) { pushObserver = observer }
+
     func pushError(errorMessage: String?, error: Error?) async {
         pushedErrors.append(errorMessage ?? String(describing: error))
+        if let close = error as? BridgePeerClose { peerCloses.append(close) }
+        pushObserver?()
     }
 
     func ready() async throws {
@@ -468,5 +479,47 @@ final class LightweightBridgeTransportTests: XCTestCase {
 
         let pushedErrors = await delegate.pushedErrors
         XCTAssertTrue(pushedErrors.contains("Lightweight bridge keepalive failed; attempting reconnect"))
+    }
+
+    /// purpose://korrespondanse-oppe-under-deploy.server-announces-restart: an announced
+    /// restart (1012 + serverRestarting) reaches the delegate with its expected seconds.
+    func testPeerCloseCodeAndReasonReachTheDelegate() async throws {
+        let socket = MockLightweightWebSocketClient()
+        let transport = LightweightBridgeTransport(connectionFactory: { _ in socket },
+            reconnectBaseDelayNanoseconds: 1_000_000_000_000, reconnectMaximumDelayNanoseconds: 1_000_000_000_000)
+        let delegate = RecordingBridgeDelegate()
+        transport.setDelegate(delegate)
+        try await transport.setup(URL(string: "wss://bridge.example/cell")!, identity: TestFixtures.makeIdentity(displayName: "owner"))
+
+        let pushed = expectation(description: "delegate told")
+        await delegate.observePush { pushed.fulfill() }
+        let announced = BridgePeerClose(code: 1012, reasonData: BridgePeerClose.serverRestartingReason(expectedSeconds: 125))
+        await socket.peerClosed(announced)
+        await fulfillment(of: [pushed], timeout: 5)
+        let closes = await delegate.peerCloses
+        XCTAssertEqual(closes, [announced])
+        XCTAssertTrue(closes.first?.isServerRestarting ?? false)
+        XCTAssertEqual(closes.first?.expectedSeconds, 125)
+        await transport.close()
+    }
+
+    /// A drop without a close frame still gives no BridgePeerClose (as before).
+    func testDisconnectWithoutCloseFrameGivesNoPeerClose() async throws {
+        let socket = MockLightweightWebSocketClient()
+        let transport = LightweightBridgeTransport(connectionFactory: { _ in socket },
+            reconnectBaseDelayNanoseconds: 1_000_000_000_000, reconnectMaximumDelayNanoseconds: 1_000_000_000_000)
+        let delegate = RecordingBridgeDelegate()
+        transport.setDelegate(delegate)
+        try await transport.setup(URL(string: "wss://bridge.example/cell")!, identity: TestFixtures.makeIdentity(displayName: "owner"))
+
+        let told = expectation(description: "delegate told")
+        await delegate.observePush { told.fulfill() }
+        await socket.peerClosed(nil)
+        await fulfillment(of: [told], timeout: 5)
+        let pushed = await delegate.pushedErrors
+        XCTAssertEqual(pushed.count, 1)
+        let closes = await delegate.peerCloses
+        XCTAssertEqual(closes, [])
+        await transport.close()
     }
 }

@@ -409,7 +409,9 @@ final class URLSessionLightweightWebSocketClient: NSObject, LightweightWebSocket
     }
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         guard state.matches(session: session, task: webSocketTask) else { return }
-        _ = requestDisconnect(notify: true)
+        // The peer's code and reason reach the delegate (haven.bridge.close.v1);
+        // before, they were dropped and an announced restart looked like a fault.
+        _ = requestDisconnect(error: BridgePeerClose.received(code: closeCode.rawValue, reason: reason), notify: true)
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, state.matches(session: session, task: task) else { return }
