@@ -450,6 +450,7 @@ public enum SkeletonReachabilityAudit {
         case .Visualization: return "Visualization"
         case .Audio: return "Audio"
         case .AudioQueue: return "AudioQueue"
+        case .Video: return "Video"
         case .Unsupported: return "Unsupported"
         @unknown default: return "Unknown"
         }
@@ -487,6 +488,7 @@ public enum SkeletonReachabilityAudit {
         case .Visualization(let value): return value.modifiers
         case .Audio(let value): return value.modifiers
         case .AudioQueue(let value): return value.modifiers
+        case .Video(let value): return value.modifiers
         case .Unsupported(let value): return value.modifiers
         @unknown default: return nil
         }

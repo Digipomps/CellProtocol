@@ -573,7 +573,22 @@ public enum SkeletonEdge: String, Codable { case top, leading, bottom, trailing 
 public enum SkeletonTextDecoration: String, Codable { case none, underline }
 public enum SkeletonLayoutAxis: String, Codable { case horizontal, vertical }
 public enum SkeletonCapability: String, Codable, Hashable { case pointer, hover, keyboard, drag, touch }
-public enum SkeletonComponentVariant: String, Codable { case inline, pinned }
+public enum SkeletonComponentVariant: String, Codable {
+    case inline, pinned
+    /// skeleton-spec/1.3, avsnitt 17: høyst 240 enheter høy, med lokal «Vis mer».
+    case compact
+    /// skeleton-spec/1.3, avsnitt 17: hele tilgjengelige bredde, full høyde.
+    case expanded
+
+    /// 17: åpen verdi (1.4a). Ukjent verdi eller feil type gir `.inline`.
+    public static func resolve(_ raw: String?) -> SkeletonComponentVariant {
+        guard let raw, let variant = SkeletonComponentVariant(rawValue: raw) else { return .inline }
+        return variant
+    }
+
+    /// 17: høydegrensen for `.compact`, i punkter.
+    public static let compactMaximumHeight: Double = 240
+}
 
 /// Logical edges, in the same units as width. Omitted edges use uniform padding,
 /// then zero; an explicit zero overrides padding. Insets must be finite and >= 0.
@@ -1872,8 +1887,14 @@ public struct SkeletonText: Codable, Identifiable {
     public var text: String?
     public var url: URL?
     public var keypath: String?
+    /// skeleton-spec/1.3, avsnitt 14: `"plain"` (standard) eller `"markdown"`. Rå verdi,
+    /// slik at en ukjent verdi overlever en rundtur; bruk `effectiveFormat`.
+    public var format: String?
     public var modifiers: SkeletonModifiers?
-      
+
+    /// 14.1: åpen verdi (1.4a). Ukjent eller manglende gir `.plain`.
+    public var effectiveFormat: SkeletonTextFormat { SkeletonTextFormat.resolve(format) }
+
     public enum CodingKeys: CodingKey {
         //        case id
         case url
@@ -1881,6 +1902,7 @@ public struct SkeletonText: Codable, Identifiable {
         case resizable
         case scaledToFit
         case keypath
+        case format
         case modifiers
     }
     enum ElementKey: CodingKey { case Text }
@@ -2052,6 +2074,8 @@ public struct SkeletonText: Codable, Identifiable {
             self.url = URL(string: urlString)
         }
         self.keypath = try container.decodeIfPresent(String.self, forKey: .keypath)
+        // 1.4a: feil JSON-type gir standardverdien, ikke et ugyldig element.
+        self.format = try? container.decodeIfPresent(String.self, forKey: .format)
         self.modifiers = try container.decodeIfPresent(SkeletonModifiers.self, forKey: .modifiers)
     }
     
@@ -2064,6 +2088,7 @@ public struct SkeletonText: Codable, Identifiable {
         try elementContainer.encodeIfPresent(self.url, forKey: .url)
         try elementContainer.encodeIfPresent(self.text, forKey: .text)
         try elementContainer.encodeIfPresent(self.keypath, forKey: .keypath)
+        try elementContainer.encodeIfPresent(self.format, forKey: .format)
         try elementContainer.encodeIfPresent(self.modifiers, forKey: .modifiers)
     }
     
@@ -2763,7 +2788,8 @@ public struct SkeletonComponentSurface: Codable, Identifiable {
         self.sourceKeypath = try container.skeletonRequired(String.self, forKey: .sourceKeypath)
         self.instanceID = try container.skeletonValue(String.self, forKey: .instanceID)
         self.instanceIDKeypath = try container.skeletonValue(String.self, forKey: .instanceIDKeypath)
-        self.variant = try container.skeletonRequired(SkeletonComponentVariant.self, forKey: .variant)
+        // skeleton-spec/1.3, avsnitt 17: valgfri med standard inline, åpen verdi.
+        self.variant = SkeletonComponentVariant.resolve(try? container.decodeIfPresent(String.self, forKey: .variant))
         self.modifiers = try container.skeletonValue(SkeletonModifiers.self, forKey: .modifiers)
         try skeletonNonempty(sourceKeypath, field: "sourceKeypath")
         try Self.validateInstance(instanceID, instanceIDKeypath)
@@ -4330,6 +4356,7 @@ public indirect enum SkeletonElement : Codable, Identifiable {
     case Visualization(SkeletonVisualization)
     case Audio(SkeletonAudio)
     case AudioQueue(SkeletonAudioQueue)
+    case Video(SkeletonVideo)
     case Unsupported(SkeletonUnsupported)
     
     public var id: UUID {
@@ -4412,6 +4439,9 @@ public indirect enum SkeletonElement : Codable, Identifiable {
             return value.id
 
         case .AudioQueue(let value):
+            return value.id
+
+        case .Video(let value):
             return value.id
 
         case .Unsupported(let value):
@@ -4532,6 +4562,8 @@ public indirect enum SkeletonElement : Codable, Identifiable {
             return decode(SkeletonAudio.self, wrap: SkeletonElement.Audio)
         case "AudioQueue":
             return decode(SkeletonAudioQueue.self, wrap: SkeletonElement.AudioQueue)
+        case "Video":
+            return decode(SkeletonVideo.self, wrap: SkeletonElement.Video)
         case "Unsupported":
             return decode(SkeletonUnsupported.self, wrap: SkeletonElement.Unsupported)
         default:
@@ -4678,6 +4710,8 @@ public indirect enum SkeletonElement : Codable, Identifiable {
         case let .Audio(value):
             try container.encode(value)
         case let .AudioQueue(value):
+            try container.encode(value)
+        case let .Video(value):
             try container.encode(value)
         case let .Unsupported(value):
             try container.encode(value)
