@@ -43,7 +43,128 @@ actor ResolverAuditor {
     private var reversedNamedCellsDict = [String: String]() // ["uuid" : "name"]
     
     private var personalCellReferenceDict = [String : [String : String]]()
-    
+
+    // MARK: Durable owner-bound register
+    //
+    // The resolver owns the identity/entity-unique mappings of persistent
+    // Cells, in RAM and on disk. A host restore (`restoreIdentityNamedCellsFillingGaps`)
+    // still works, but a host that forgets it no longer makes the resolver
+    // create a new, empty Cell beside the stored one.
+
+    static let durableRegisterFileName = "OwnerBoundCellRegister.json"
+
+    enum DurableRegisterError: Error {
+        case unreadable
+        case writeFailed(Error)
+    }
+
+    /// Document root the durable register was last loaded from; a different
+    /// root (or a simulated restart) loads again.
+    private var durableRegisterRoot: String??
+    private var durablePersonalReferences = [String: [String: String]]()
+    private var durableRegisterUnreadable = false
+
+    private static func durableRegisterURL() -> URL? {
+        guard let root = CellBase.documentRootPath, root.isEmpty == false else { return nil }
+        return URL(fileURLWithPath: root).appendingPathComponent(durableRegisterFileName)
+    }
+
+    /// Loads the durable register once per document root and fills gaps in the
+    /// live table. A live mapping is never replaced by a stored one.
+    private func ensureDurableRegisterLoaded() {
+        let root = CellBase.documentRootPath
+        if case .some(let loadedRoot) = durableRegisterRoot, loadedRoot == root { return }
+        durableRegisterRoot = .some(root)
+        durablePersonalReferences = [:]
+        durableRegisterUnreadable = false
+        guard let url = Self.durableRegisterURL(),
+              FileManager.default.fileExists(atPath: url.path) else {
+            return
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            durablePersonalReferences = try JSONDecoder().decode([String: [String: String]].self, from: data)
+        } catch {
+            // Fail closed: never overwrite a register we could not read, and
+            // never create new persistent owner-bound Cells beside it.
+            durableRegisterUnreadable = true
+            CellBase.diagnosticLog(
+                "Owner-bound cell register unreadable at \(url.path): \(error); refusing to create or rewrite",
+                domain: .resolver
+            )
+            return
+        }
+        for (identityUUID, references) in durablePersonalReferences {
+            for (name, cellUUID) in references where personalCellReferenceDict[identityUUID]?[name] == nil {
+                personalCellReferenceDict[identityUUID, default: [:]][name] = cellUUID
+            }
+        }
+    }
+
+    private func saveDurableRegister() throws {
+        guard let url = Self.durableRegisterURL() else { return }
+        guard durableRegisterUnreadable == false else { throw DurableRegisterError.unreadable }
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(durablePersonalReferences).write(to: url, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            throw DurableRegisterError.writeFailed(error)
+        }
+    }
+
+    /// True when new persistent owner-bound Cells may be created: the register
+    /// was readable (or there is no document root to keep one in).
+    func durableRegisterIsWritable() -> Bool {
+        ensureDurableRegisterLoaded()
+        return durableRegisterUnreadable == false
+    }
+
+    /// Records the mapping of a persistent owner-bound Cell on disk. On failure
+    /// the caller must undo the live registration.
+    func recordDurablePersonalReference(cellUUID: String, name: String, identityUUID: String) throws {
+        ensureDurableRegisterLoaded()
+        let previous = durablePersonalReferences[identityUUID]?[name]
+        guard previous != cellUUID else { return }
+        durablePersonalReferences[identityUUID, default: [:]][name] = cellUUID
+        do {
+            try saveDurableRegister()
+        } catch {
+            durablePersonalReferences[identityUUID]?[name] = previous
+            if durablePersonalReferences[identityUUID]?.isEmpty == true {
+                durablePersonalReferences[identityUUID] = nil
+            }
+            throw error
+        }
+    }
+
+    /// Adds host-supplied mappings of persistent names to the durable register.
+    /// A host table never removes a stored mapping: only the resolver's own
+    /// unregister does, so a stale or partial host table cannot orphan a Cell.
+    private func syncDurableRegister(fromLiveFor identityUUIDs: some Sequence<String>) {
+        guard Self.durableRegisterURL() != nil, durableRegisterUnreadable == false else { return }
+        var changed = false
+        for identityUUID in identityUUIDs {
+            for (name, cellUUID) in personalCellReferenceDict[identityUUID] ?? [:]
+            where namedCellResolves[name]?.cellPersistancy == .persistant
+                && durablePersonalReferences[identityUUID]?[name] != cellUUID {
+                durablePersonalReferences[identityUUID, default: [:]][name] = cellUUID
+                changed = true
+            }
+        }
+        guard changed else { return }
+        do {
+            try saveDurableRegister()
+        } catch {
+            CellBase.diagnosticLog("Owner-bound cell register not written: \(error)", domain: .resolver)
+        }
+    }
+
     func registerReference(_ cell: Emit, endpoint: String? = nil) throws {
         let refCount = cellInstanceDict[cell.uuid]?.increment()
         if refCount == nil {
@@ -158,6 +279,7 @@ actor ResolverAuditor {
     // identity.name.uuid
     
     func registerPersonalReference(_ cell: Emit, endpoint: String, identity: Identity) throws {
+        ensureDurableRegisterLoaded()
         CellBase.diagnosticLog(
             "registerPersonalReference endpoint=\(endpoint) identity=\(identity.uuid) cell=\(cell.uuid)",
             domain: .resolver
@@ -222,13 +344,23 @@ actor ResolverAuditor {
     
     /// Name an owner-bound (identity- or entity-unique) instance is registered under.
     func personalCellName(for uuid: String) -> String? {
+        ensureDurableRegisterLoaded()
         for names in personalCellReferenceDict.values {
             if let name = names.first(where: { $0.value == uuid })?.key { return name }
         }
         return nil
     }
 
+    /// Identities that hold an owner-bound instance under `name`, live or stored.
+    func identityUUIDs(withPersonalReferenceNamed name: String) -> [String] {
+        ensureDurableRegisterLoaded()
+        return personalCellReferenceDict.compactMap { identityUUID, names in
+            names[name] == nil ? nil : identityUUID
+        }.sorted()
+    }
+
     func loadIdentityCellInstance(uuid: String? = nil, name: String, identity: Identity) -> Emit? {
+        ensureDurableRegisterLoaded()
         guard let uuid = personalCellReferenceDict[identity.uuid]?[name] else {
             return nil
         }
@@ -237,6 +369,7 @@ actor ResolverAuditor {
     }
     
     func loadIdentityCellUuid(uuid: String? = nil, name: String, identity: Identity) -> String? {
+        ensureDurableRegisterLoaded()
         guard let uuid = personalCellReferenceDict[identity.uuid]?[name] else {
             return nil
         }
@@ -245,6 +378,7 @@ actor ResolverAuditor {
     }
     
     func unregisterIdentityReference(uuid: String? = nil, name: String, identity: Identity) {
+        ensureDurableRegisterLoaded()
         guard let registeredUUID = personalCellReferenceDict[identity.uuid]?[name],
               uuid == nil || uuid == registeredUUID else {
             return
@@ -256,6 +390,17 @@ actor ResolverAuditor {
         personalCellReferenceDict[identity.uuid]?[name] = nil
         if personalCellReferenceDict[identity.uuid]?.isEmpty == true {
             personalCellReferenceDict[identity.uuid] = nil
+        }
+        if durablePersonalReferences[identity.uuid]?[name] == registeredUUID {
+            durablePersonalReferences[identity.uuid]?[name] = nil
+            if durablePersonalReferences[identity.uuid]?.isEmpty == true {
+                durablePersonalReferences[identity.uuid] = nil
+            }
+            do {
+                try saveDurableRegister()
+            } catch {
+                CellBase.diagnosticLog("Owner-bound cell register not written after unregister: \(error)", domain: .resolver)
+            }
         }
 
         let refCount = cellInstanceDict[registeredUUID]?.decrement()
@@ -321,22 +466,26 @@ actor ResolverAuditor {
     }
     
     func identityNamedCells() -> [String: [String: String]] {
+        ensureDurableRegisterLoaded()
         return personalCellReferenceDict
     }
     
     func setIdentityNamedCells(_ identityNamedCells: [String: [String: String]]) {
+        ensureDurableRegisterLoaded()
         self.personalCellReferenceDict = identityNamedCells
-        
-        // 
+        syncDurableRegister(fromLiveFor: identityNamedCells.keys)
     }
 
     func replaceIdentityNamedCells(_ namedCells: [String: String], for identityUUID: String) {
+        ensureDurableRegisterLoaded()
         personalCellReferenceDict[identityUUID] = namedCells
+        syncDurableRegister(fromLiveFor: [identityUUID])
     }
 
     func restoreIdentityNamedCellsFillingGaps(
         _ restored: [String: [String: String]]
     ) -> [String: [String: String]] {
+        ensureDurableRegisterLoaded()
         var merged = restored
         for (identityUUID, liveReferences) in personalCellReferenceDict {
             var references = merged[identityUUID] ?? [:]
@@ -348,6 +497,7 @@ actor ResolverAuditor {
             }
         }
         personalCellReferenceDict = merged
+        syncDurableRegister(fromLiveFor: restored.keys)
         return merged
     }
 
@@ -373,6 +523,10 @@ actor ResolverAuditor {
         namedCellsDict.removeAll(keepingCapacity: false)
         reversedNamedCellsDict.removeAll(keepingCapacity: false)
         personalCellReferenceDict.removeAll(keepingCapacity: false)
+        // A simulated restart reads the durable register from disk again.
+        durableRegisterRoot = nil
+        durablePersonalReferences.removeAll(keepingCapacity: false)
+        durableRegisterUnreadable = false
     }
 #endif
 

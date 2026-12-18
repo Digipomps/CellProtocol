@@ -738,14 +738,17 @@ final class ResolverTests: XCTestCase {
             requester: ownerB
         )
 
-        let ownerBCell = try await resolver.cellAtEndpoint(
-            endpoint: "cell:///\(name)",
-            requester: ownerB
-        )
-        let restoredOwner = try await ownerBCell.getOwner(requester: ownerB)
-
-        XCTAssertNotEqual(ownerACell.uuid, ownerBCell.uuid)
-        XCTAssertTrue(restoredOwner.referencesSameSigningIdentity(as: ownerB))
+        // The resolver refuses the corrupt mapping. It does not hand owner B
+        // owner A's Cell, and it does not put a new, empty Cell beside it.
+        do {
+            _ = try await resolver.cellAtEndpoint(
+                endpoint: "cell:///\(name)",
+                requester: ownerB
+            )
+            XCTFail("a persistent mapping to another owner's Cell must be refused")
+        } catch CellSetupError.ownerAuthorityUnavailable {}
+        let ownerBMappings = await resolver.identityNamedCells(requester: ownerB)
+        XCTAssertEqual(ownerBMappings[ownerB.uuid]?[name], ownerACell.uuid, "the refused mapping is kept for repair, not replaced")
 
         await resolver.resetRuntimeStateForTesting()
         let forgedAttemptUtility = TypedCellUtility(storage: FileSystemCellStorage())

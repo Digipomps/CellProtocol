@@ -151,6 +151,45 @@ final class EntityUniqueResolverTests: XCTestCase {
         XCTAssertEqual(anchor.restoreCount, 1, "the owner's anchor restored its own records once")
     }
 
+    /// Vegar seq. 117: after a restart, before the owner returns, the linked agent
+    /// asks by NAME. It must get the entity's instance, never a new, empty Cell of
+    /// its own.
+    func testLinkedIdentityByNameAfterRestartGetsTheEntityInstanceNotANewOne() async throws {
+        let owner = await vault.makeIdentity(displayName: "kjetil-web")
+        let agent = await vault.makeIdentity(displayName: "haven-agent")
+        defer { Task { await IdentityLinkRegistry.shared.clear(ownerUUID: owner.uuid) } }
+        let name = try await register(.entityUnique)
+        let ownerCell = try await resolver.cellAtEndpoint(endpoint: "cell:///\(name)", requester: owner)
+        let completion = try await link(agent, to: owner)
+
+        let anchor = await LinkRestoringAnchorStub(owner: owner)
+        anchor.storedRecords = [completion.record]
+        anchor.storedOwnerUUID = owner.uuid
+        let previousUtility = CellBase.typedCellUtility
+        CellBase.typedCellUtility = SingleCellUtility(cell: anchor)
+        defer { CellBase.typedCellUtility = previousUtility }
+        try await resolver.replaceIdentityNamedCells(
+            [name: ownerCell.uuid, CellResolver.entityAnchorReferenceName: anchor.uuid],
+            requester: owner
+        )
+
+        await IdentityLinkRegistry.shared.clear(ownerUUID: owner.uuid)  // simulated restart
+        let byName = try await resolver.cellAtEndpoint(endpoint: "cell:///\(name)", requester: agent)
+        XCTAssertEqual(byName.uuid, ownerCell.uuid, "the entity's instance, not a new Cell for the agent")
+        let agentMappings = await resolver.identityNamedCells(requester: agent)
+        XCTAssertNil(agentMappings[agent.uuid]?[name], "no instance was created under the agent's own identity")
+    }
+
+    /// An identity without any link is still its own entity and gets its own instance.
+    func testUnlinkedIdentityByNameStillGetsItsOwnInstance() async throws {
+        let owner = await vault.makeIdentity(displayName: "kjetil-web")
+        let stranger = await vault.makeIdentity(displayName: "someone-else")
+        let name = try await register(.entityUnique)
+        let ownerCell = try await resolver.cellAtEndpoint(endpoint: "cell:///\(name)", requester: owner)
+        let strangerCell = try await resolver.cellAtEndpoint(endpoint: "cell:///\(name)", requester: stranger)
+        XCTAssertNotEqual(strangerCell.uuid, ownerCell.uuid)
+    }
+
     // MARK: - Helpers (same envelope as IdentityLinkRegistryTests)
 
     private func makeVerifiedCompletion(
