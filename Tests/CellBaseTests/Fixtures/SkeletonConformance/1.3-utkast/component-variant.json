@@ -1,0 +1,109 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.3-utkast",
+  "section": "ComponentSurface variant (17)",
+  "description": "variant er valgfri med standard inline, og en åpen verdi.",
+  "cases": [
+    {
+      "name": "variant-standard-inline",
+      "kind": "decode",
+      "skeleton": {
+        "ComponentSurface": {
+          "sourceKeypath": "message.mount",
+          "instanceIDKeypath": "message.id"
+        }
+      },
+      "expect": {
+        "element": "ComponentSurface",
+        "fields": {
+          "variant": "inline"
+        }
+      }
+    },
+    {
+      "name": "variant-compact",
+      "kind": "decode",
+      "skeleton": {
+        "ComponentSurface": {
+          "sourceKeypath": "message.mount",
+          "instanceIDKeypath": "message.id",
+          "variant": "compact"
+        }
+      },
+      "expect": {
+        "element": "ComponentSurface",
+        "fields": {
+          "variant": "compact"
+        }
+      }
+    },
+    {
+      "name": "variant-expanded",
+      "kind": "decode",
+      "skeleton": {
+        "ComponentSurface": {
+          "sourceKeypath": "message.mount",
+          "instanceIDKeypath": "message.id",
+          "variant": "expanded"
+        }
+      },
+      "expect": {
+        "element": "ComponentSurface",
+        "fields": {
+          "variant": "expanded"
+        }
+      }
+    },
+    {
+      "name": "variant-pinned-beholdes",
+      "kind": "decode",
+      "skeleton": {
+        "ComponentSurface": {
+          "sourceKeypath": "message.mount",
+          "instanceIDKeypath": "message.id",
+          "variant": "pinned"
+        }
+      },
+      "expect": {
+        "element": "ComponentSurface",
+        "fields": {
+          "variant": "pinned"
+        }
+      }
+    },
+    {
+      "name": "variant-ukjent-gir-inline",
+      "kind": "decode",
+      "skeleton": {
+        "ComponentSurface": {
+          "sourceKeypath": "message.mount",
+          "instanceIDKeypath": "message.id",
+          "variant": "floating"
+        }
+      },
+      "expect": {
+        "element": "ComponentSurface",
+        "fields": {
+          "variant": "inline"
+        }
+      }
+    },
+    {
+      "name": "variant-feil-type-gir-inline",
+      "kind": "decode",
+      "skeleton": {
+        "ComponentSurface": {
+          "sourceKeypath": "message.mount",
+          "instanceIDKeypath": "message.id",
+          "variant": 3
+        }
+      },
+      "expect": {
+        "element": "ComponentSurface",
+        "fields": {
+          "variant": "inline"
+        }
+      }
+    }
+  ]
+}

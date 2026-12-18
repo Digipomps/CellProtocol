@@ -1,8 +1,18 @@
 # Skeleton-spesifikasjon
 
-Versjon: `skeleton-spec/1.2-utkast` (7. desember 2026). Status: **utkast**. Normativ for avsnittene som er merket normative nedenfor. Resten er ikke beskrevet normativt ennå.
+Versjon: `skeleton-spec/1.3-utkast` (18. desember 2026). Status: **utkast**. Normativ for avsnittene som er merket normative nedenfor. Resten er ikke beskrevet normativt ennå.
 
 ## Endringslogg
+
+### 1.3-utkast (18. desember 2026)
+
+Chat-komponenter for rikt innhold. Kjetil godkjente 18. desember 2026 de fire tilleggene fra hypotesedokumentet «Chat-komponenter for rikt innhold: hypoteser» (tråden «Foreslå chat-komponenter for rikt innhold»). Fixturene ligger i `Tests/CellBaseTests/Fixtures/SkeletonConformance/1.3-utkast/`. Swift (CellBase) og web (`skeleton-spec-rules.js` i CellScaffold) kjører alle tilfellene.
+
+1. **Tekstformat** (avsnitt 14): nytt felt `format` på `Text`, `"plain"` (standard) eller `"markdown"`. Markdown er et lukket delsett med en normativ blokk- og løpemodell, slik at alle renderere tegner samme svar likt. HTML tolkes aldri. Lenker bare med `http`, `https` og `mailto`.
+2. **Video** (avsnitt 15): nytt element. Kontroller vises alltid, ingen autoavspilling, bare `http`/`https`.
+3. **Framdrift** (avsnitt 16): ny `Visualization`-type `kind: "progress"`. Status kommer fra cellen (det reaktive mønsteret), aldri fra rendereren. Ikke lastet vises aldri som 0 %.
+4. **ComponentSurface `variant`** (avsnitt 17): feltet blir valgfritt med standard `"inline"` og åpen verdi (1.4a). Nye verdier `"compact"` og `"expanded"`.
+5. Nye fixturetyper `textFormat`, `videoSource` og `progress` (5.2).
 
 ### 1.2-utkast (7. desember 2026)
 
@@ -419,17 +429,17 @@ Et tilfelle med feltet `decision` viser hvordan et åpent valg er tenkt løst, o
 
 ## 6. Elementer som ikke er normativt beskrevet ennå
 
-Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå) (`Sources/CellBase/Skeleton/SkeletonDescription.swift`). De er **ikke normativt beskrevet ennå** i denne spesifikasjonen. Inntil de er det, er den beskrivende teksten i Book kapittel 12 (`CellProtocolDocuments/Book/12_Skeleton_Spec.md`) og Swift-modellen gjeldende referanse. De fylles inn i senere runder, med fixtures, etter regelen i 1.6.
+Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå; Video finnes fra 1.3) (`Sources/CellBase/Skeleton/SkeletonDescription.swift`). De er **ikke normativt beskrevet ennå** i denne spesifikasjonen. Inntil de er det, er den beskrivende teksten i Book kapittel 12 (`CellProtocolDocuments/Book/12_Skeleton_Spec.md`) og Swift-modellen gjeldende referanse. De fylles inn i senere runder, med fixtures, etter regelen i 1.6.
 
 | Element | Status |
 |---|---|
 | List | bare `scrollTargetKeypath` og radenes `scrollIDKeypath` er normativt (10) |
 | Tree | ikke normativt beskrevet ennå |
-| ComponentSurface | ikke normativt beskrevet ennå |
+| ComponentSurface | bare `variant` er normativt (17) |
 | Object | ikke normativt beskrevet ennå |
 | Spacer | ikke normativt beskrevet ennå |
 | Image | ikke normativt beskrevet ennå |
-| Text | ikke normativt beskrevet ennå |
+| Text | bare `format` er normativt (14) |
 | AttachmentField | ikke normativt beskrevet ennå |
 | FileUpload | ikke normativt beskrevet ennå |
 | TextField | bare `inputMode` er normativt (12) |
@@ -447,13 +457,14 @@ Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå) (`Sources/C
 | Grid | ikke normativt beskrevet ennå |
 | Toggle | ikke normativt beskrevet ennå |
 | Picker | normativt (2.7 og 8) |
-| Visualization | `kind: "chart"` med `yMin`/`yMax` (4) og `kind: "calendar"` (9) er normativt; resten ikke ennå |
+| Visualization | `kind: "chart"` med `yMin`/`yMax` (4), `kind: "calendar"` (9) og `kind: "progress"` (16) er normativt; resten ikke ennå |
 | Audio | ikke normativt beskrevet ennå |
 | AudioQueue | ikke normativt beskrevet ennå |
 | Unsupported | regelen for visning er normativ (1.3); feltene er ikke beskrevet ennå |
 | TimeInput | normativt (avsnitt 2) |
 | DateInput | normativt (avsnitt 3) |
 | Stepper | normativt (avsnitt 11) |
+| Video | normativt (avsnitt 15) |
 
 ## 7. Implementeringsstatus per renderer (ikke normativt)
 
@@ -466,7 +477,7 @@ Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå) (`Sources/C
 
 Kotlin-statusen er Vegars egen melding (sekvens 71, 7. desember 2026). Vi har ikke kjørt den.
 
-Ingen renderer har noe av 1.2 ennå. Avsnitt 8–13 beskriver i flere tilfeller dagens oppførsel i Swift eller web, og der de to er uenige, står det i teksten.
+Ingen renderer har noe av 1.2 ennå. 1.3 (avsnitt 14–17) er implementert i Swift CellBase (regler og fixtures), SwiftUI CellApple og web; Kotlin har det ikke ennå. Kjent avvik i SwiftUI: tekstspor fra `captionsURL` (15) vises ikke, fordi AVKit ikke tar et separat WebVTT-spor uten egen sammenfletting; web viser dem. Avsnitt 8–13 beskriver i flere tilfeller dagens oppførsel i Swift eller web, og der de to er uenige, står det i teksten.
 
 Web-rendereren avviser i dag rå ukjente elementnavn i validatoren før tegning. Den er derfor ikke i samsvar med 1.3 før det er rettet.
 
@@ -738,3 +749,153 @@ Resten av TextField og TextArea er ikke normativt beskrevet ennå (6).
 - En handling som angre SKAL også finnes et annet sted enn i meldingen.
 
 Forutsetning: SwiftUI har i dag ingen `presentation`-overlegg og ingen lukkehandling. Feltet kan derfor ikke oppfylles i Swift før `presentation` er implementert der.
+
+## 14. Tekstformat: `format` på Text (normativt for feltet, ny i 1.3)
+
+### 14.1 Felt
+
+| Felt | Type | Standard | Betydning |
+|---|---|---|---|
+| `format` | streng (1.4a) | `"plain"` | `"plain"` viser teksten uten tolkning, som før 1.3. `"markdown"` tolker teksten etter 14.2–14.4. Ukjent verdi eller feil JSON-type gir `"plain"`. |
+
+- Feltet gjelder teksten elementet viser, enten den kommer fra `text` eller fra `keypath`.
+- Med `"markdown"` SKAL rendereren bruke tolkningen i dette avsnittet, også når vertsappen har en egen formatering (for eksempel `formatText` i web). Vertens formatering gjelder bare `"plain"`.
+- HTML i teksten SKAL IKKE tolkes. `<b>` vises som de fire tegnene `<b>`.
+- Resten av Text er ikke normativt beskrevet ennå (6).
+
+### 14.2 Blokker
+
+Teksten deles i linjer etter at `\r\n` og `\r` er gjort om til `\n`. Linjene leses ovenfra, og hver linje hører til nøyaktig én blokk. Regel 1 vinner over 2, og så videre.
+
+1. **Kodeblokk.** En linje som, med innrykk fjernet, starter med tre baktegn (`` ``` ``), åpner en kodeblokk. Resten av linjen, trimmet, er `language` (tom gir `null`). Linjene etter tas med uendret til en linje som, trimmet, er nøyaktig `` ``` ``. Mangler den, varer blokken ut teksten. Innholdet tolkes ikke. Linjene samles med `\n`.
+2. **Tom linje** (bare mellomrom og tabulator) avslutter avsnitt, liste, sitat og tabell.
+3. **Overskrift.** `#`, `##` eller `###` fulgt av mellomrom gir overskrift på nivå 1, 2 eller 3. Teksten er resten av linjen, trimmet. Fire eller flere `#` er vanlig tekst.
+4. **Punktliste.** En linje som, med innrykk fjernet, starter med `- ` eller `* `, er et punkt. Påfølgende punkt hører til samme liste. Innrykk gir ikke underlister.
+5. **Nummerert liste.** En linje som, med innrykk fjernet, starter med 1–9 sifre fulgt av `.` eller `)` og mellomrom, er et punkt. Listens `start` er tallet i første punkt. Rendereren nummererer videre fra `start`, uavhengig av tallene i de neste punktene.
+6. **Sitat.** En linje som starter med `>`, med eller uten mellomrom etter, er en sitatlinje. Påfølgende sitatlinjer blir ett sitat, samlet med `\n`. Sitatet har bare løpetekst, ikke blokker.
+7. **Tabell.** En linje med `|` som følges av en skillelinje, starter en tabell. En skillelinje består bare av celler med minst én `-`, eventuelt `:` i endene, adskilt av `|`. Første linje er overskriften. Påfølgende linjer med `|` er rader. Celler deles på `|`, trimmes, og en `|` først eller sist på linjen fjernes. En rad med færre celler enn overskriften fylles med tomme celler. Celler utover overskriften droppes. Justering med `:` ignoreres.
+8. **Avsnitt.** Alt annet. Påfølgende linjer blir ett avsnitt, samlet med `\n` (hardt linjeskift). En linje som starter en annen blokk, avslutter avsnittet.
+
+Overskrift, liste, sitat og tabell avslutter også et avsnitt eller en annen blokk de følger direkte etter.
+
+### 14.3 Løpetekst
+
+Overskrifter, listepunkter, sitater, tabellceller og avsnitt har løpetekst. Løpeteksten er en liste av biter. Hver bit har `text` og eventuelt `strong`, `emphasis`, `code` (sanne) og `href`.
+
+Teksten leses fra venstre:
+
+- `\` foran et av tegnene `` \ ` * _ [ ] ( ) # - > | ! `` gir tegnet som vanlig tekst.
+- `` `kode` `` gir en bit med `code`. Innholdet tolkes ikke. Uten lukkende baktegn er baktegnet vanlig tekst.
+- `**tekst**` gir `strong`. `*tekst*` og `_tekst_` gir `emphasis`. Åpningen SKAL følges av et tegn som ikke er mellomrom, og lukkingen SKAL ha et tegn som ikke er mellomrom foran seg. Lukkingen er den nærmeste som passer. `_` åpner bare når tegnet foran ikke er bokstav eller siffer, og lukker bare når tegnet etter ikke er bokstav eller siffer (`snake_case_navn` er vanlig tekst). En enkel `*` er ikke en del av `**`. Står lukkingen av `**` i en rekke på tre `*`, er det de to siste som lukker. Uten lukking er tegnene vanlig tekst. Innholdet tolkes videre, slik at `**fet og *kursiv***` gir begge.
+- `[etikett](adresse)` er en lenke når adressen ikke har mellomrom. Etiketten tolkes videre, uten lenker. Adressen trimmes. Er skjemaet `http`, `https` eller `mailto` (store og små bokstaver likt), får etikettens biter `href`. Ellers vises bare etiketten, uten `href`. Passer ikke mønsteret, er `[` vanlig tekst.
+- Nabobiter med like egenskaper slås sammen. Tomme biter fjernes.
+
+### 14.4 Tegning
+
+- Overskriftsnivå 1–3 BØR tegnes tydelig større eller tyngre enn avsnitt, og nivå 1 størst.
+- Punktlister tegnes med punkttegn, nummererte lister med tall fra `start`.
+- Kodeblokk og `code` tegnes med fast bredde. Kodeblokken bryter ikke linjer; den ruller sideveis eller bryter etter rendererens valg, men SKAL vise hele innholdet.
+- En lenke åpnes som navigasjon ut av flaten, aldri som en handling på cellen. Rendereren BØR vise adressen før en ekstern side åpnes, slik plattformen gjør.
+- Tabeller tegnes med overskriftsrad. Er de for brede, ruller de sideveis.
+- Skjermleseren leser overskrift som overskrift, liste som liste og lenke som lenke.
+
+## 15. Video (normativt, ny i 1.3)
+
+### 15.1 Felt
+
+| Felt | Type | Påkrevd | Standard | Betydning |
+|---|---|---|---|---|
+| `id` | UUID-streng | nei | ny | Som for TimeInput (1.4). |
+| `url` | streng | nei* | ingen | Adressen til videoen. |
+| `urlKeypath` | streng | nei* | ingen | Leser adressen. Vinner over `url` når verdien er lastet. |
+| `posterURL` | streng | nei | ingen | Stillbilde før avspilling. |
+| `posterKeypath` | streng | nei | ingen | Leser stillbildet. Vinner over `posterURL`. |
+| `captionsURL` | streng | nei | ingen | Teksting (WebVTT). |
+| `captionsKeypath` | streng | nei | ingen | Leser tekstingen. Vinner over `captionsURL`. |
+| `captionsLanguage` | streng | nei | ingen | BCP 47-kode for tekstingen. |
+| `alt` | streng | nei | ingen | Beskrivelse for skjermleser. |
+| `altKeypath` | streng | nei | ingen | Leser beskrivelsen. Vinner over `alt`. |
+| `title` | streng | nei | ingen | Vises under videoen. |
+| `modifiers` | objekt | nei | ingen | Vanlige modifikatorer. |
+
+\* Minst én av `url` og `urlKeypath` SKAL finnes. Mangler begge, eller har et felt feil JSON-type, er elementet Unsupported (1.3).
+
+### 15.2 Adressen
+
+Den virksomme adressen bestemmes slik (fixturetype `videoSource`):
+
+1. Med `urlKeypath`: mangler verdien, er tilstanden `notLoaded`, også når `url` finnes. En lesefeil gir også `notLoaded` (2.4a). En verdi som ikke er en streng, gir `invalid` med grunn `invalidURL`.
+2. Uten `urlKeypath` brukes `url`.
+3. Adressen trimmes. Den SKAL være en absolutt adresse med skjema `http` eller `https`. Et annet skjema gir `invalid` med grunn `unsupportedScheme`. Noe som ikke kan leses som absolutt adresse, gir `invalid` med grunn `invalidURL`.
+4. Ellers er tilstanden `ready` med den trimmede adressen.
+
+Stillbilde og teksting følger samme regel. Et ugyldig stillbilde eller en ugyldig teksting vises ikke, men gjør ikke videoen ugyldig.
+
+### 15.3 Regler
+
+- `ready`: rendereren viser en avspiller med kontroller. Avspillingen SKAL IKKE starte av seg selv, SKAL IKKE gå i løkke, og lyden SKAL IKKE slås av av rendereren.
+- `notLoaded`: rendereren viser en plassholder med samme størrelse som avspilleren, uten avspiller.
+- `invalid`: rendereren viser en synlig feil («Videoen kan ikke vises») og ingen avspiller.
+- Teksting vises når den finnes, og brukeren kan slå den av og på.
+- Avspilling sender ingenting til cellen i denne versjonen.
+
+Eldre renderere viser Unsupported.
+
+## 16. Visualization progress: framdrift og status (normativt, ny i 1.3)
+
+Gjelder `Visualization` med `kind: "progress"`. Elementet viser framdriften cellen rapporterer. Rendereren SKAL IKKE avlede status selv. At et mål er nådd, avgjøres av cellen (for eksempel et reaktivt mønster som lytter på hendelser), ikke av rendereren og ikke av 100 %.
+
+### 16.1 Kilde
+
+Verdien leses fra `keypath`. Uten `keypath` er `spec` verdien. Et JSON-tall er det samme som `{"value": tall}`.
+
+| Felt | Type | Betydning |
+|---|---|---|
+| `value` | JSON-tall | Andel fra 0 til 1. |
+| `status` | streng (1.4a) | `"unknown"` (standard), `"inProgress"`, `"reached"`, `"blocked"` eller `"waiting"`. |
+| `label` | streng | Hva framdriften gjelder, for eksempel formålets navn. |
+| `statusText` | streng | Cellens forklaring, for eksempel hva som avgjorde statusen. |
+| `steps` | liste | Trinn, hvert med `label` (streng) og `state` (streng, 1.4a): `"done"`, `"active"`, `"pending"` (standard), `"blocked"` eller `"waiting"`. |
+
+### 16.2 Regler (fixturetype `progress`)
+
+- Mangler verdien (2.4a), er tilstanden `notLoaded`. Rendereren viser «Ikke lastet» og ingen stolpe. Den SKAL IKKE vise 0 %.
+- En verdi som verken er objekt eller tall, gir `invalid` med diagnostikk `invalidSource`. Rendereren viser en synlig feil.
+- Ellers er tilstanden `ready`:
+  - `fraction`: `value` klemt til [0, 1], med diagnostikk `valueClamped` når den lå utenfor. Et `value` som ikke er tall eller `null`, ignoreres med diagnostikk `invalidValue`. Uten brukbart `value` og med minst ett gyldig trinn er `fraction` antall `done` delt på antall trinn. Ellers er `fraction` `null`, og stolpen er ubestemt.
+  - `percent`: `fraction · 100` rundet halvt opp til heltall (beregnet som ⌊fraction · 100 + 0,5 + 10⁻⁹⌋, så 0,145 gir 15), eller `null`.
+  - `status`: ukjent verdi eller feil type gir `"unknown"` med diagnostikk `unknownStatus`.
+  - `label` og `statusText`: strenger, ellers `null`.
+  - `steps`: et trinn som ikke er objekt eller mangler `label` som streng, droppes med diagnostikk `invalidStep`. Ukjent `state` gir `"pending"` med diagnostikk `unknownStepState`.
+- Diagnostikken listes i denne rekkefølgen: `invalidValue`, `valueClamped`, `unknownStatus`, så trinnenes koder i trinnrekkefølge.
+
+### 16.3 Tegning
+
+- Rekkefølge: `label`, stolpen med prosent (eller ubestemt stolpe), statusmerke, `statusText`, trinnene.
+- Statusmerket har tekst, ikke bare farge: «Ukjent», «I gang», «Nådd», «Blokkert», «Venter».
+- Trinnene tegnes som liste med et merke per tilstand og tilstanden i tekst for skjermleser.
+- Skjermleseren leser stolpen som framdriftsindikator med prosent, eller som ubestemt.
+- Elementet sender ingenting.
+
+## 17. ComponentSurface `variant` (normativt for feltet, ny i 1.3)
+
+| Verdi | Betydning |
+|---|---|
+| `"inline"` (standard) | Flaten tegnes i full høyde der den står. |
+| `"compact"` | Flaten tegnes med høyst 240 enheter (punkter eller CSS-piksler) høyde. Er innholdet høyere, viser rendereren en kontroll «Vis mer» / «Vis mindre» som veksler lokalt mellom høyst 240 og full høyde. Kontrollen sender ingenting. Valget huskes per `instanceID` så lenge flaten er montert. |
+| `"expanded"` | Flaten bruker hele tilgjengelige bredde og full høyde. |
+| `"pinned"` | Som i dag i Swift (festet widget). Ikke normativt beskrevet ennå. |
+
+- Fra 1.3 er `variant` valgfritt med standard `"inline"`, og en åpen verdi (1.4a): ukjent verdi eller feil JSON-type gir `"inline"`. Swift krevde før 1.3 feltet og avviste ukjente verdier; det er en oppmyking og endrer ikke betydningen av noen gyldig konfigurasjon.
+- Resten av ComponentSurface er ikke normativt beskrevet ennå (6).
+
+## 5.2 Fixtures for 1.3 (tillegg til avsnitt 5)
+
+Fixturene for 1.3 ligger i undermappen `1.3-utkast/` og har `"spec": "skeleton-spec/1.3-utkast"`.
+
+| `kind` | Inndata | `expect` |
+|---|---|---|
+| `decode` | som før | `fields` kan ha `format` (Text), `variant` (ComponentSurface) og Video-feltene. |
+| `textFormat` | `text` | `blocks`: liste av blokker. Avsnitt og sitat `{"type", "inlines"}`, overskrift også `level`, `bulletList` `{"items": [inlines…]}`, `orderedList` også `start`, `code` `{"language", "text"}`, `table` `{"header": [inlines…], "rows": [[inlines…]…]}`. En bit er `{"text"}` med `strong`, `emphasis`, `code` bare når sanne og `href` bare når satt. |
+| `videoSource` | `skeleton` (Video); `values` (som `context.values`; manglende nøkkel = ikke lastet) | `state` (`notLoaded`/`ready`/`invalid`), ved `ready` `url`, ved `invalid` `reason`. |
+| `progress` | `skeleton` (Visualization `progress`); `source` (fraværende = ikke lastet) | `state`; ved `ready` `fraction`, `percent`, `status`, `label`, `statusText`, `steps` (`{label, state}`) og `diagnostics`; ved `invalid` `diagnostics`. |

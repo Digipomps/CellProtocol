@@ -1977,7 +1977,8 @@ extension SkeletonTests {
     func testWPR1RequiredTreeAndComponentFieldsCannotDisappear() throws {
         for (fixture, tag, required) in [
             ("tree", "Tree", ["keypath", "idKeypath", "parentIDKeypath", "levelKeypath", "leadingInsetKeypath", "hasChildrenKeypath", "expandedKeypath", "selectedIDStateKeypath", "selectionActionKeypath", "expansionActionKeypath", "rowSkeleton"]),
-            ("component", "ComponentSurface", ["sourceKeypath", "instanceID", "variant"])
+            // skeleton-spec/1.3, avsnitt 17: variant er valgfri og en åpen verdi (se testen under).
+            ("component", "ComponentSurface", ["sourceKeypath", "instanceID"])
         ] {
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: wpR1Fixture(fixture)) as? [String: Any])
             let base = try XCTUnwrap(json[tag] as? [String: Any])
@@ -1992,6 +1993,19 @@ extension SkeletonTests {
                     XCTAssertTrue(failure.reason?.contains(field) == true, failure.reason ?? "No named error")
                 }
             }
+        }
+    }
+
+    func testSpec13ComponentVariantIsOptionalAndOpen() throws {
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: wpR1Fixture("component")) as? [String: Any])
+        let base = try XCTUnwrap(json["ComponentSurface"] as? [String: Any])
+        for (raw, expected) in [(nil, SkeletonComponentVariant.inline), (NSNull(), .inline), (12, .inline), (" ", .inline),
+                                ("floating", .inline), ("compact", .compact), ("expanded", .expanded), ("pinned", .pinned)] as [(Any?, SkeletonComponentVariant)] {
+            var object = base
+            object["variant"] = raw
+            let element = try JSONDecoder().decode(SkeletonElement.self, from: wpR1JSON(["ComponentSurface": object]))
+            guard case .ComponentSurface(let surface) = element else { XCTFail("variant \(String(describing: raw)) made the element invalid"); continue }
+            XCTAssertEqual(surface.variant, expected, String(describing: raw))
         }
     }
 
