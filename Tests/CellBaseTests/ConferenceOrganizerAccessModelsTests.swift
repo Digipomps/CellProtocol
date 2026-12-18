@@ -180,6 +180,38 @@ final class ConferenceOrganizerAccessModelsTests: XCTestCase {
         XCTAssertEqual(decision.resolution?.roleGrantProofKeypath, "identity.proofs.conference.roles.organizer.admin")
     }
 
+    /// K1 (HD-0741, PDD_konferanse-godtar-identitetskobling): two consistent
+    /// organizer credentials issued by a key the conference never authorized
+    /// must not yield an organizer decision.
+    func testOrganizerAccessVerifierRejectsProofPairFromForeignIssuer() async throws {
+        let resolver = MockCellResolver()
+        CellBase.defaultCellResolver = resolver
+
+        let vault = OrganizerAccessTestIdentityVault()
+        CellBase.defaultIdentityVault = vault
+
+        let owner = await vault.makeIdentity(displayName: "organizer-owner")
+        let stranger = await vault.makeIdentity(displayName: "foreign-issuer")
+        let requester = await vault.makeIdentity(displayName: "binding-requester")
+        try await registerEntityAnchor(for: requester, resolver: resolver)
+
+        try await installOrganizerProofs(
+            issuer: stranger,
+            requester: requester,
+            conferenceID: "conference-dimy-2026"
+        )
+
+        let decision = await ConferenceOrganizerAccessVerifier.evaluateFromIdentityProofs(
+            requester: requester,
+            ownerUUID: owner.uuid,
+            ownerIdentity: try IdentityLinkProtocolService.descriptor(for: owner),
+            stableOrganizerUUID: "conference-organizer",
+            conferenceID: "conference-dimy-2026"
+        )
+
+        XCTAssertFalse(decision.granted, "A proof pair from an unauthorized issuer granted organizer access")
+    }
+
     func testOrganizerAccessVerifierRejectsConferenceMismatch() async throws {
         let resolver = MockCellResolver()
         CellBase.defaultCellResolver = resolver
