@@ -1,0 +1,221 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.3-utkast",
+  "section": "Video (15)",
+  "description": "Dekoding av Video og den virksomme adressen: notLoaded, ready eller invalid. Bare http og https.",
+  "cases": [
+    {
+      "name": "video-med-url",
+      "kind": "decode",
+      "skeleton": {
+        "Video": {
+          "url": "https://cdn.example.org/a.mp4",
+          "title": "Opptak"
+        }
+      },
+      "expect": {
+        "element": "Video",
+        "fields": {
+          "url": "https://cdn.example.org/a.mp4",
+          "urlKeypath": null,
+          "title": "Opptak"
+        }
+      }
+    },
+    {
+      "name": "video-med-keypath",
+      "kind": "decode",
+      "skeleton": {
+        "Video": {
+          "urlKeypath": "media.url",
+          "posterKeypath": "media.poster",
+          "altKeypath": "media.alt"
+        }
+      },
+      "expect": {
+        "element": "Video",
+        "fields": {
+          "url": null,
+          "urlKeypath": "media.url",
+          "posterKeypath": "media.poster",
+          "altKeypath": "media.alt"
+        }
+      }
+    },
+    {
+      "name": "video-uten-adresse-er-unsupported",
+      "kind": "decode",
+      "skeleton": {
+        "Video": {
+          "title": "Mangler",
+          "alt": "x"
+        }
+      },
+      "expect": {
+        "element": "Unsupported",
+        "elementType": "Video"
+      }
+    },
+    {
+      "name": "video-feil-type-er-unsupported",
+      "kind": "decode",
+      "skeleton": {
+        "Video": {
+          "url": 42,
+          "title": "x"
+        }
+      },
+      "expect": {
+        "element": "Unsupported",
+        "elementType": "Video"
+      }
+    },
+    {
+      "name": "video-ukjent-felt-ignoreres",
+      "kind": "decode",
+      "skeleton": {
+        "Video": {
+          "url": "https://x.no/v.mp4",
+          "autoplay": true
+        }
+      },
+      "expect": {
+        "element": "Video",
+        "fields": {
+          "url": "https://x.no/v.mp4"
+        }
+      }
+    },
+    {
+      "name": "https-er-klar",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "url": " https://cdn.example.org/a.mp4 "
+        }
+      },
+      "values": {},
+      "expect": {
+        "state": "ready",
+        "url": "https://cdn.example.org/a.mp4"
+      }
+    },
+    {
+      "name": "http-er-klar",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "url": "http://cdn.example.org/a.mp4"
+        }
+      },
+      "values": {},
+      "expect": {
+        "state": "ready",
+        "url": "http://cdn.example.org/a.mp4"
+      }
+    },
+    {
+      "name": "keypath-ikke-lastet",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "url": "https://x.no/fallback.mp4",
+          "urlKeypath": "media.url"
+        }
+      },
+      "values": {},
+      "expect": {
+        "state": "notLoaded"
+      }
+    },
+    {
+      "name": "keypath-lastet-vinner",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "url": "https://x.no/fallback.mp4",
+          "urlKeypath": "media.url"
+        }
+      },
+      "values": {
+        "media.url": "https://x.no/ekte.mp4"
+      },
+      "expect": {
+        "state": "ready",
+        "url": "https://x.no/ekte.mp4"
+      }
+    },
+    {
+      "name": "keypath-null-er-ugyldig",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "urlKeypath": "media.url"
+        }
+      },
+      "values": {
+        "media.url": null
+      },
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidURL"
+      }
+    },
+    {
+      "name": "javascript-er-ikke-tillatt",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "url": "javascript:alert(1)"
+        }
+      },
+      "values": {},
+      "expect": {
+        "state": "invalid",
+        "reason": "unsupportedScheme"
+      }
+    },
+    {
+      "name": "data-er-ikke-tillatt",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "url": "data:video/mp4;base64,AAAA"
+        }
+      },
+      "values": {},
+      "expect": {
+        "state": "invalid",
+        "reason": "unsupportedScheme"
+      }
+    },
+    {
+      "name": "relativ-adresse-er-ugyldig",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "url": "/media/a.mp4"
+        }
+      },
+      "values": {},
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidURL"
+      }
+    },
+    {
+      "name": "tom-vert-er-ugyldig",
+      "kind": "videoSource",
+      "skeleton": {
+        "Video": {
+          "url": "https://"
+        }
+      },
+      "values": {},
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidURL"
+      }
+    }
+  ]
+}

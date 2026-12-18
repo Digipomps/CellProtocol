@@ -52,6 +52,11 @@ struct CellComponentSurfaceView: View {
     private var instanceKey: String { resolvedInstanceID ?? "" }
 
     var body: some View {
+        // skeleton-spec/1.3, avsnitt 17: compact/expanded rundt den monterte flaten.
+        SkeletonComponentVariantFrame(variant: surface.variant) { mountedContent }
+    }
+
+    private var mountedContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let instance, failure == nil {
                 SkeletonView(element: instance.mount.skeleton, showsKeyboardToolbar: false,
