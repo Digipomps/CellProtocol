@@ -11,6 +11,8 @@ public struct VaultNoteRecord: Codable, Equatable {
     public var tags: [String]
     public var createdAtEpochMs: Int
     public var updatedAtEpochMs: Int
+    /// Folder, `/`-separated, no leading slash. Nil or empty = top of the vault.
+    public var path: String?
 
     public init(
         id: String,
@@ -19,7 +21,8 @@ public struct VaultNoteRecord: Codable, Equatable {
         content: String,
         tags: [String] = [],
         createdAtEpochMs: Int,
-        updatedAtEpochMs: Int
+        updatedAtEpochMs: Int,
+        path: String? = nil
     ) {
         self.id = id
         self.slug = slug
@@ -28,6 +31,22 @@ public struct VaultNoteRecord: Codable, Equatable {
         self.tags = tags
         self.createdAtEpochMs = createdAtEpochMs
         self.updatedAtEpochMs = updatedAtEpochMs
+        self.path = path
+    }
+}
+
+/// A deleted note, kept with its links until it is restored or the trash period ends.
+public struct VaultTrashedNote: Codable, Equatable {
+    public var note: VaultNoteRecord
+    public var links: [VaultLinkRecord]
+    public var deletedAtEpochMs: Int
+    public var purgeAtEpochMs: Int
+
+    public init(note: VaultNoteRecord, links: [VaultLinkRecord], deletedAtEpochMs: Int, purgeAtEpochMs: Int) {
+        self.note = note
+        self.links = links
+        self.deletedAtEpochMs = deletedAtEpochMs
+        self.purgeAtEpochMs = purgeAtEpochMs
     }
 }
 
@@ -36,13 +55,19 @@ public struct VaultLinkRecord: Codable, Equatable, Hashable {
     public var toNoteID: String
     public var relationship: String
     public var createdAtEpochMs: Int
+    /// Target outside this vault, e.g. `wb:HD-0741` or a cell reference. When set,
+    /// `toNoteID` is empty and the link counts as external.
+    public var toRef: String?
 
-    public init(fromNoteID: String, toNoteID: String, relationship: String = "wiki", createdAtEpochMs: Int) {
+    public init(fromNoteID: String, toNoteID: String, relationship: String = "wiki", createdAtEpochMs: Int, toRef: String? = nil) {
         self.fromNoteID = fromNoteID
         self.toNoteID = toNoteID
         self.relationship = relationship
         self.createdAtEpochMs = createdAtEpochMs
+        self.toRef = toRef
     }
+
+    public var isExternal: Bool { !(toRef ?? "").isEmpty }
 }
 
 public struct VaultStatePayload: Codable, Equatable {
@@ -58,6 +83,8 @@ public struct VaultStatePayload: Codable, Equatable {
     public var links: [VaultLinkRecord]
     public var operations: [String]
     public var updatedAtEpochMs: Int
+    /// Deleted notes still in the trash. Nil in snapshots from older vaults.
+    public var trash: [VaultTrashedNote]?
 
     public init(
         status: String = "ok",
@@ -69,7 +96,8 @@ public struct VaultStatePayload: Codable, Equatable {
         notes: [VaultNoteRecord],
         links: [VaultLinkRecord],
         operations: [String],
-        updatedAtEpochMs: Int
+        updatedAtEpochMs: Int,
+        trash: [VaultTrashedNote]? = nil
     ) {
         self.status = status
         self.cell = cell
@@ -81,6 +109,7 @@ public struct VaultStatePayload: Codable, Equatable {
         self.links = links
         self.operations = operations
         self.updatedAtEpochMs = updatedAtEpochMs
+        self.trash = trash
     }
 }
 
@@ -129,8 +158,13 @@ public struct VaultQuery: Codable, Equatable {
     public var offset: Int?
     public var sortBy: VaultSortBy?
     public var descending: Bool?
+    /// Only notes in this folder (and, with `includeSubfolders`, below it). Empty string = top level.
+    public var path: String?
+    public var includeSubfolders: Bool?
 
     public init(
+        path: String? = nil,
+        includeSubfolders: Bool? = nil,
         ids: [String]? = nil,
         text: String? = nil,
         tags: [String]? = nil,
@@ -139,6 +173,8 @@ public struct VaultQuery: Codable, Equatable {
         sortBy: VaultSortBy? = nil,
         descending: Bool? = nil
     ) {
+        self.path = path
+        self.includeSubfolders = includeSubfolders
         self.ids = ids
         self.text = text
         self.tags = tags

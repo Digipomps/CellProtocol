@@ -4,7 +4,7 @@
 import Foundation
 
 public final class VaultCell: GeneralCell {
-    private let storageLock = NSRecursiveLock()
+    let storageLock = NSRecursiveLock()
     private actor MutationGate {
         private var locked = false
         private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -17,16 +17,19 @@ public final class VaultCell: GeneralCell {
         }
     }
     private let mutationGate = MutationGate()
-    private var ideaRetention = VaultIdeaRetention()
-    private var notesByID: [String: VaultNoteRecord]
-    private var linksByKey: [String: VaultLinkRecord]
-    private var stateVersion: Int
-    private var updatedAtEpochMs: Int
+    var ideaRetention = VaultIdeaRetention()
+    var notesByID: [String: VaultNoteRecord]
+    var linksByKey: [String: VaultLinkRecord]
+    /// Deleted notes by id, restorable until `purgeAtEpochMs`.
+    var trashByID: [String: VaultTrashedNote]
+    var stateVersion: Int
+    var updatedAtEpochMs: Int
 
     private enum CodingKeys: String, CodingKey {
         case ideaRetention
         case notesByID
         case linksByKey
+        case trashByID
         case stateVersion
         case updatedAtEpochMs
         case generalCell
@@ -35,6 +38,7 @@ public final class VaultCell: GeneralCell {
     public required init(owner: Identity) async {
         self.notesByID = [:]
         self.linksByKey = [:]
+        self.trashByID = [:]
         self.stateVersion = 0
         self.updatedAtEpochMs = 0
         await super.init(owner: owner)
@@ -46,6 +50,7 @@ public final class VaultCell: GeneralCell {
         self.ideaRetention = try container.decodeIfPresent(VaultIdeaRetention.self, forKey: .ideaRetention) ?? VaultIdeaRetention()
         self.notesByID = try container.decodeIfPresent([String: VaultNoteRecord].self, forKey: .notesByID) ?? [:]
         self.linksByKey = try container.decodeIfPresent([String: VaultLinkRecord].self, forKey: .linksByKey) ?? [:]
+        self.trashByID = try container.decodeIfPresent([String: VaultTrashedNote].self, forKey: .trashByID) ?? [:]
         self.stateVersion = try container.decodeIfPresent(Int.self, forKey: .stateVersion) ?? 0
         self.updatedAtEpochMs = try container.decodeIfPresent(Int.self, forKey: .updatedAtEpochMs) ?? 0
         try super.init(from: decoder)
@@ -82,13 +87,14 @@ public final class VaultCell: GeneralCell {
     private struct StorageSnapshot: Equatable {
         let notes: [String: VaultNoteRecord]
         let links: [String: VaultLinkRecord]
+        let trash: [String: VaultTrashedNote]
         let version: Int
         let retention: VaultIdeaRetention
     }
     private func storageSnapshot() -> StorageSnapshot {
         storageLock.lock()
         defer { storageLock.unlock() }
-        return StorageSnapshot(notes: notesByID, links: linksByKey, version: stateVersion, retention: ideaRetention)
+        return StorageSnapshot(notes: notesByID, links: linksByKey, trash: trashByID, version: stateVersion, retention: ideaRetention)
     }
 
     public override func installCellRuntimeBindingsForAccess() async throws {
@@ -104,6 +110,7 @@ public final class VaultCell: GeneralCell {
         try container.encode(ideaRetention, forKey: .ideaRetention)
         try container.encode(notesByID, forKey: .notesByID)
         try container.encode(linksByKey, forKey: .linksByKey)
+        try container.encode(trashByID, forKey: .trashByID)
         try container.encode(stateVersion, forKey: .stateVersion)
         try container.encode(updatedAtEpochMs, forKey: .updatedAtEpochMs)
     }
@@ -115,6 +122,7 @@ public final class VaultCell: GeneralCell {
 
     private func setupKeys(owner: Identity) async {
         await registerContracts(requester: owner)
+        await setupNotebookKeys(owner: owner)
 
         await addInterceptForGet(requester: owner, key: "vault.retention.state") { [weak self] _, requester in
             guard let self else { return .string("failure") }
@@ -282,7 +290,8 @@ public final class VaultCell: GeneralCell {
             notes: notes,
             links: links,
             operations: Self.operationsList(),
-            updatedAtEpochMs: updatedAtEpochMs
+            updatedAtEpochMs: updatedAtEpochMs,
+            trash: trashByID.values.sorted { ($0.deletedAtEpochMs, $0.note.id) > ($1.deletedAtEpochMs, $1.note.id) }
         )
 
         guard case var .object(object) = try? VaultCellCodec.encode(payload) else {
@@ -322,7 +331,7 @@ public final class VaultCell: GeneralCell {
             let normalized = normalize(note: parsedNote, now: now)
 
             var errors = validateRequiredFields(for: normalized)
-            if notesByID[normalized.id] != nil || ideaRetention.deletedIDs.contains(normalized.id) {
+            if notesByID[normalized.id] != nil || trashByID[normalized.id] != nil || ideaRetention.deletedIDs.contains(normalized.id) {
                 errors.append(
                     VaultFieldError(
                         field: "id",
@@ -341,6 +350,8 @@ public final class VaultCell: GeneralCell {
             }
 
             notesByID[normalized.id] = normalized
+            purgeExpiredTrash(now: now)
+            resyncWikiLinks(now: now)
             if normalized.tags.contains(where: { $0.lowercased() == "idea" }) {
                 ideaRetention.enroll(id: normalized.id, now: now)
                 if normalized.tags.contains(where: { $0.lowercased() == "project" }) {
@@ -429,6 +440,8 @@ public final class VaultCell: GeneralCell {
             normalized.updatedAtEpochMs = max(normalized.updatedAtEpochMs, existing.updatedAtEpochMs + 1)
 
             notesByID[normalized.id] = normalized
+            purgeExpiredTrash(now: now)
+            resyncWikiLinks(now: now)
             if let encoded = try? VaultCellCodec.encode(normalized) {
                 let version = advanceStateVersion(now: max(now, normalized.updatedAtEpochMs))
                 emitMutationEvent(
@@ -541,13 +554,17 @@ public final class VaultCell: GeneralCell {
             if fromID.isEmpty {
                 errors.append(VaultFieldError(field: "fromNoteID", code: "missing", message: "fromNoteID is required"))
             }
-            if toID.isEmpty {
-                errors.append(VaultFieldError(field: "toNoteID", code: "missing", message: "toNoteID is required"))
+            let toRef = (parsedLink.toRef ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if toID.isEmpty && toRef.isEmpty {
+                errors.append(VaultFieldError(field: "toNoteID", code: "missing", message: "toNoteID or toRef is required"))
+            }
+            if !toID.isEmpty && !toRef.isEmpty {
+                errors.append(VaultFieldError(field: "toRef", code: "conflict", message: "give toNoteID for a note in this vault or toRef for something outside it, not both"))
             }
             if notesByID[fromID] == nil {
                 errors.append(VaultFieldError(field: "fromNoteID", code: "not_found", message: "source note does not exist"))
             }
-            if notesByID[toID] == nil {
+            if toRef.isEmpty && notesByID[toID] == nil {
                 errors.append(VaultFieldError(field: "toNoteID", code: "not_found", message: "target note does not exist"))
             }
 
@@ -566,12 +583,13 @@ public final class VaultCell: GeneralCell {
                 fromNoteID: fromID,
                 toNoteID: toID,
                 relationship: relationship,
-                createdAtEpochMs: parsedLink.createdAtEpochMs > 0 ? parsedLink.createdAtEpochMs : currentEpochMs()
+                createdAtEpochMs: parsedLink.createdAtEpochMs > 0 ? parsedLink.createdAtEpochMs : currentEpochMs(),
+                toRef: toRef.isEmpty ? nil : toRef
             )
             let key = linkKey(for: normalized)
             linksByKey[key] = normalized
             ideaRetention.protect(id: fromID, reference: "vault-link:\(key)")
-            ideaRetention.protect(id: toID, reference: "vault-link:\(key)")
+            if !normalized.isExternal { ideaRetention.protect(id: toID, reference: "vault-link:\(key)") }
 
             if let encoded = try? VaultCellCodec.encode(normalized) {
                 let version = advanceStateVersion(now: max(currentEpochMs(), normalized.createdAtEpochMs))
@@ -714,7 +732,7 @@ public final class VaultCell: GeneralCell {
         return .failure(ParseError.invalidPayload)
     }
 
-    private func parseNoteID(from value: ValueType) -> String? {
+    func parseNoteID(from value: ValueType) -> String? {
         if let raw = VaultCellCodec.string(from: value) {
             return raw
         }
@@ -734,6 +752,16 @@ public final class VaultCell: GeneralCell {
     private func listNotes(query: VaultQuery) -> ValueType {
         var items = Array(notesByID.values)
 
+        if let rawPath = query.path {
+            let folder = VaultNoteText.normalizedPath(rawPath)
+            let deep = query.includeSubfolders ?? false
+            items.removeAll { note in
+                let notePath = VaultNoteText.normalizedPath(note.path)
+                if notePath == folder { return false }
+                return !(deep && (folder.isEmpty || notePath.hasPrefix(folder + "/")))
+            }
+        }
+
         if let ids = query.ids, !ids.isEmpty {
             let allowed = Set(ids)
             items.removeAll { !allowed.contains($0.id) }
@@ -742,7 +770,8 @@ public final class VaultCell: GeneralCell {
         if let tags = query.tags, !tags.isEmpty {
             let wanted = Set(tags.map { $0.lowercased() })
             items.removeAll { note in
-                let noteTags = Set(note.tags.map { $0.lowercased() })
+                // Front-matter tags and inline `#tags` in the text count the same (Obsidian does too).
+                let noteTags = Set((note.tags + VaultNoteText.inlineTags(in: note.content)).map { $0.lowercased() })
                 return wanted.isDisjoint(with: noteTags)
             }
         }
@@ -808,11 +837,13 @@ public final class VaultCell: GeneralCell {
         ])
     }
 
-    private func normalize(note: VaultNoteRecord, now: Int) -> VaultNoteRecord {
+    func normalize(note: VaultNoteRecord, now: Int) -> VaultNoteRecord {
         var normalized = note
         normalized.id = note.id.trimmingCharacters(in: .whitespacesAndNewlines)
         normalized.title = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
         normalized.content = note.content
+        let folder = VaultNoteText.normalizedPath(note.path)
+        normalized.path = folder.isEmpty ? nil : folder
 
         let sortedTags = Array(
             Set(note.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
@@ -843,7 +874,7 @@ public final class VaultCell: GeneralCell {
         return errors
     }
 
-    private func validationError(operation: String, message: String, fieldErrors: [VaultFieldError]) -> ValueType {
+    func validationError(operation: String, message: String, fieldErrors: [VaultFieldError]) -> ValueType {
         VaultCellCodec.error(
             VaultCellErrorPayload(
                 operation: operation,
@@ -862,11 +893,12 @@ public final class VaultCell: GeneralCell {
         return cleaned.isEmpty ? "note-\(UUID().uuidString.lowercased())" : cleaned
     }
 
-    private func linkKey(for link: VaultLinkRecord) -> String {
-        "\(link.fromNoteID)|\(link.relationship)|\(link.toNoteID)"
+    func linkKey(for link: VaultLinkRecord) -> String {
+        if let toRef = link.toRef, !toRef.isEmpty { return "\(link.fromNoteID)|\(link.relationship)|ref:\(toRef)" }
+        return "\(link.fromNoteID)|\(link.relationship)|\(link.toNoteID)"
     }
 
-    private func sortedNotesSnapshot() -> [VaultNoteRecord] {
+    func sortedNotesSnapshot() -> [VaultNoteRecord] {
         notesByID.values.sorted { lhs, rhs in
             if lhs.updatedAtEpochMs != rhs.updatedAtEpochMs {
                 return lhs.updatedAtEpochMs > rhs.updatedAtEpochMs
@@ -893,16 +925,16 @@ public final class VaultCell: GeneralCell {
             "vault.link.add",
             "vault.links.forward",
             "vault.links.backlinks"
-        ] + retentionOperations
+        ] + notebookOperations + retentionOperations
     }
 
-    private func advanceStateVersion(now: Int) -> Int {
+    func advanceStateVersion(now: Int) -> Int {
         stateVersion += 1
         updatedAtEpochMs = max(updatedAtEpochMs + 1, now)
         return stateVersion
     }
 
-    private func emitMutationEvent(
+    func emitMutationEvent(
         operation: String,
         recordKind: String,
         recordID: String,
@@ -1026,7 +1058,7 @@ public final class VaultCell: GeneralCell {
         }
     }
 
-    private func currentEpochMs() -> Int {
+    func currentEpochMs() -> Int {
         Int(Date().timeIntervalSince1970 * 1000.0)
     }
 
@@ -1044,7 +1076,8 @@ public final class VaultCell: GeneralCell {
                 "operations": ExploreContract.listSchema(item: ExploreContract.schema(type: "string")),
                 "updatedAtEpochMs": ExploreContract.schema(type: "integer"),
                 "note_count": ExploreContract.schema(type: "integer"),
-                "link_count": ExploreContract.schema(type: "integer")
+                "link_count": ExploreContract.schema(type: "integer"),
+                "trash": ExploreContract.listSchema(item: Self.trashedNoteSchema())
             ],
             requiredKeys: [
                 "status",
@@ -1062,7 +1095,7 @@ public final class VaultCell: GeneralCell {
         )
     }
 
-    private static func noteRecordSchema() -> ValueType {
+    static func noteRecordSchema() -> ValueType {
         ExploreContract.objectSchema(
             properties: [
                 "id": ExploreContract.schema(type: "string"),
@@ -1071,20 +1104,22 @@ public final class VaultCell: GeneralCell {
                 "content": ExploreContract.schema(type: "string"),
                 "tags": ExploreContract.listSchema(item: ExploreContract.schema(type: "string")),
                 "createdAtEpochMs": ExploreContract.schema(type: "integer"),
-                "updatedAtEpochMs": ExploreContract.schema(type: "integer")
+                "updatedAtEpochMs": ExploreContract.schema(type: "integer"),
+                "path": ExploreContract.schema(type: "string", description: "Folder, `/`-separated; absent = top of the vault.")
             ],
             requiredKeys: ["id", "title", "content", "tags", "createdAtEpochMs", "updatedAtEpochMs"],
             description: "Vault note record."
         )
     }
 
-    private static func linkRecordSchema() -> ValueType {
+    static func linkRecordSchema() -> ValueType {
         ExploreContract.objectSchema(
             properties: [
                 "fromNoteID": ExploreContract.schema(type: "string"),
                 "toNoteID": ExploreContract.schema(type: "string"),
                 "relationship": ExploreContract.schema(type: "string"),
-                "createdAtEpochMs": ExploreContract.schema(type: "integer")
+                "createdAtEpochMs": ExploreContract.schema(type: "integer"),
+                "toRef": ExploreContract.schema(type: "string", description: "Target outside the vault (e.g. `wb:HD-0741`); toNoteID is then empty.")
             ],
             requiredKeys: ["fromNoteID", "toNoteID", "relationship", "createdAtEpochMs"],
             description: "Vault note link record."
@@ -1103,7 +1138,7 @@ public final class VaultCell: GeneralCell {
         )
     }
 
-    private static func errorSchema(operation: String) -> ValueType {
+    static func errorSchema(operation: String) -> ValueType {
         ExploreContract.objectSchema(
             properties: [
                 "status": ExploreContract.schema(type: "string"),
@@ -1117,7 +1152,7 @@ public final class VaultCell: GeneralCell {
         )
     }
 
-    private static func successEnvelopeSchema(operation: String, result: ValueType) -> ValueType {
+    static func successEnvelopeSchema(operation: String, result: ValueType) -> ValueType {
         ExploreContract.objectSchema(
             properties: [
                 "status": ExploreContract.schema(type: "string"),
@@ -1145,7 +1180,7 @@ public final class VaultCell: GeneralCell {
         )
     }
 
-    private static func noteIdentifierSchema() -> ValueType {
+    static func noteIdentifierSchema() -> ValueType {
         ExploreContract.oneOfSchema(
             options: [
                 ExploreContract.schema(type: "string", description: "Note identifier shortcut."),
