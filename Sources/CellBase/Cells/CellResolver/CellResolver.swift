@@ -217,6 +217,9 @@ public class CellResolver: CellResolverProtocol {
     
     public static let sharedInstance = CellResolver()
     public var tcUtility: TypedCellUtility?
+    /// Owners whose EntityAnchor could not be found when entityUnique needed
+    /// their link records; not searched again in this process.
+    private var entityAnchorLookupMisses = Set<String>()
     
     public struct Config {
         public let endpoint: String
@@ -662,11 +665,22 @@ public class CellResolver: CellResolverProtocol {
     private func evictCellFromMemory(record: TrackedCellLifecycleRecord, persistBeforeUnload: Bool) async {
         let cell = await auditor.loadCellInstance(forUUID: record.uuid)
         if persistBeforeUnload, let cell {
-            await persistCellIfPossible(
+            let outcome = await persistCellOutcome(
                 cell,
                 preferredTypeName: record.cellTypeName,
                 fallbackOwnerIdentityUUID: record.identityUUID
             )
+            if outcome == .writeFailed {
+                // Unloading now would lose the only up-to-date copy. Keep it for
+                // one more memory period and try again then (one deadline, no loop).
+                let retryAfter = max(record.policy.memoryTTL ?? 60, 1)
+                _ = await lifecycleTracker.extendMemoryTTL(uuid: record.uuid, by: retryAfter)
+                CellBase.diagnosticLog(
+                    "Keeping Cell \(record.uuid) in memory: persisting before unload failed; next attempt in \(Int(retryAfter)) s",
+                    domain: .lifecycle
+                )
+                return
+            }
         }
         await auditor.evictCellInstance(uuid: record.uuid)
         await lifecycleTracker.untrackCell(uuid: record.uuid)
@@ -702,12 +716,30 @@ public class CellResolver: CellResolverProtocol {
         return await persistCellIfPossible(cell)
     }
 
+    private enum PersistOutcome: Equatable {
+        case written
+        case notPersisted
+        case writeFailed
+    }
+
     @discardableResult
     private func persistCellIfPossible(
         _ cell: Emit,
         preferredTypeName: String? = nil,
         fallbackOwnerIdentityUUID: String? = nil
     ) async -> Bool {
+        await persistCellOutcome(
+            cell,
+            preferredTypeName: preferredTypeName,
+            fallbackOwnerIdentityUUID: fallbackOwnerIdentityUUID
+        ) == .written
+    }
+
+    private func persistCellOutcome(
+        _ cell: Emit,
+        preferredTypeName: String? = nil,
+        fallbackOwnerIdentityUUID: String? = nil
+    ) async -> PersistOutcome {
         do {
             _ = try await prepareCellForRuntime(cell)
         } catch {
@@ -715,11 +747,11 @@ public class CellResolver: CellResolverProtocol {
                 "Refused to persist Cell \(cell.uuid) before runtime readiness: \(error)",
                 domain: .lifecycle
             )
-            return false
+            return .notPersisted
         }
         guard let tcUtility = self.tcUtility,
               let codableEmit = cell as? Codable else {
-            return false
+            return .notPersisted
         }
         let typeName = preferredTypeName ?? typeNameFromRuntime(type(of: cell))
         await ensurePersistedCellMasterKeyLoaded()
@@ -727,14 +759,18 @@ public class CellResolver: CellResolverProtocol {
             for: cell,
             fallbackOwnerIdentityUUID: fallbackOwnerIdentityUUID
         )
-        tcUtility.storeAsTypedCell(
-            cellName: typeName,
-            cell: codableEmit,
-            uuid: cell.uuid,
-            options: writeOptions
-        )
+        do {
+            try tcUtility.storeAsTypedCellChecked(
+                cellName: typeName,
+                cell: codableEmit,
+                uuid: cell.uuid,
+                options: writeOptions
+            )
+        } catch {
+            return .writeFailed
+        }
         await lifecycleTracker.touchPersistedCell(uuid: cell.uuid)
-        return true
+        return .written
     }
 
     private func deletePersistedCellData(uuid: String) -> Bool {
@@ -2163,6 +2199,15 @@ public class CellResolver: CellResolverProtocol {
                         )
                         return cell
                     case .mismatchedReference:
+                        // A persistent mapping to a Cell owned by someone else is
+                        // corrupt metadata. Refuse; never put a new Cell beside it.
+                        if resolve?.cellPersistancy == .persistant {
+                            CellBase.diagnosticLog(
+                                "Refusing owner-bound endpoint=\(reference) identity=\(identity.uuid): mapped live cell \(existingUUID) has another owner",
+                                domain: .resolver
+                            )
+                            throw CellSetupError.ownerAuthorityUnavailable
+                        }
                         await auditor.unregisterIdentityReference(
                             uuid: existingUUID,
                             name: reference,
@@ -2186,8 +2231,21 @@ public class CellResolver: CellResolverProtocol {
                             identity: identity
                         )
                         return cell
-                    } catch PersonalCellPersistenceLoadError.missing,
-                            PersonalCellPersistenceLoadError.ownerReferenceMismatch {
+                    } catch let failure as PersonalCellPersistenceLoadError
+                                where failure == .missing || failure == .ownerReferenceMismatch {
+                        // The resolver knows this identity has a stored Cell here.
+                        // A missing file or a file owned by someone else is an
+                        // error to report, not a reason to start over with an
+                        // empty Cell. Only a non-persistent resolve may recreate.
+                        if resolve?.cellPersistancy == .persistant {
+                            CellBase.diagnosticLog(
+                                "Refusing owner-bound endpoint=\(reference) identity=\(identity.uuid): stored cell \(existingUUID) is \(failure == .missing ? "missing" : "owned by another identity")",
+                                domain: .resolver
+                            )
+                            throw failure == .missing
+                                ? CellSetupError.persistedCellUnavailable
+                                : CellSetupError.ownerAuthorityUnavailable
+                        }
                         await auditor.unregisterIdentityReference(
                             uuid: existingUUID,
                             name: reference,
@@ -2395,6 +2453,12 @@ public class CellResolver: CellResolverProtocol {
         guard await requesterProvesSigningControl(identity, domain: resolve.identityDomain, resource: endpoint) else {
             throw CellSetupError.ownerAuthorityUnavailable
         }
+        let durable = resolve.cellPersistancy == .persistant
+        if durable, await auditor.durableRegisterIsWritable() == false {
+            // The register of stored owner-bound Cells could not be read. A new
+            // Cell now could stand beside one we have lost track of.
+            throw CellSetupError.persistedCellUnavailable
+        }
         await ensurePersistedCellMasterKeyLoaded()
         let instance = try await resolve.new(requester: identity)
         guard let cell = instance as? Emit else {
@@ -2404,9 +2468,34 @@ public class CellResolver: CellResolverProtocol {
         cell.cellScope = resolve.cellScope
         cell.persistancy = resolve.cellPersistancy
         _ = try await prepareCellForRuntime(cell)
+
+        // A persistent Cell is written before anyone can be told it exists, and
+        // a failed write fails the resolve. The mapping is only recorded once
+        // the Cell is on disk, so a stored mapping always has a stored Cell.
+        var written = false
+        if durable, let tcUtility = self.tcUtility, let codableEmit = cell as? Codable {
+            let typeName = String(String(describing: instance.self).split(separator: ".").last ?? "err")
+            do {
+                try tcUtility.storeAsTypedCellChecked(
+                    cellName: typeName,
+                    cell: codableEmit,
+                    uuid: cell.uuid,
+                    options: persistenceWriteOptions(
+                        for: cell,
+                        fallbackOwnerIdentityUUID: identity.uuid
+                    )
+                )
+            } catch {
+                throw CellSetupError.persistedCellUnavailable
+            }
+            written = true
+            await lifecycleTracker.touchPersistedCell(uuid: cell.uuid)
+        }
+
         do {
             try await auditor.registerPersonalReference(cell, endpoint: endpoint, identity: identity)
         } catch ResolverAuditor.AuditorError.registerAtAlreadyTakenEndpoint {
+            if written { _ = deletePersistedCellData(uuid: cell.uuid) }
             guard let registered = await auditor.loadIdentityCellInstance(
                 name: endpoint,
                 identity: identity
@@ -2418,6 +2507,23 @@ public class CellResolver: CellResolverProtocol {
             }
             return registered
         }
+        if written {
+            do {
+                try await auditor.recordDurablePersonalReference(
+                    cellUUID: cell.uuid,
+                    name: endpoint,
+                    identityUUID: identity.uuid
+                )
+            } catch {
+                CellBase.diagnosticLog(
+                    "Owner-bound cell register write failed endpoint=\(endpoint) identity=\(identity.uuid): \(error)",
+                    domain: .resolver
+                )
+                await auditor.unregisterIdentityReference(uuid: cell.uuid, name: endpoint, identity: identity)
+                _ = deletePersistedCellData(uuid: cell.uuid)
+                throw CellSetupError.persistedCellUnavailable
+            }
+        }
         // Push notification for updated personal cell register
         var flowElement = FlowElement(title: "Resolver event", content: .string("registered_identity_named_cell"), properties: FlowElement.Properties(type: .event, contentType: .string))
         flowElement.topic = "register"
@@ -2425,26 +2531,6 @@ public class CellResolver: CellResolverProtocol {
         {
              resolverEmitter.pushFlowElement(flowElement, requester: resolverEmitter.owner)
         }
-        
-        if resolve.cellPersistancy == .persistant,
-           let tcUtility = self.tcUtility,
-           let codableEmit = cell as? Codable
-        {
-            let typeName = String(String(describing: instance.self).split(separator: ".").last ?? "err")
-            await ensurePersistedCellMasterKeyLoaded()
-            tcUtility.storeAsTypedCell(
-                cellName: typeName,
-                cell: codableEmit,
-                uuid: cell.uuid,
-                options: persistenceWriteOptions(
-                    for: cell,
-                    fallbackOwnerIdentityUUID: identity.uuid
-                )
-            )
-            await lifecycleTracker.touchPersistedCell(uuid: cell.uuid)
-        }
-
-        
         return cell
     }
     
@@ -2889,6 +2975,7 @@ public class CellResolver: CellResolverProtocol {
                 + pendingRemoteCellBridgeTasks.values.map(\.task)
             namedCellResolves.removeAll(keepingCapacity: false)
             loadCellFacilitators.removeAll(keepingCapacity: false)
+            entityAnchorLookupMisses.removeAll(keepingCapacity: false)
             resolverEmitter = nil
             resolverEmittersByIdentityUUID.removeAll(keepingCapacity: false)
             remoteCellHostRoutes.removeAll(keepingCapacity: false)
@@ -3181,16 +3268,26 @@ public class CellResolver: CellResolverProtocol {
 
     // MARK: entityUnique (PDD identitet-og-entitet-retting AP 4.1)
 
-    /// The identity whose personal references hold the entity's instance: the
-    /// requester itself, or the single owner it has a verified `same_entity`
-    /// link to for `domain`. Links to more than one owner are ambiguous and
-    /// fail closed (nil).
-    private func entityUniqueKeyIdentity(for requester: Identity, domain: String) async -> Identity? {
-        let owners = await IdentityLinkRegistry.shared.sameEntityOwnerUUIDs(
-            requesterUUID: requester.uuid,
-            requesterSigningKey: requester.publicSecureKey?.compressedKey,
-            domain: domain
-        )
+    /// The identity whose personal references hold the entity's instance for
+    /// `reference`: the requester itself, or the single owner it has a verified
+    /// `same_entity` link to for `domain`. Links to more than one owner are
+    /// ambiguous and fail closed (nil).
+    ///
+    /// After a restart no links are loaded. Before deciding that the requester
+    /// is an entity of its own (and may get a new instance), the resolver loads
+    /// the link records of every owner that holds an instance under this name,
+    /// once per owner and process. Otherwise a linked agent asking by name
+    /// would be handed a new, empty Cell instead of the entity's.
+    private func entityUniqueKeyIdentity(for requester: Identity, reference: String, domain: String) async -> Identity? {
+        var owners = await sameEntityOwners(of: requester, domain: domain)
+        if owners.isEmpty,
+           await auditor.loadIdentityCellUuid(name: reference, identity: requester) == nil {
+            for candidate in await auditor.identityUUIDs(withPersonalReferenceNamed: reference)
+            where candidate != requester.uuid {
+                await ensureIdentityLinksLoaded(ownerUUID: candidate)
+            }
+            owners = await sameEntityOwners(of: requester, domain: domain)
+        }
         switch owners.count {
         case 0: return requester
         case 1: return Identity(owners[0], displayName: "entity-owner", identityVault: nil)
@@ -3198,6 +3295,14 @@ public class CellResolver: CellResolverProtocol {
             CellBase.diagnosticLog("entityUnique: requester linked to \(owners.count) owners; refused", domain: .resolver)
             return nil
         }
+    }
+
+    private func sameEntityOwners(of requester: Identity, domain: String) async -> [String] {
+        await IdentityLinkRegistry.shared.sameEntityOwnerUUIDs(
+            requesterUUID: requester.uuid,
+            requesterSigningKey: requester.publicSecureKey?.compressedKey,
+            domain: domain
+        )
     }
 
     /// A link is evidence, checked again on every resolve: active `same_entity`
@@ -3230,7 +3335,8 @@ public class CellResolver: CellResolverProtocol {
     /// records. Nothing is returned to the requester and no reference is registered;
     /// the anchor's stored owner must be the owner of the entity-unique cell.
     private func ensureIdentityLinksLoaded(ownerUUID: String) async {
-        guard await IdentityLinkRegistry.shared.hasLoadedLinks(ownerUUID: ownerUUID) == false else { return }
+        guard await IdentityLinkRegistry.shared.hasLoadedLinks(ownerUUID: ownerUUID) == false,
+              withStateLock({ entityAnchorLookupMisses.contains(ownerUUID) }) == false else { return }
         let owner = Identity(ownerUUID, displayName: "entity-owner", identityVault: nil)
         let name = Self.entityAnchorReferenceName
         let anchor: Emit
@@ -3241,6 +3347,7 @@ public class CellResolver: CellResolverProtocol {
             anchor = loaded
         } else {
             CellBase.diagnosticLog("entityUnique: no EntityAnchor for owner=\(ownerUUID); links not loaded", domain: .resolver)
+            _ = withStateLock { entityAnchorLookupMisses.insert(ownerUUID) }
             return
         }
         guard (try? await anchor.getOwner(requester: owner))?.uuid == ownerUUID else { return }
@@ -3273,7 +3380,7 @@ public class CellResolver: CellResolverProtocol {
     /// Returns nil when the requester is the entity's owner itself.
     private func emitLinkedEntityUniqueCell(reference: String, resolve: CellResolve?, identity: Identity) async throws -> Emit? {
         guard let domain = resolve?.identityDomain else { throw CellResolverError.cellNotFound }
-        guard let key = await entityUniqueKeyIdentity(for: identity, domain: domain) else {
+        guard let key = await entityUniqueKeyIdentity(for: identity, reference: reference, domain: domain) else {
             throw CellSetupError.ownerAuthorityUnavailable
         }
         guard key.uuid != identity.uuid else { return nil }
@@ -3283,8 +3390,7 @@ public class CellResolver: CellResolverProtocol {
         } else if let uuid = await auditor.loadIdentityCellUuid(name: reference, identity: key) {
             switch await loadTypedEmitCellResult(with: uuid) {
             case .loaded(let loaded): cell = loaded
-            case .missing: throw CellResolverError.cellNotFound
-            case .unavailable: throw CellSetupError.persistedCellUnavailable
+            case .missing, .unavailable: throw CellSetupError.persistedCellUnavailable
             }
         } else {
             throw CellResolverError.cellNotFound
