@@ -657,7 +657,7 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
             try generation.check()
             return (generation, feedPublisher2)
         }
-        let source = publisher
+        let source = BridgeSubscriptionFirstPublisher(source: publisher)
             .handleEvents(
                 receiveSubscription: { [weak self] _ in
                     self?.retainLocalFeedSubscriber(generation: generation)
@@ -2537,6 +2537,59 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         return [ConnectionStatus]()
     }
     
+}
+
+/// Holds back a completion until downstream has its subscription.
+///
+/// OpenCombine 0.14, used on Linux, registers a subscriber with a
+/// `PassthroughSubject` before it calls `receive(subscription:)`, so another
+/// thread can complete the subscriber in between. Operators such as `first()`
+/// drop a completion that comes before their subscription, and the subscriber
+/// then never hears that the channel was lost.
+struct BridgeSubscriptionFirstPublisher: Publisher {
+    typealias Output = FlowElement
+    typealias Failure = Error
+    let source: PassthroughSubject<FlowElement, Error>
+
+    func receive<S: Subscriber>(subscriber: S) where S.Input == FlowElement, S.Failure == Error {
+        source.receive(subscriber: Inner(downstream: AnySubscriber(subscriber)))
+    }
+
+    private final class Inner: Subscriber, @unchecked Sendable {
+        typealias Input = FlowElement
+        typealias Failure = Error
+        private let lock = NSLock()
+        private let downstream: AnySubscriber<FlowElement, Error>
+        // Both guarded by `lock`, which is never held while calling out.
+        private var subscribed = false
+        private var held: Subscribers.Completion<Error>?
+
+        init(downstream: AnySubscriber<FlowElement, Error>) {
+            self.downstream = downstream
+        }
+
+        func receive(subscription: Subscription) {
+            downstream.receive(subscription: subscription)
+            let completion = lock.withLock { () -> Subscribers.Completion<Error>? in
+                subscribed = true
+                defer { held = nil }
+                return held
+            }
+            if let completion { downstream.receive(completion: completion) }
+        }
+
+        func receive(_ input: FlowElement) -> Subscribers.Demand {
+            downstream.receive(input)
+        }
+
+        func receive(completion: Subscribers.Completion<Error>) {
+            let deliver = lock.withLock { () -> Bool in
+                if !subscribed { held = completion }
+                return subscribed
+            }
+            if deliver { downstream.receive(completion: completion) }
+        }
+    }
 }
 
 // Loopback helper (D239), kept on main as a building block: it starts work only
