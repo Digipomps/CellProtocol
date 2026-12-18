@@ -231,7 +231,7 @@ Use plain language:
 - `I have not seen the rendered surface, so I have not verified that it renders.`
 <!-- /part -->
 
-<!-- part:schema-and-limits sha256:a3c19efc3d980b6c9b08880b087686b7c896c07f2b7a596c4bfad4822c392fce -->
+<!-- part:schema-and-limits sha256:283d3756db4aa4e613b6be9c82235aa95afeb5246479cbb4ec68b84d639a589e -->
 ## Skjema og grenser
 
 Kilde: CellProtocol `commons/skills/cellconfiguration-skeleton-authoring/references/schema-and-limits.md`
@@ -374,12 +374,18 @@ Støtter:
 - `placeholderKeypath`
 - `secure`
 - `secureKeypath`
+- `linkActionKeypath`
 - `modifiers`
 
 `editorMode` støtter:
 
 - `plain`
 - `richMarkdown`
+
+Med `richMarkdown` viser web-rendereren `#`-overskrifter formatert og `[[lenker]]` som lenker.
+`linkActionKeypath` gjør lenkene klikkbare: klikket sender `{target, heading, alias, title}`
+(`[[Mål#Overskrift|Alias]]`). Teksten lagres uendret som Markdown. CellApple viser foreløpig
+lenkene som tekst og sender ingen handling.
 
 Viktig:
 
