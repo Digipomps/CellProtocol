@@ -70,6 +70,15 @@ public enum OrganizerAccessIssueCode: String, Codable, Equatable, Sendable {
     case conferenceMismatch
     case entityBindingMismatch
     case credentialExpired
+    /// Slice 1 of PDD_konferanse-godtar-identitetskobling: a same-entity plus
+    /// role-grant credential pair never grants organizer access. Role
+    /// Agreements issued by the scaffold administrator replace it.
+    case organizerProofPairClosed
+    /// The requester could not be asked for a signature (no identity vault).
+    case keyProofUnavailable
+    /// The requester did not return a valid signature over a fresh challenge
+    /// for the stored owner or stable organizer key.
+    case keyProofInvalid
 }
 
 public struct OrganizerAccessIssue: Codable, Equatable, Sendable {
@@ -155,7 +164,8 @@ public enum ConferenceOrganizerAccessVerifier {
         conferenceID: String,
         requiredRole: ConferenceOrganizerAccessRole = .admin,
         sameEntityProofKeypaths: [String]? = nil,
-        roleGrantProofKeypaths: [String]? = nil
+        roleGrantProofKeypaths: [String]? = nil,
+        keyProofAction: String = "ConferenceOrganizerAccessVerifier.evaluate"
     ) async -> OrganizerAccessDecision {
         if requester.uuid == ownerUUID {
             guard let ownerIdentity else {
@@ -173,6 +183,14 @@ public enum ConferenceOrganizerAccessVerifier {
                     code: .requesterBindingMismatch,
                     message: "Requester UUID matches the owner, but the public signing key does not match the stored owner identity."
                 )
+            }
+            if let failure = await requesterProvesKeyControl(
+                requester,
+                trusted: ownerIdentity,
+                conferenceID: conferenceID,
+                action: keyProofAction
+            ) {
+                return keyProofDenied(failure, conferenceID: conferenceID, requiredRole: requiredRole)
             }
             return OrganizerAccessDecision(
                 status: .granted,
@@ -198,6 +216,14 @@ public enum ConferenceOrganizerAccessVerifier {
                     code: .requesterBindingMismatch,
                     message: "Requester UUID matches the stable organizer identity, but the public signing key does not match the stored descriptor."
                 )
+            }
+            if let failure = await requesterProvesKeyControl(
+                requester,
+                trusted: stableOrganizerIdentity,
+                conferenceID: conferenceID,
+                action: keyProofAction
+            ) {
+                return keyProofDenied(failure, conferenceID: conferenceID, requiredRole: requiredRole)
             }
             return OrganizerAccessDecision(
                 status: .granted,
@@ -336,9 +362,11 @@ public enum ConferenceOrganizerAccessVerifier {
                 )
             }
 
+            // K1: both credentials verify, but nothing here makes their issuer
+            // an authority of this conference. The pair never grants.
             return OrganizerAccessDecision(
-                status: .granted,
-                evidenceSource: .credentialBundle,
+                status: .denied,
+                evidenceSource: nil,
                 requiredRole: requiredRole,
                 conferenceID: conferenceID,
                 resolution: OrganizerEntityBindingResolution(
@@ -346,7 +374,13 @@ public enum ConferenceOrganizerAccessVerifier {
                     sameEntityProofKeypath: sameEntityCandidate.keypath,
                     roleGrantProofKeypath: roleGrantCandidate.keypath,
                     issuerDid: roleGrantIssuerDid
-                )
+                ),
+                issues: [
+                    OrganizerAccessIssue(
+                        code: .organizerProofPairClosed,
+                        message: "Organizer access from a same-entity and role-grant credential pair is closed. Only the conference owner or a stable organizer with a fresh key proof can act as organizer."
+                    )
+                ]
             )
         } catch {
             return OrganizerAccessDecision(
@@ -362,6 +396,63 @@ public enum ConferenceOrganizerAccessVerifier {
                 ]
             )
         }
+    }
+
+    /// Sends a fresh challenge to the requester and verifies the signature
+    /// against the stored key. A requester that arrived over a bridge holds a
+    /// BridgeIdentityVault, so the challenge travels to the client
+    /// (same mechanism as GeneralCell.checkIdentityOrigin). The nonce is
+    /// generated here for every call, so an earlier signature cannot be reused.
+    static func requesterProvesKeyControl(
+        _ requester: Identity,
+        trusted descriptor: IdentityPublicKeyDescriptor,
+        conferenceID: String,
+        action: String
+    ) async -> OrganizerAccessIssueCode? {
+        if CellBase.debugValidateAccessForEverything { return nil }
+        guard requester.identityVault != nil else { return .keyProofUnavailable }
+        guard let nonce = try? SecureRandom.data(count: 64) else { return .keyProofUnavailable }
+        let trustedIdentity = IdentityLinkProtocolService.identity(from: descriptor)
+        let challengeData: Data
+        do {
+            challengeData = try IdentitySigningChallenge.signingData(
+                for: requester,
+                trustedIdentity: trustedIdentity,
+                domain: "Conference",
+                resource: "conference-organizer-access:\(conferenceID)",
+                action: action,
+                audience: "ConferenceOrganizerAccess",
+                nonce: nonce
+            )
+        } catch {
+            return .keyProofInvalid
+        }
+        guard let signature = try? await requester.sign(data: challengeData) else {
+            return .keyProofInvalid
+        }
+        guard IdentityPublicKeySignatureVerifier.verify(
+            signature: signature,
+            messageData: challengeData,
+            identity: trustedIdentity
+        ) else {
+            return .keyProofInvalid
+        }
+        return nil
+    }
+
+    private static func keyProofDenied(
+        _ code: OrganizerAccessIssueCode,
+        conferenceID: String,
+        requiredRole: ConferenceOrganizerAccessRole
+    ) -> OrganizerAccessDecision {
+        denied(
+            conferenceID: conferenceID,
+            requiredRole: requiredRole,
+            code: code,
+            message: code == .keyProofUnavailable
+                ? "The requester could not be asked to sign a fresh challenge."
+                : "The requester did not prove control of the stored organizer key with a fresh signature."
+        )
     }
 
     private static func denied(

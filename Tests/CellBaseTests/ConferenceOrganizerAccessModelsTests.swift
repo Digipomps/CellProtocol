@@ -150,7 +150,9 @@ final class ConferenceOrganizerAccessModelsTests: XCTestCase {
         XCTAssertEqual(decision.issues.first?.code, .requesterBindingMismatch)
     }
 
-    func testOrganizerAccessVerifierGrantsCredentialBackedRequester() async throws {
+    /// Changed 18.12.2026 (PDD_konferanse-godtar-identitetskobling, G1 choice 1,
+    /// Kjetil's G2): a credential pair no longer grants, even from the owner.
+    func testOrganizerAccessVerifierRejectsProofPairFromOwnerIssuer() async throws {
         let resolver = MockCellResolver()
         CellBase.defaultCellResolver = resolver
 
@@ -174,8 +176,8 @@ final class ConferenceOrganizerAccessModelsTests: XCTestCase {
             conferenceID: "conference-dimy-2026"
         )
 
-        XCTAssertTrue(decision.granted)
-        XCTAssertEqual(decision.evidenceSource, .credentialBundle)
+        XCTAssertFalse(decision.granted)
+        XCTAssertEqual(decision.issues.first?.code, .organizerProofPairClosed)
         XCTAssertEqual(decision.resolution?.sameEntityProofKeypath, "identity.proofs.conference.organizer.sameEntity")
         XCTAssertEqual(decision.resolution?.roleGrantProofKeypath, "identity.proofs.conference.roles.organizer.admin")
     }
@@ -210,6 +212,100 @@ final class ConferenceOrganizerAccessModelsTests: XCTestCase {
         )
 
         XCTAssertFalse(decision.granted, "A proof pair from an unauthorized issuer granted organizer access")
+    }
+
+    func testOrganizerAccessVerifierRejectsProofPairFromForeignIssuerWithCode() async throws {
+        let resolver = MockCellResolver()
+        CellBase.defaultCellResolver = resolver
+        let vault = OrganizerAccessTestIdentityVault()
+        CellBase.defaultIdentityVault = vault
+        let owner = await vault.makeIdentity(displayName: "organizer-owner")
+        let stranger = await vault.makeIdentity(displayName: "foreign-issuer")
+        let requester = await vault.makeIdentity(displayName: "binding-requester")
+        try await registerEntityAnchor(for: requester, resolver: resolver)
+        try await installOrganizerProofs(issuer: stranger, requester: requester, conferenceID: "conference-dimy-2026")
+
+        let decision = await ConferenceOrganizerAccessVerifier.evaluateFromIdentityProofs(
+            requester: requester,
+            ownerUUID: owner.uuid,
+            ownerIdentity: try IdentityLinkProtocolService.descriptor(for: owner),
+            stableOrganizerUUID: "conference-organizer",
+            conferenceID: "conference-dimy-2026"
+        )
+
+        XCTAssertEqual(decision.issues.first?.code, .organizerProofPairClosed)
+    }
+
+    /// H7: the stored public key and UUID alone are not enough; the requester
+    /// must sign a fresh challenge with the matching private key.
+    func testOrganizerAccessVerifierRejectsCopiedOwnerIdentityWithoutPrivateKey() async throws {
+        let ownerVault = OrganizerAccessTestIdentityVault()
+        let owner = await ownerVault.makeIdentity(displayName: "Organizer Owner")
+        let copyVault = OrganizerAccessTestIdentityVault()
+        let copied = Identity(owner.uuid, displayName: owner.displayName, identityVault: copyVault)
+        copied.publicSecureKey = owner.publicSecureKey
+
+        let decision = await ConferenceOrganizerAccessVerifier.evaluateFromIdentityProofs(
+            requester: copied,
+            ownerUUID: owner.uuid,
+            ownerIdentity: try IdentityLinkProtocolService.descriptor(for: owner),
+            conferenceID: "conference-dimy-2026"
+        )
+
+        XCTAssertFalse(decision.granted)
+        XCTAssertEqual(decision.issues.first?.code, .keyProofInvalid)
+    }
+
+    func testOrganizerAccessVerifierRejectsOwnerWithoutVault() async throws {
+        let vault = OrganizerAccessTestIdentityVault()
+        let owner = await vault.makeIdentity(displayName: "Organizer Owner")
+        let detached = Identity(owner.uuid, displayName: owner.displayName, identityVault: nil)
+        detached.publicSecureKey = owner.publicSecureKey
+
+        let decision = await ConferenceOrganizerAccessVerifier.evaluateFromIdentityProofs(
+            requester: detached,
+            ownerUUID: owner.uuid,
+            ownerIdentity: try IdentityLinkProtocolService.descriptor(for: owner),
+            conferenceID: "conference-dimy-2026"
+        )
+
+        XCTAssertFalse(decision.granted)
+        XCTAssertEqual(decision.issues.first?.code, .keyProofUnavailable)
+    }
+
+    func testOrganizerAccessVerifierGrantsStableOrganizerWithKeyProof() async throws {
+        let vault = OrganizerAccessTestIdentityVault()
+        let owner = await vault.makeIdentity(displayName: "Organizer Owner")
+        let stable = await vault.makeIdentity(displayName: "Stable Organizer")
+
+        let decision = await ConferenceOrganizerAccessVerifier.evaluateFromIdentityProofs(
+            requester: stable,
+            ownerUUID: owner.uuid,
+            ownerIdentity: try IdentityLinkProtocolService.descriptor(for: owner),
+            stableOrganizerUUID: stable.uuid,
+            stableOrganizerIdentity: try IdentityLinkProtocolService.descriptor(for: stable),
+            conferenceID: "conference-dimy-2026"
+        )
+
+        XCTAssertTrue(decision.granted)
+        XCTAssertEqual(decision.evidenceSource, .stableOrganizerIdentity)
+    }
+
+    func testOrganizerAccessVerifierRejectsStableOrganizerWithoutStoredKey() async throws {
+        let vault = OrganizerAccessTestIdentityVault()
+        let owner = await vault.makeIdentity(displayName: "Organizer Owner")
+        let stable = await vault.makeIdentity(displayName: "Stable Organizer")
+
+        let decision = await ConferenceOrganizerAccessVerifier.evaluateFromIdentityProofs(
+            requester: stable,
+            ownerUUID: owner.uuid,
+            ownerIdentity: try IdentityLinkProtocolService.descriptor(for: owner),
+            stableOrganizerUUID: stable.uuid,
+            conferenceID: "conference-dimy-2026"
+        )
+
+        XCTAssertFalse(decision.granted)
+        XCTAssertEqual(decision.issues.first?.code, .stableIdentityProofRequired)
     }
 
     func testOrganizerAccessVerifierRejectsConferenceMismatch() async throws {
