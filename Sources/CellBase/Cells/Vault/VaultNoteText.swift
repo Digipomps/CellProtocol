@@ -70,7 +70,7 @@ public enum VaultNoteText {
     public static func keys(title: String, path: String) -> [String] {
         let t = key(title)
         let p = normalizedPath(path)
-        return p.isEmpty ? [t] : [t, key("\(p)/\(title)")]
+        return p.isEmpty ? [t] : [t, key("\(p)/\(title.trimmingCharacters(in: .whitespaces))")]
     }
 
     /// Rewrites every `[[old…]]` that points at the renamed note to the new title,
@@ -121,19 +121,21 @@ public enum VaultNoteText {
     }
 
     /// First place `title` occurs as a whole phrase outside links, case-insensitive,
-    /// with up to 40 characters of context on each side. Nil when it does not occur.
+    /// with up to 40 characters of context on each side, whitespace runs (and blanked links)
+    /// collapsed to one space. Case-insensitive only, never diacritic-insensitive, so every
+    /// runtime gives the same answer. Nil when it does not occur.
     public static func mentionSnippet(of title: String, in text: String) -> String? {
         let needle = title.trimmingCharacters(in: .whitespaces)
         guard needle.count >= 3 else { return nil }
         let haystack = textOutsideLinks(text)
         var searchStart = haystack.startIndex
-        while let found = haystack.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: searchStart..<haystack.endIndex) {
+        while let found = haystack.range(of: needle, options: [.caseInsensitive], range: searchStart..<haystack.endIndex) {
             let beforeOK = found.lowerBound == haystack.startIndex || !isWordCharacter(haystack[haystack.index(before: found.lowerBound)])
             let afterOK = found.upperBound == haystack.endIndex || !isWordCharacter(haystack[found.upperBound])
             if beforeOK && afterOK {
                 let from = haystack.index(found.lowerBound, offsetBy: -40, limitedBy: haystack.startIndex) ?? haystack.startIndex
                 let to = haystack.index(found.upperBound, offsetBy: 40, limitedBy: haystack.endIndex) ?? haystack.endIndex
-                let core = haystack[from..<to].replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+                let core = haystack[from..<to].split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).joined(separator: " ")
                 return (from > haystack.startIndex ? "…" : "") + core + (to < haystack.endIndex ? "…" : "")
             }
             searchStart = found.upperBound
@@ -181,7 +183,7 @@ extension VaultNoteText {
         guard needle.count >= 3 else { return nil }
         let haystack = textOutsideLinks(text)
         var searchStart = haystack.startIndex
-        while let found = haystack.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: searchStart..<haystack.endIndex) {
+        while let found = haystack.range(of: needle, options: [.caseInsensitive], range: searchStart..<haystack.endIndex) {
             let beforeOK = found.lowerBound == haystack.startIndex || !isWordCharacterPublic(haystack[haystack.index(before: found.lowerBound)])
             let afterOK = found.upperBound == haystack.endIndex || !isWordCharacterPublic(haystack[found.upperBound])
             if beforeOK && afterOK {
