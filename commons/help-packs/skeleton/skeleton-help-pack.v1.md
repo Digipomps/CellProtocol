@@ -231,7 +231,7 @@ Use plain language:
 - `I have not seen the rendered surface, so I have not verified that it renders.`
 <!-- /part -->
 
-<!-- part:schema-and-limits sha256:283d3756db4aa4e613b6be9c82235aa95afeb5246479cbb4ec68b84d639a589e -->
+<!-- part:schema-and-limits sha256:f941e51fc9f8e716c4f2b5ac0667863777739c62300377079fee0ffdeae8eaeb -->
 ## Skjema og grenser
 
 Kilde: CellProtocol `commons/skills/cellconfiguration-skeleton-authoring/references/schema-and-limits.md`
@@ -493,12 +493,16 @@ Støtter:
 - `label`
 - `url`
 - `payload`
+- `downloadsResult`
 - `modifiers`
 
 Viktig:
 
 - knappen bruker runtime-oppførsel, ikke bare schema
 - ikke lov å anta avansert action-semantikk utover keypath/url/payload
+- `downloadsResult: true`: handlingen svarer `{download: {fileName, mimeType, base64}}`, og
+  web-rendereren lagrer filen som en nedlasting. Uten `download` i svaret viser knappen en feil.
+  CellApple lagrer ikke filen ennå.
 
 ##### `Grid`
 

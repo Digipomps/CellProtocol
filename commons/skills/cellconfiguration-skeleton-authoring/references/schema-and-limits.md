@@ -255,12 +255,16 @@ Støtter:
 - `label`
 - `url`
 - `payload`
+- `downloadsResult`
 - `modifiers`
 
 Viktig:
 
 - knappen bruker runtime-oppførsel, ikke bare schema
 - ikke lov å anta avansert action-semantikk utover keypath/url/payload
+- `downloadsResult: true`: handlingen svarer `{download: {fileName, mimeType, base64}}`, og
+  web-rendereren lagrer filen som en nedlasting. Uten `download` i svaret viser knappen en feil.
+  CellApple lagrer ikke filen ennå.
 
 ### `Grid`
 
