@@ -298,6 +298,17 @@ final class VaultNotebookTests: XCTestCase {
         XCTAssertEqual(again["updated"], .integer(2))
     }
 
+    func testImportOfAZippedObsidianVault() async throws {
+        let result = try await ok("vault.import", .object(["archiveBase64": .string(VaultNotebookFixtureTests.deflateZipBase64)]))
+        XCTAssertEqual(result["created"], .integer(4), "Habermas, Metode, Lang and Lagret; the png is reported")
+        let notes = try await state().notes
+        XCTAssertEqual(notes.first { $0.title == "Habermas" }?.path, "Lesing", "the zip's top folder is dropped")
+        let v18 = try await edges()
+        XCTAssertEqual(v18.count, 1)
+        let bad = try await call("vault.import", .object(["archiveBase64": .string("aGVp")]))
+        XCTAssertEqual(bad["status"], .string("error"))
+    }
+
     // MARK: pure text rules (fixtures for Python and Go)
 
     func testTextRules() {
