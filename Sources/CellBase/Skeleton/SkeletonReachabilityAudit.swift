@@ -403,7 +403,7 @@ public enum SkeletonReachabilityAudit {
         switch element {
         case .Button(let value): actions += valid([value.keypath])
         case .TextField(let value): actions += valid([value.targetKeypath])
-        case .TextArea(let value): actions += valid([value.targetKeypath, value.submitActionKeypath])
+        case .TextArea(let value): actions += valid([value.targetKeypath, value.submitActionKeypath, value.linkActionKeypath])
         case .Toggle(let value): actions += valid([value.keypath])
         case .Picker(let value): actions += valid([value.selectionActionKeypath])
         case .TimeInput(let value): actions += valid([value.confirmTargetKeypath])
