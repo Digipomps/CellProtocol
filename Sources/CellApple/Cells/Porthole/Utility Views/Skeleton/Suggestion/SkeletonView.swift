@@ -1959,9 +1959,10 @@ private struct CellActionButtonView: View {
         var response: ValueType?
         if actionScope != nil || actionHandler != nil {
             do {
-                _ = try await skeletonNativeSend(keypath: button.keypath, payload: button.payload,
+                let answer = try await skeletonNativeSend(keypath: button.keypath, payload: button.payload,
                     scope: actionScope, handler: actionHandler, viewModel: viewModel)
-                await finishExecution(succeeded: true, marksMutation: true)
+                let saved = button.downloadsResult == true ? await saveDownload(answer) : true
+                await finishExecution(succeeded: saved, marksMutation: true)
             } catch {
                 viewModel.alertTitle = "Skeleton action failed"
                 viewModel.alertMessage = error.localizedDescription
@@ -1985,7 +1986,25 @@ private struct CellActionButtonView: View {
             response = await button.execute(requester: requester)
         }
 
+        if button.downloadsResult == true, response != nil {
+            let saved = await saveDownload(response)
+            await finishExecution(succeeded: saved, marksMutation: true)
+            return
+        }
         await finishExecution(succeeded: response != nil, marksMutation: true)
+    }
+
+    /// PDD notathvelv WP8: `downloadsResult` lagrer filen svaret har. Uten fil sier knappen det.
+    private func saveDownload(_ answer: ValueType?) async -> Bool {
+        guard let file = SkeletonDownload.from(answer) else {
+            await MainActor.run {
+                viewModel.alertTitle = "Fant ingen fil å lagre"
+                viewModel.alertMessage = "Handlingen svarte uten en fil."
+                viewModel.showAlert = true
+            }
+            return false
+        }
+        return await SkeletonDownloadSaver.save(file)
     }
 
     private func finishExecution(succeeded: Bool, marksMutation: Bool) async {
@@ -4114,7 +4133,11 @@ private struct CellTextAreaView: View {
                         minHeight: minHeight(),
                         maxHeight: maxHeight(),
                         modifiers: skeletonTextArea.modifiers,
-                        controller: richMarkdownController
+                        controller: richMarkdownController,
+                        onLink: linkActionKeypathValue == nil ? nil : { body, label in
+                            let current = text
+                            Task { await sendLinkAction(body: body, label: label, value: current) }
+                        }
                     )
                     .frame(minHeight: minHeight(), maxHeight: maxHeight())
                 }
@@ -4201,6 +4224,51 @@ private struct CellTextAreaView: View {
                 }
             }
         )
+    }
+
+    private var linkActionKeypathValue: String? {
+        let keypath = skeletonTextArea.linkActionKeypath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return keypath.isEmpty ? nil : keypath
+    }
+
+    /// PDD notathvelv WP7: a click on a [[link]] sends linkActionKeypath with
+    /// {target, heading, alias, title}, the same payload the web renderer sends.
+    /// The text is saved first, so the cell opens the link from the saved note.
+    private func sendLinkAction(body: String, label: String, value: String) async {
+        guard let keypath = linkActionKeypathValue else { return }
+        await persistCurrentValue(value)
+        let link = SkeletonWikiLink(body: body)
+        var payload: Object = [:]
+        payload["target"] = .string(link.target)
+        payload["heading"] = .string(link.heading)
+        payload["alias"] = .string(link.alias)
+        payload["title"] = .string(label.isEmpty ? link.target : label)
+
+        if actionScope != nil || actionHandler != nil {
+            do {
+                _ = try await skeletonNativeSend(keypath: keypath, payload: .object(payload), scope: actionScope, handler: actionHandler, viewModel: viewModel)
+                viewModel.markLocalMutation()
+            } catch { viewModel.alertMessage = error.localizedDescription; viewModel.showAlert = true }
+            return
+        }
+        var linkButton = SkeletonButton(keypath: keypath, label: "Link", payload: .object(payload))
+        if keypath.hasPrefix("cell://"), let targetURL = URL(string: keypath) {
+            let (cellURL, child) = splitCellURLLocal(targetURL)
+            if let child {
+                linkButton.keypath = child
+                linkButton.url = cellURL.absoluteString
+            }
+        }
+        let requester = try? await requester()
+        let response = await linkButton.execute(requester: requester)
+        await MainActor.run {
+            if response == nil {
+                viewModel.alertTitle = "Lenken kunne ikke åpnes"
+                viewModel.alertMessage = "Cellen svarte ikke på klikket."
+                viewModel.showAlert = true
+            }
+            viewModel.markLocalMutation()
+        }
     }
 
     private func submitCurrentValue(_ value: String) async {
@@ -4542,6 +4610,38 @@ private final class RichMarkdownEditorController: ObservableObject {
     #endif
 }
 
+/// Lagrer en fil fra en `downloadsResult`-knapp: lagre-dialog på macOS, eksport-velger på iOS.
+enum SkeletonDownloadSaver {
+    @MainActor
+    static func save(_ file: SkeletonDownload) async -> Bool {
+        #if os(macOS)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = file.fileName
+        panel.canCreateDirectories = true
+        if let type = UTType(mimeType: file.mimeType) { panel.allowedContentTypes = [type] }
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        do {
+            try file.data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+        #elseif os(iOS)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(file.fileName)
+        do { try file.data.write(to: url, options: .atomic) } catch { return false }
+        guard let root = UIApplication.shared.connectedScenes
+            .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else { return false }
+        var top = root
+        while let presented = top.presentedViewController { top = presented }
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        top.present(picker, animated: true)
+        return true
+        #else
+        return false
+        #endif
+    }
+}
+
 #if os(macOS)
 private struct RichMarkdownTextEditor: NSViewRepresentable {
     @Binding var markdown: String
@@ -4549,6 +4649,7 @@ private struct RichMarkdownTextEditor: NSViewRepresentable {
     let maxHeight: CGFloat?
     let modifiers: SkeletonModifiers?
     @ObservedObject var controller: RichMarkdownEditorController
+    var onLink: ((String, String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -4635,6 +4736,33 @@ private struct RichMarkdownTextEditor: NSViewRepresentable {
             syncMarkdownFromTextView()
         }
 
+        /// Text typed next to a [[link]] must not become part of the link,
+        /// or it would be lost when the link is written back as [[body]].
+        func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+            var attributes = textView.typingAttributes
+            if attributes[RichMarkdownBridge.wikiLinkAttribute] != nil {
+                for key in [RichMarkdownBridge.wikiLinkAttribute, .link, .underlineStyle, .cursor] {
+                    attributes.removeValue(forKey: key)
+                }
+                attributes[.foregroundColor] = RichMarkdownBridge.textColor(from: parent.modifiers)
+                textView.typingAttributes = attributes
+            }
+            return true
+        }
+
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            guard let storage = textView.textStorage, charIndex < storage.length,
+                  let body = storage.attribute(RichMarkdownBridge.wikiLinkAttribute, at: charIndex, effectiveRange: nil) as? String else {
+                return false
+            }
+            var range = NSRange(location: 0, length: 0)
+            _ = storage.attribute(RichMarkdownBridge.wikiLinkAttribute, at: charIndex, longestEffectiveRange: &range, in: NSRange(location: 0, length: storage.length))
+            let label = storage.attributedSubstring(from: range).string
+            syncMarkdownFromTextView()
+            parent.onLink?(body, label)
+            return true
+        }
+
         func syncMarkdownFromTextView() {
             guard !isApplyingExternalUpdate,
                   let textView = parent.controller.textView else { return }
@@ -4647,8 +4775,10 @@ private struct RichMarkdownTextEditor: NSViewRepresentable {
     }
 }
 
-private enum RichMarkdownBridge {
+enum RichMarkdownBridge {
     static let codeAttribute = NSAttributedString.Key("RichMarkdownCode")
+    static let headingAttribute = NSAttributedString.Key("RichMarkdownHeading")
+    static let wikiLinkAttribute = NSAttributedString.Key("RichMarkdownWikiLink")
 
     static func attributedString(from markdown: String, baseFont: NSFont, textColor: NSColor) -> NSAttributedString {
         let normalized = markdown
@@ -4662,7 +4792,14 @@ private enum RichMarkdownBridge {
                 result.append(NSAttributedString(string: "\n", attributes: typingAttributes(baseFont: baseFont, textColor: textColor)))
             }
 
-            if rawLine.hasPrefix("- ") {
+            if let heading = headingLevel(of: rawLine) {
+                let content = String(rawLine.dropFirst(heading + 1))
+                let start = result.length
+                appendInlineMarkdown(content, to: result, baseFont: headingFont(level: heading, baseFont: baseFont), textColor: textColor)
+                if result.length > start {
+                    result.addAttribute(headingAttribute, value: heading, range: NSRange(location: start, length: result.length - start))
+                }
+            } else if rawLine.hasPrefix("- ") {
                 result.append(NSAttributedString(string: "• ", attributes: prefixAttributes(prefix: "• ", baseFont: baseFont, textColor: textColor)))
                 appendInlineMarkdown(String(rawLine.dropFirst(2)), to: result, baseFont: baseFont, textColor: textColor)
             } else if rawLine.hasPrefix("> ") {
@@ -4694,6 +4831,10 @@ private enum RichMarkdownBridge {
             } else if line.hasPrefix("▍ ") {
                 prefix = "> "
                 contentRange = NSRange(location: lineRange.location + 2, length: max(0, lineRange.length - 2))
+            } else if lineRange.length > 0,
+                      let level = attributedString.attribute(headingAttribute, at: lineRange.location, effectiveRange: nil) as? Int,
+                      (1...6).contains(level) {
+                prefix = String(repeating: "#", count: level) + " "
             }
 
             let lineMarkdown = inlineMarkdown(from: attributedString, range: contentRange)
@@ -4711,6 +4852,10 @@ private enum RichMarkdownBridge {
         attributedString.enumerateAttributes(in: range, options: []) { attributes, subrange, _ in
             let raw = attributedString.attributedSubstring(from: subrange).string
             guard raw.isEmpty == false else { return }
+            if let body = attributes[wikiLinkAttribute] as? String, body.isEmpty == false {
+                output.append("[[\(body)]]")
+                return
+            }
             let escaped = escapeMarkdown(raw)
 
             if attributes[codeAttribute] as? Bool == true {
@@ -4720,7 +4865,8 @@ private enum RichMarkdownBridge {
 
             let font = attributes[.font] as? NSFont
             let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []
-            let isBold = traits.contains(.boldFontMask)
+            // A heading is drawn bold; that is the heading, not **bold** text.
+            let isBold = traits.contains(.boldFontMask) && attributes[headingAttribute] == nil
             let isItalic = traits.contains(.italicFontMask)
 
             switch (isBold, isItalic) {
@@ -4748,6 +4894,28 @@ private enum RichMarkdownBridge {
         }
 
         while index < markdown.endIndex {
+            // \\ \` \* are literal characters (written by escapeMarkdown on save).
+            if markdown[index] == "\\" {
+                let next = markdown.index(after: index)
+                if next < markdown.endIndex, "\\`*".contains(markdown[next]) {
+                    buffer.append(markdown[next])
+                    index = markdown.index(after: next)
+                    continue
+                }
+            }
+
+            if markdown[index...].hasPrefix("[["),
+               let close = markdown[index...].dropFirst(2).range(of: "]]") {
+                let body = String(markdown[markdown.index(index, offsetBy: 2)..<close.lowerBound])
+                if body.trimmingCharacters(in: .whitespaces).isEmpty == false, body.contains("\n") == false {
+                    flushBuffer()
+                    let link = SkeletonWikiLink(body: body)
+                    output.append(NSAttributedString(string: link.label, attributes: wikiLinkAttributes(body: body, baseFont: baseFont, textColor: textColor)))
+                    index = close.upperBound
+                    continue
+                }
+            }
+
             if markdown[index...].hasPrefix("**"),
                let close = markdown[index...].dropFirst(2).range(of: "**") {
                 flushBuffer()
@@ -4841,6 +5009,36 @@ private enum RichMarkdownBridge {
             .backgroundColor: NSColor.controlBackgroundColor,
             codeAttribute: true
         ]
+    }
+
+    static func headingLevel(of line: String) -> Int? {
+        let hashes = line.prefix(while: { $0 == "#" }).count
+        guard (1...6).contains(hashes) else { return nil }
+        let rest = line.dropFirst(hashes)
+        guard rest.first == " " else { return nil }
+        return hashes
+    }
+
+    static func headingFont(level: Int, baseFont: NSFont) -> NSFont {
+        let scale: CGFloat
+        switch level {
+        case 1: scale = 1.6
+        case 2: scale = 1.35
+        case 3: scale = 1.15
+        default: scale = 1.0
+        }
+        return NSFont.systemFont(ofSize: (baseFont.pointSize * scale).rounded(), weight: .bold)
+    }
+
+    static func wikiLinkAttributes(body: String, baseFont: NSFont, textColor: NSColor) -> [NSAttributedString.Key: Any] {
+        var attributes = typingAttributes(baseFont: baseFont, textColor: NSColor.linkColor)
+        attributes[wikiLinkAttribute] = body
+        let encoded = body.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        if let url = URL(string: "haven-wikilink:" + encoded) {
+            attributes[.link] = url
+        }
+        attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        return attributes
     }
 
     static func prefixAttributes(prefix: String, baseFont: NSFont, textColor: NSColor) -> [NSAttributedString.Key: Any] {

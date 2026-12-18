@@ -231,7 +231,7 @@ Use plain language:
 - `I have not seen the rendered surface, so I have not verified that it renders.`
 <!-- /part -->
 
-<!-- part:schema-and-limits sha256:f941e51fc9f8e716c4f2b5ac0667863777739c62300377079fee0ffdeae8eaeb -->
+<!-- part:schema-and-limits sha256:db594d6d276d7278fc463f6a46296872c691208f9a4b605f094871f8f9936e58 -->
 ## Skjema og grenser
 
 Kilde: CellProtocol `commons/skills/cellconfiguration-skeleton-authoring/references/schema-and-limits.md`
@@ -384,8 +384,9 @@ Støtter:
 
 Med `richMarkdown` viser web-rendereren `#`-overskrifter formatert og `[[lenker]]` som lenker.
 `linkActionKeypath` gjør lenkene klikkbare: klikket sender `{target, heading, alias, title}`
-(`[[Mål#Overskrift|Alias]]`). Teksten lagres uendret som Markdown. CellApple viser foreløpig
-lenkene som tekst og sender ingen handling.
+(`[[Mål#Overskrift|Alias]]`). Teksten lagres uendret som Markdown. Web og CellApple på macOS
+viser overskrifter og lenker og sender samme handling. CellApple på iOS viser `richMarkdown`
+som ren tekst, så lenkene står der som `[[…]]` og er ikke klikkbare.
 
 Viktig:
 
@@ -502,7 +503,7 @@ Viktig:
 - ikke lov å anta avansert action-semantikk utover keypath/url/payload
 - `downloadsResult: true`: handlingen svarer `{download: {fileName, mimeType, base64}}`, og
   web-rendereren lagrer filen som en nedlasting. Uten `download` i svaret viser knappen en feil.
-  CellApple lagrer ikke filen ennå.
+  CellApple åpner et lagringsvindu (macOS) eller «Eksporter»-arket (iOS).
 
 ##### `Grid`
 

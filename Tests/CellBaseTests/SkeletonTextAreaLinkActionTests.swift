@@ -32,3 +32,39 @@ final class SkeletonButtonDownloadTests: XCTestCase {
         XCTAssertTrue(encoded.contains(#""downloadsResult":true"#), encoded)
     }
 }
+
+final class SkeletonDownloadTests: XCTestCase {
+    func testReadsNestedOrFlatFileAndRefusesAnswersWithoutOne() {
+        let zip = "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="
+        let nested = SkeletonDownload.from(.object(["status": .string("ok"), "download": .object([
+            "fileName": .string("hvelv.zip"), "mimeType": .string("application/zip"), "base64": .string(zip)])]))
+        XCTAssertEqual(nested?.fileName, "hvelv.zip")
+        XCTAssertEqual(nested?.mimeType, "application/zip")
+        XCTAssertEqual(nested?.data, Data(base64Encoded: zip))
+        let flat = SkeletonDownload.from(.object(["filename": .string("../../etc/a.md"), "base64": .string("aGVp")]))
+        XCTAssertEqual(flat?.fileName, "a.md")
+        XCTAssertEqual(flat?.mimeType, "application/octet-stream")
+        XCTAssertNil(SkeletonDownload.from(.object(["status": .string("ok")])))
+        XCTAssertNil(SkeletonDownload.from(.object(["base64": .string("ikke base64!")])))
+        XCTAssertNil(SkeletonDownload.from(.string("ok")))
+    }
+}
+
+final class SkeletonWikiLinkTests: XCTestCase {
+    func testPartsAndLabelMatchTheWebRenderer() {
+        let full = SkeletonWikiLink(body: "Kapittel 2 # Metode | se metode")
+        XCTAssertEqual(full.target, "Kapittel 2")
+        XCTAssertEqual(full.heading, "Metode")
+        XCTAssertEqual(full.alias, "se metode")
+        XCTAssertEqual(full.label, "se metode")
+
+        let heading = SkeletonWikiLink(body: "Kapittel 2#Metode")
+        XCTAssertEqual(heading.label, "Kapittel 2 › Metode")
+
+        let plain = SkeletonWikiLink(body: "wb:task/HD-1")
+        XCTAssertEqual(plain.target, "wb:task/HD-1")
+        XCTAssertEqual(plain.heading, "")
+        XCTAssertEqual(plain.alias, "")
+        XCTAssertEqual(plain.label, "wb:task/HD-1")
+    }
+}
