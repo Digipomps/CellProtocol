@@ -318,14 +318,28 @@ extension VaultCell {
         ]))
     }
 
-    /// `{files: [{path, content}]}`. A file with front-matter `id` updates that note;
+    /// `{files: [{path, content}]}` and/or `{archiveBase64: <zip>}` (stored or DEFLATE, e.g. a
+    /// zipped Obsidian vault). A file with front-matter `id` updates that note;
     /// otherwise a note with the same folder and title is updated; otherwise a new note.
     private func handleImport(value: ValueType) -> ValueType {
         storageLock.lock(); defer { storageLock.unlock() }
         let operation = "vault.import"
-        guard case .object(let payload) = value, case .list(let rawFiles)? = payload["files"] else {
-            return validationError(operation: operation, message: "Expected files",
-                                   fieldErrors: [VaultFieldError(field: "files", code: "missing", message: "Expected a list of {path, content}")])
+        guard case .object(let payload) = value else {
+            return validationError(operation: operation, message: "Expected files or archiveBase64",
+                                   fieldErrors: [VaultFieldError(field: "files", code: "missing", message: "Expected a list of {path, content} or a zip in archiveBase64")])
+        }
+        var rawFiles: [ValueType] = []
+        if case .list(let list)? = payload["files"] { rawFiles = list }
+        if let archive = VaultCellCodec.string(from: payload["archiveBase64"]) {
+            guard let data = Data(base64Encoded: archive), let files = VaultArchive.unzip(data) else {
+                return validationError(operation: operation, message: "The zip file could not be read",
+                                       fieldErrors: [VaultFieldError(field: "archiveBase64", code: "unreadable_archive", message: "Not a zip file Hvelv can read")])
+            }
+            rawFiles += files.map { .object(["path": .string($0.path), "content": .string($0.content)]) }
+        }
+        guard !rawFiles.isEmpty || payload["files"] != nil else {
+            return validationError(operation: operation, message: "Expected files or archiveBase64",
+                                   fieldErrors: [VaultFieldError(field: "files", code: "missing", message: "Expected a list of {path, content} or a zip in archiveBase64")])
         }
         let now = currentEpochMs()
         var created: [String] = [], updated: [String] = []
@@ -452,8 +466,9 @@ extension VaultCell {
                 "files": ExploreContract.listSchema(item: ExploreContract.objectSchema(properties: ["path": string]))])),
              "The vault (or one folder) as a zip of Markdown files laid out as Obsidian reads them."),
             ("vault.import", ExploreContract.objectSchema(properties: [
-                "files": ExploreContract.listSchema(item: ExploreContract.objectSchema(properties: ["path": string, "content": string], requiredKeys: ["path", "content"]))],
-                requiredKeys: ["files"]),
+                "files": ExploreContract.listSchema(item: ExploreContract.objectSchema(properties: ["path": string, "content": string], requiredKeys: ["path", "content"])),
+                "archiveBase64": string],
+                requiredKeys: []),
              envelope("vault.import", ExploreContract.objectSchema(properties: [
                 "created": ExploreContract.schema(type: "integer"), "updated": ExploreContract.schema(type: "integer"),
                 "createdIDs": ExploreContract.listSchema(item: string), "updatedIDs": ExploreContract.listSchema(item: string),
