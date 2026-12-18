@@ -33,6 +33,10 @@ final class VaultNotebookFixtureTests: XCTestCase {
         "[[åpent",
     ]
 
+    /// Written by Python `zipfile` with DEFLATE and data descriptors (as Finder and Obsidian do),
+    /// with one stored entry, a top folder, `.obsidian/`, `__MACOSX/`, a folder entry and a binary file.
+    static let deflateZipBase64 = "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"
+
     static let paths: [String?] = [nil, "", "/", "Kilder", "/Kilder//Bøker/", " Kilder / Bøker ", "a/./b/../c", "..", "Mappe/"]
 
     static let rewriteCases: [(text: String, oldKeys: [String], newTarget: String)] = [
@@ -137,6 +141,12 @@ final class VaultNotebookFixtureTests: XCTestCase {
             "safeFileName": .list(names),
             "export": .object(["notes": .list(notes), "files": .list(exported)]),
             "import": .list(imported),
+            "unzip": .object([
+                "base64": .string(deflateZipBase64),
+                "files": .list((VaultArchive.unzip(Data(base64Encoded: deflateZipBase64)!) ?? []).map {
+                    .object(["path": .string($0.path), "content": .string($0.content)])
+                })
+            ]),
             "zip": .object(["files": .list(zipFiles.map { .object(["path": .string($0.path), "content": .string($0.content)]) }),
                             "base64": .string(zip.base64EncodedString()),
                             "crc32OfFirst": .integer(Int(VaultArchive.crc32(Data(zipFiles[0].content.utf8))))]),
@@ -159,6 +169,19 @@ final class VaultNotebookFixtureTests: XCTestCase {
         // Compare parsed JSON as sorted-key canonical bytes; never ValueType equality.
         let storedCanonical = try Self.canonical(JSONDecoder().decode(ValueType.self, from: stored))
         XCTAssertEqual(String(decoding: storedCanonical, as: UTF8.self), String(decoding: built, as: UTF8.self))
+    }
+
+    func testDeflateZipFromOtherToolsIsRead() throws {
+        let files = try XCTUnwrap(VaultArchive.unzip(Data(base64Encoded: Self.deflateZipBase64)!))
+        XCTAssertEqual(files.map(\.path), ["Lesing/Habermas.md", "Metode.md", "Lang.md", "bilder/figur.png", "Lagret.md"])
+        XCTAssertEqual(files[1].content, "# Metode\nÆØÅ æøå")
+        XCTAssertTrue(files[0].content.hasSuffix(String(repeating: "Gjentatt tekst. ", count: 40)))
+        XCTAssertEqual(files[2].content.split(separator: " ").count, 900, "dynamic Huffman block decodes")
+        XCTAssertEqual(files[3].content, "", "binary entries come back empty")
+        XCTAssertEqual(files[4].content, "lagret uten komprimering")
+        // Our own stored zip reads back through the same path.
+        let own = [VaultArchive.File(path: "A.md", content: "a"), VaultArchive.File(path: "B/C.md", content: "c")]
+        XCTAssertEqual(VaultArchive.unzip(VaultArchive.zip(own)), own)
     }
 
     func testZipFixtureReadsBack() throws {

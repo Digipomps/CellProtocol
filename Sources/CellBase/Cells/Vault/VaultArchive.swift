@@ -213,6 +213,54 @@ public enum VaultArchive {
         return files
     }
 
+    /// Reads any ordinary zip (stored or DEFLATE, with or without data descriptors), as
+    /// Finder, Windows Explorer and Obsidian write them, through the central directory.
+    /// Folders, `__MACOSX/`, `.obsidian/`, `.trash/` and dot files are left out. When every
+    /// entry sits under one top folder (a zipped vault folder), that folder is dropped.
+    /// Entries that are not UTF-8 text come back with empty `content`; import reports them as not Markdown.
+    public static func unzip(_ data: Data) -> [File]? {
+        let bytes = [UInt8](data)
+        func u16(_ at: Int) -> Int { Int(bytes[at]) | Int(bytes[at + 1]) << 8 }
+        func u32(_ at: Int) -> Int { u16(at) | u16(at + 2) << 16 }
+        guard bytes.count >= 22 else { return nil }
+        var end = bytes.count - 22
+        let lowest = max(0, bytes.count - 22 - 65_535)
+        while end >= lowest, u32(end) != 0x06054b50 { end -= 1 }
+        guard end >= lowest else { return nil }
+        let entryCount = u16(end + 10)
+        var at = u32(end + 16)
+        var entries: [(name: String, body: Data)] = []
+        for _ in 0..<entryCount {
+            guard at + 46 <= bytes.count, u32(at) == 0x02014b50 else { return nil }
+            let method = u16(at + 10)
+            let compressedSize = u32(at + 20)
+            let nameLength = u16(at + 28), extraLength = u16(at + 30), commentLength = u16(at + 32)
+            let localOffset = u32(at + 42)
+            guard at + 46 + nameLength <= bytes.count,
+                  let name = String(bytes: bytes[(at + 46)..<(at + 46 + nameLength)], encoding: .utf8) else { return nil }
+            at += 46 + nameLength + extraLength + commentLength
+            guard localOffset + 30 <= bytes.count, u32(localOffset) == 0x04034b50 else { return nil }
+            let bodyStart = localOffset + 30 + u16(localOffset + 26) + u16(localOffset + 28)
+            guard bodyStart + compressedSize <= bytes.count else { return nil }
+            let raw = Data(bytes[bodyStart..<(bodyStart + compressedSize)])
+            let components = name.split(separator: "/").map(String.init)
+            if name.hasSuffix("/") || components.contains(where: { $0.hasPrefix(".") || $0 == "__MACOSX" }) { continue }
+            let body: Data
+            switch method {
+            case 0: body = raw
+            case 8: guard let inflated = try? VaultInflate.inflate(raw) else { return nil }; body = inflated
+            default: return nil
+            }
+            entries.append((name, body))
+        }
+        let tops = Set(entries.map { $0.name.split(separator: "/").first.map(String.init) ?? "" })
+        let dropTop = tops.count == 1 && entries.allSatisfy { $0.name.contains("/") }
+        return entries.map { entry in
+            let path = dropTop ? String(entry.name.drop(while: { $0 != "/" }).dropFirst()) : entry.name
+            return File(path: path, content: String(data: entry.body, encoding: .utf8) ?? "")
+        }
+    }
+
     static func crc32(_ data: Data) -> UInt32 {
         var crc: UInt32 = 0xFFFF_FFFF
         for byte in data {
