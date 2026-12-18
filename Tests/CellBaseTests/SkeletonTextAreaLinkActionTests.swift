@@ -20,3 +20,15 @@ final class SkeletonTextAreaLinkActionTests: XCTestCase {
         XCTAssertFalse(plainEncoded.contains("linkActionKeypath"))
     }
 }
+
+/// PDD notathvelv WP8: `downloadsResult` overlever Swift-dekoding og -koding.
+final class SkeletonButtonDownloadTests: XCTestCase {
+    func testDownloadsResultRoundTrips() throws {
+        let json = #"{"Button":{"keypath":"s.export","label":"Eksporter","downloadsResult":true}}"#
+        let element = try JSONDecoder().decode(SkeletonElement.self, from: Data(json.utf8))
+        guard case .Button(let button) = element else { return XCTFail("expected Button") }
+        XCTAssertEqual(button.downloadsResult, true)
+        let encoded = String(data: try JSONEncoder().encode(element), encoding: .utf8) ?? ""
+        XCTAssertTrue(encoded.contains(#""downloadsResult":true"#), encoded)
+    }
+}
