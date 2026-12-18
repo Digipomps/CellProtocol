@@ -413,6 +413,9 @@ public enum ConferenceOrganizerAccessVerifier {
         guard requester.identityVault != nil else { return .keyProofUnavailable }
         guard let nonce = try? SecureRandom.data(count: 64) else { return .keyProofUnavailable }
         let trustedIdentity = IdentityLinkProtocolService.identity(from: descriptor)
+        guard trustedIdentity.publicSecureKey?.compressedKey?.isEmpty == false else {
+            return .keyProofInvalid
+        }
         let challengeData: Data
         do {
             challengeData = try IdentitySigningChallenge.signingData(
@@ -428,6 +431,9 @@ public enum ConferenceOrganizerAccessVerifier {
             return .keyProofInvalid
         }
         guard let signature = try? await requester.sign(data: challengeData) else {
+            return .keyProofInvalid
+        }
+        guard (try? IdentitySigningChallenge.validateSigningData(challengeData, for: trustedIdentity)) != nil else {
             return .keyProofInvalid
         }
         guard IdentityPublicKeySignatureVerifier.verify(
