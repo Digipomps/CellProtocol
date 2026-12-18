@@ -2341,6 +2341,8 @@ public struct SkeletonTextArea: Codable, Identifiable {
     public var submitOnEnter: Bool?
     public var submitActionKeypath: String?
     public var editorMode: SkeletonTextAreaEditorMode?
+    /// Med `editorMode: richMarkdown`: et klikk på `[[lenke]]` sender `{target, heading, alias, title}` hit.
+    public var linkActionKeypath: String?
     public var modifiers: SkeletonModifiers?
 
     public enum CodingKeys: CodingKey {
@@ -2356,6 +2358,7 @@ public struct SkeletonTextArea: Codable, Identifiable {
         case submitOnEnter
         case submitActionKeypath
         case editorMode
+        case linkActionKeypath
         case modifiers
     }
     enum ElementKey: CodingKey { case TextArea }
@@ -2373,7 +2376,8 @@ public struct SkeletonTextArea: Codable, Identifiable {
         modifiers: SkeletonModifiers? = nil,
         placeholderKeypath: String? = nil,
         secure: Bool? = nil,
-        secureKeypath: String? = nil
+        secureKeypath: String? = nil,
+        linkActionKeypath: String? = nil
     ) {
         self.text = text
         self.sourceKeypath = sourceKeypath
@@ -2387,6 +2391,7 @@ public struct SkeletonTextArea: Codable, Identifiable {
         self.submitOnEnter = submitOnEnter
         self.submitActionKeypath = submitActionKeypath
         self.editorMode = editorMode
+        self.linkActionKeypath = linkActionKeypath
         self.modifiers = modifiers
     }
 
@@ -2404,6 +2409,7 @@ public struct SkeletonTextArea: Codable, Identifiable {
         self.submitOnEnter = try container.decodeIfPresent(Bool.self, forKey: .submitOnEnter)
         self.submitActionKeypath = try container.decodeIfPresent(String.self, forKey: .submitActionKeypath)
         self.editorMode = try container.decodeIfPresent(SkeletonTextAreaEditorMode.self, forKey: .editorMode)
+        self.linkActionKeypath = try container.decodeIfPresent(String.self, forKey: .linkActionKeypath)
         self.modifiers = try container.decodeIfPresent(SkeletonModifiers.self, forKey: .modifiers)
     }
 
@@ -2422,6 +2428,7 @@ public struct SkeletonTextArea: Codable, Identifiable {
         try elementContainer.encodeIfPresent(self.submitOnEnter, forKey: .submitOnEnter)
         try elementContainer.encodeIfPresent(self.submitActionKeypath, forKey: .submitActionKeypath)
         try elementContainer.encodeIfPresent(self.editorMode, forKey: .editorMode)
+        try elementContainer.encodeIfPresent(self.linkActionKeypath, forKey: .linkActionKeypath)
         try elementContainer.encodeIfPresent(self.modifiers, forKey: .modifiers)
     }
 

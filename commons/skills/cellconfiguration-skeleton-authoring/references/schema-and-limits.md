@@ -136,12 +136,18 @@ Støtter:
 - `placeholderKeypath`
 - `secure`
 - `secureKeypath`
+- `linkActionKeypath`
 - `modifiers`
 
 `editorMode` støtter:
 
 - `plain`
 - `richMarkdown`
+
+Med `richMarkdown` viser web-rendereren `#`-overskrifter formatert og `[[lenker]]` som lenker.
+`linkActionKeypath` gjør lenkene klikkbare: klikket sender `{target, heading, alias, title}`
+(`[[Mål#Overskrift|Alias]]`). Teksten lagres uendret som Markdown. CellApple viser foreløpig
+lenkene som tekst og sender ingen handling.
 
 Viktig:
 
