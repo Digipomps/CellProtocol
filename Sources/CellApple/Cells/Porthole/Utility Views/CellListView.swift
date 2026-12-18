@@ -32,6 +32,8 @@ struct CellListView: View {
     @State private var selectedIndices = Set<Int>()
     @State private var listRequesterID: String?
     @State private var treeExpansion = SkeletonListTreeExpansion()
+    @State private var lastTailID: String?
+    @Environment(\.skeletonEnclosingVerticalScrollProxy) private var enclosingScrollProxy
     @Environment(\.skeletonRenderData) private var renderData
     @Environment(\.skeletonNativeActionScope) private var actionScope
     @Environment(\.skeletonNativeActionHandler) private var actionHandler
@@ -244,6 +246,23 @@ struct CellListView: View {
                 // Nested lists size to their content inside the enclosing row.
                 // A second vertical ScrollView has no intrinsic content height.
                 listContent(inline: true)
+            } else if skeletonList.followTail == true, let enclosingScrollProxy {
+                // Chatlogg inne i en vertikal Skeleton ScrollView: ingen ny ScrollView
+                // uten egen høyde; den ytre rulles til nyeste rad (som web).
+                listContent(inline: true)
+                    .onChange(of: identifiedRows.last?.id) { newID in
+                        followTail(to: newID, proxy: enclosingScrollProxy)
+                    }
+            } else if skeletonList.followTail == true {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        listContent(inline: false)
+                    }
+                    .scrollIndicators(.visible)
+                    .onChange(of: identifiedRows.last?.id) { newID in
+                        followTail(to: newID, proxy: proxy)
+                    }
+                }
             } else {
                 ScrollView(.vertical) {
                     listContent(inline: false)
@@ -296,7 +315,17 @@ struct CellListView: View {
     private var listRows: some View {
         ForEach(identifiedRows) { identified in
             rowView(for: identified.row, index: identified.index, tree: identified.tree)
+                .id(identified.id)
         }
+    }
+
+    private func followTail(to newID: String?, proxy: ScrollViewProxy) {
+        if let target = SkeletonListFollowTail.scrollTarget(
+            followTail: skeletonList.followTail, oldLastID: lastTailID, newLastID: newID
+        ) {
+            proxy.scrollTo(target, anchor: .bottom)
+        }
+        lastTailID = newID
     }
 
     private func refreshTaskID() -> String {

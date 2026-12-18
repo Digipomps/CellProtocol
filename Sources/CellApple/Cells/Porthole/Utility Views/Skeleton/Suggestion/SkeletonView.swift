@@ -1015,10 +1015,13 @@ public struct SkeletonView: View {
                 )
             } else {
                 scrollContent = AnyView(
-                    ScrollView(.vertical) {
-                        VStack {
-                            children(restElements, modifiers: modifiers, indices: editorIndices(withoutNavigationBar: sc.elements))
-                        }.background(SkeletonScrollState())
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            VStack {
+                                children(restElements, modifiers: modifiers, indices: editorIndices(withoutNavigationBar: sc.elements))
+                            }.background(SkeletonScrollState())
+                        }
+                        .environment(\.skeletonEnclosingVerticalScrollProxy, proxy)
                     }
                     .applySkeletonKeyboardDismissBehavior()
                     .applySkeletonModifiers(sc.modifiers, userInfoValue: userInfoValue)
@@ -4016,6 +4019,7 @@ private struct CellTextAreaView: View {
     @State private var text: String = ""
     @State private var persistTask: Task<Void, Never>?
     @State private var lastLocalEditAt: Date?
+    @State private var lastPersisted: String?
     @StateObject private var richMarkdownController = RichMarkdownEditorController()
     @Environment(\.skeletonNativeActionScope) private var actionScope
     @Environment(\.skeletonNativeActionHandler) private var actionHandler
@@ -4071,6 +4075,9 @@ private struct CellTextAreaView: View {
         .onAppear { if componentState?.focusedField == fieldKey { isFocused = true } }
         .frame(maxWidth: .infinity, alignment: .center)
         .task(id: refreshTaskID()) { await loadInitial() }
+        .onChange(of: viewModel.localMutationVersion) { _ in
+            Task { await readBackIfClean() }
+        }
         .applySkeletonModifiers(skeletonTextArea.modifiers, focusVisible: isFocused)
     }
 
@@ -4226,6 +4233,8 @@ private struct CellTextAreaView: View {
         await MainActor.run {
             if skeletonTextArea.submitOnEnter == true {
                 text = ""
+                lastPersisted = ""
+                componentState?.drafts[fieldKey] = nil
             }
             viewModel.markLocalMutation()
         }
@@ -4261,8 +4270,33 @@ private struct CellTextAreaView: View {
             return
         }
         await MainActor.run {
+            lastPersisted = value
             viewModel.markLocalMutation()
         }
+    }
+
+    /// Etter en handling (f.eks. Send) leses cellens verdi tilbake, men bare når
+    /// feltet ikke har ulagret tekst (`SkeletonTextAreaReadBack`). Utløses av
+    /// `localMutationVersion`, ikke av en tidtaker.
+    private func readBackIfClean() async {
+        guard !isSecureInput, actionScope == nil, actionHandler == nil,
+              renderData?.resolve(skeletonTextArea.sourceKeypath) == nil,
+              let keypath = skeletonTextArea.sourceKeypath,
+              let resolver = CellBase.defaultCellResolver,
+              let requester = await viewModel.executionRequesterIdentity() else { return }
+        let local = text
+        let (fullURL, url) = generateFullURL(for: skeletonTextArea.targetKeypath ?? skeletonTextArea.sourceKeypath)
+        guard let meddleCell = try? await resolver.cellAtEndpoint(endpoint: url.absoluteString, requester: requester) as? Meddle,
+              let value = try? await meddleCell.get(keypath: keypath, requester: requester) else { return }
+        let remote = skeletonEditableStringValue(value)
+        await MainActor.run {
+            guard SkeletonTextAreaReadBack.shouldAdopt(remote: remote, local: local, lastPersisted: lastPersisted),
+                  text == local, let remote else { return }
+            text = remote
+            lastPersisted = remote
+            componentState?.drafts[fieldKey] = nil
+        }
+        await setCache(url: fullURL, requester: requester, valueType: .string(remote ?? ""))
     }
 
     private func loadInitial() async {
