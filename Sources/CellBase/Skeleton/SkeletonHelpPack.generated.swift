@@ -25,7 +25,7 @@ public enum SkeletonHelpPack {
     public static let sources: [Source] = [
         .init(id: "haven-grunnmur", repo: "CellProtocol", path: "commons/help-packs/skeleton/haven-grunnmur.md", sha256: "b3927d3e6a49b5301acf1c88cd28e5720cf2760e4c3ec6575714893e5632ed3e"),
         .init(id: "skill", repo: "CellProtocol", path: "commons/skills/cellconfiguration-skeleton-authoring/SKILL.md", sha256: "d963dd682c311da2dfeb67aeff119938b0ec49ae3e76238db7b3e3e787ce6a71"),
-        .init(id: "schema-and-limits", repo: "CellProtocol", path: "commons/skills/cellconfiguration-skeleton-authoring/references/schema-and-limits.md", sha256: "f941e51fc9f8e716c4f2b5ac0667863777739c62300377079fee0ffdeae8eaeb"),
+        .init(id: "schema-and-limits", repo: "CellProtocol", path: "commons/skills/cellconfiguration-skeleton-authoring/references/schema-and-limits.md", sha256: "db594d6d276d7278fc463f6a46296872c691208f9a4b605f094871f8f9936e58"),
         .init(id: "examples", repo: "CellProtocol", path: "commons/skills/cellconfiguration-skeleton-authoring/references/examples.md", sha256: "5a03b1c5ab19fe3c528093314e2193fe3536db731bb079e82dbd73e21dee7d59"),
         .init(id: "skeleton-spec", repo: "CellProtocol", path: "Docs/SkeletonSpec/SKELETON-SPEC.md", sha256: "31cd7af06cbf9e62d70292987e286a5e7ef3b9a7969e231aa071b873a2fe4ae0"),
         .init(id: "book-12", repo: "CellProtocolDocuments", path: "Book/12_Skeleton_Spec.md", sha256: "b6de7c241625e6fc108e65dade6cebb894de16b1d219ac851a73d34b99a357d4"),
@@ -268,7 +268,7 @@ Use plain language:
 - `I have not seen the rendered surface, so I have not verified that it renders.`
 <!-- /part -->
 
-<!-- part:schema-and-limits sha256:f941e51fc9f8e716c4f2b5ac0667863777739c62300377079fee0ffdeae8eaeb -->
+<!-- part:schema-and-limits sha256:db594d6d276d7278fc463f6a46296872c691208f9a4b605f094871f8f9936e58 -->
 ## Skjema og grenser
 
 Kilde: CellProtocol `commons/skills/cellconfiguration-skeleton-authoring/references/schema-and-limits.md`
@@ -421,8 +421,9 @@ Støtter:
 
 Med `richMarkdown` viser web-rendereren `#`-overskrifter formatert og `[[lenker]]` som lenker.
 `linkActionKeypath` gjør lenkene klikkbare: klikket sender `{target, heading, alias, title}`
-(`[[Mål#Overskrift|Alias]]`). Teksten lagres uendret som Markdown. CellApple viser foreløpig
-lenkene som tekst og sender ingen handling.
+(`[[Mål#Overskrift|Alias]]`). Teksten lagres uendret som Markdown. Web og CellApple på macOS
+viser overskrifter og lenker og sender samme handling. CellApple på iOS viser `richMarkdown`
+som ren tekst, så lenkene står der som `[[…]]` og er ikke klikkbare.
 
 Viktig:
 
@@ -539,7 +540,7 @@ Viktig:
 - ikke lov å anta avansert action-semantikk utover keypath/url/payload
 - `downloadsResult: true`: handlingen svarer `{download: {fileName, mimeType, base64}}`, og
   web-rendereren lagrer filen som en nedlasting. Uten `download` i svaret viser knappen en feil.
-  CellApple lagrer ikke filen ennå.
+  CellApple åpner et lagringsvindu (macOS) eller «Eksporter»-arket (iOS).
 
 ##### `Grid`
 

@@ -146,8 +146,9 @@ Støtter:
 
 Med `richMarkdown` viser web-rendereren `#`-overskrifter formatert og `[[lenker]]` som lenker.
 `linkActionKeypath` gjør lenkene klikkbare: klikket sender `{target, heading, alias, title}`
-(`[[Mål#Overskrift|Alias]]`). Teksten lagres uendret som Markdown. CellApple viser foreløpig
-lenkene som tekst og sender ingen handling.
+(`[[Mål#Overskrift|Alias]]`). Teksten lagres uendret som Markdown. Web og CellApple på macOS
+viser overskrifter og lenker og sender samme handling. CellApple på iOS viser `richMarkdown`
+som ren tekst, så lenkene står der som `[[…]]` og er ikke klikkbare.
 
 Viktig:
 
@@ -264,7 +265,7 @@ Viktig:
 - ikke lov å anta avansert action-semantikk utover keypath/url/payload
 - `downloadsResult: true`: handlingen svarer `{download: {fileName, mimeType, base64}}`, og
   web-rendereren lagrer filen som en nedlasting. Uten `download` i svaret viser knappen en feil.
-  CellApple lagrer ikke filen ennå.
+  CellApple åpner et lagringsvindu (macOS) eller «Eksporter»-arket (iOS).
 
 ### `Grid`
 
