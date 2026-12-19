@@ -1,0 +1,710 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.3-utkast",
+  "section": "Tekstformat på Text (14)",
+  "description": "format plain/markdown og den normative markdown-tolkningen: blokker og løpetekst.",
+  "cases": [
+    {
+      "name": "format-standard-plain",
+      "kind": "decode",
+      "skeleton": {
+        "Text": {
+          "text": "Hei"
+        }
+      },
+      "expect": {
+        "element": "Text",
+        "fields": {
+          "format": "plain"
+        }
+      }
+    },
+    {
+      "name": "format-markdown",
+      "kind": "decode",
+      "skeleton": {
+        "Text": {
+          "keypath": "message.body",
+          "format": "markdown"
+        }
+      },
+      "expect": {
+        "element": "Text",
+        "fields": {
+          "format": "markdown"
+        }
+      }
+    },
+    {
+      "name": "format-ukjent-gir-plain",
+      "kind": "decode",
+      "skeleton": {
+        "Text": {
+          "text": "Hei",
+          "format": "html"
+        }
+      },
+      "expect": {
+        "element": "Text",
+        "fields": {
+          "format": "plain"
+        }
+      }
+    },
+    {
+      "name": "format-feil-type-gir-plain",
+      "kind": "decode",
+      "skeleton": {
+        "Text": {
+          "text": "Hei",
+          "format": 2
+        }
+      },
+      "expect": {
+        "element": "Text",
+        "fields": {
+          "format": "plain"
+        }
+      }
+    },
+    {
+      "name": "avsnitt-med-hardt-linjeskift",
+      "kind": "textFormat",
+      "text": "Første linje\nandre linje",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Første linje\nandre linje"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "crlf-normaliseres",
+      "kind": "textFormat",
+      "text": "Linje én\r\nlinje to\rlinje tre",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Linje én\nlinje to\nlinje tre"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "tomme-linjer-skiller-avsnitt",
+      "kind": "textFormat",
+      "text": "Ett\n\n\nTo",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Ett"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "To"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "overskrifter-1-til-3",
+      "kind": "textFormat",
+      "text": "# En\n## To\n### Tre\n#### Fire er tekst",
+      "expect": {
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "inlines": [
+              {
+                "text": "En"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "level": 2,
+            "inlines": [
+              {
+                "text": "To"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "level": 3,
+            "inlines": [
+              {
+                "text": "Tre"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "#### Fire er tekst"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "overskrift-krever-mellomrom",
+      "kind": "textFormat",
+      "text": "#Ikke overskrift",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "#Ikke overskrift"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "punktliste",
+      "kind": "textFormat",
+      "text": "- en\n* to\n- tre",
+      "expect": {
+        "blocks": [
+          {
+            "type": "bulletList",
+            "items": [
+              [
+                {
+                  "text": "en"
+                }
+              ],
+              [
+                {
+                  "text": "to"
+                }
+              ],
+              [
+                {
+                  "text": "tre"
+                }
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "punktliste-med-innrykk-flates-ut",
+      "kind": "textFormat",
+      "text": "- topp\n  - under",
+      "expect": {
+        "blocks": [
+          {
+            "type": "bulletList",
+            "items": [
+              [
+                {
+                  "text": "topp"
+                }
+              ],
+              [
+                {
+                  "text": "under"
+                }
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nummerert-liste-start",
+      "kind": "textFormat",
+      "text": "3. tre\n7) sju blir fire\n1. fem",
+      "expect": {
+        "blocks": [
+          {
+            "type": "orderedList",
+            "start": 3,
+            "items": [
+              [
+                {
+                  "text": "tre"
+                }
+              ],
+              [
+                {
+                  "text": "sju blir fire"
+                }
+              ],
+              [
+                {
+                  "text": "fem"
+                }
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "liste-avslutter-avsnitt",
+      "kind": "textFormat",
+      "text": "Innledning\n- punkt",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Innledning"
+              }
+            ]
+          },
+          {
+            "type": "bulletList",
+            "items": [
+              [
+                {
+                  "text": "punkt"
+                }
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "sitat-samles",
+      "kind": "textFormat",
+      "text": "> første\n>andre\n\nEtter",
+      "expect": {
+        "blocks": [
+          {
+            "type": "quote",
+            "inlines": [
+              {
+                "text": "første\nandre"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Etter"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "kodeblokk-med-spraak",
+      "kind": "textFormat",
+      "text": "```swift\nlet x = **1**\n\n# ikke overskrift\n```\nEtter",
+      "expect": {
+        "blocks": [
+          {
+            "type": "code",
+            "language": "swift",
+            "text": "let x = **1**\n\n# ikke overskrift"
+          },
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Etter"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "kodeblokk-uten-lukking",
+      "kind": "textFormat",
+      "text": "```\nalt resten\n- er kode",
+      "expect": {
+        "blocks": [
+          {
+            "type": "code",
+            "language": null,
+            "text": "alt resten\n- er kode"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tabell",
+      "kind": "textFormat",
+      "text": "| Navn | Antall |\n|:---|---:|\n| Epler | 3 |\n| Pærer |\n| A | B | C |\nEtter",
+      "expect": {
+        "blocks": [
+          {
+            "type": "table",
+            "header": [
+              [
+                {
+                  "text": "Navn"
+                }
+              ],
+              [
+                {
+                  "text": "Antall"
+                }
+              ]
+            ],
+            "rows": [
+              [
+                [
+                  {
+                    "text": "Epler"
+                  }
+                ],
+                [
+                  {
+                    "text": "3"
+                  }
+                ]
+              ],
+              [
+                [
+                  {
+                    "text": "Pærer"
+                  }
+                ],
+                []
+              ],
+              [
+                [
+                  {
+                    "text": "A"
+                  }
+                ],
+                [
+                  {
+                    "text": "B"
+                  }
+                ]
+              ]
+            ]
+          },
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Etter"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "tabell-krever-skillelinje",
+      "kind": "textFormat",
+      "text": "| ikke | tabell |\n| a | b |",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "| ikke | tabell |\n| a | b |"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "fet-kursiv-kode",
+      "kind": "textFormat",
+      "text": "Dette er **fet**, *kursiv*, _også kursiv_ og `kode *ikke kursiv*`.",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Dette er "
+              },
+              {
+                "text": "fet",
+                "strong": true
+              },
+              {
+                "text": ", "
+              },
+              {
+                "text": "kursiv",
+                "emphasis": true
+              },
+              {
+                "text": ", "
+              },
+              {
+                "text": "også kursiv",
+                "emphasis": true
+              },
+              {
+                "text": " og "
+              },
+              {
+                "text": "kode *ikke kursiv*",
+                "code": true
+              },
+              {
+                "text": "."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nestet-fet-og-kursiv",
+      "kind": "textFormat",
+      "text": "**fet og *kursiv***",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "fet og ",
+                "strong": true
+              },
+              {
+                "text": "kursiv",
+                "strong": true,
+                "emphasis": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "tre-stjerner",
+      "kind": "textFormat",
+      "text": "***begge***",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "begge",
+                "strong": true,
+                "emphasis": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "mellomrom-hindrer-utheving",
+      "kind": "textFormat",
+      "text": "2 * 3 * 4 og a ** b ** c",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "2 * 3 * 4 og a ** b ** c"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "understrek-inne-i-ord",
+      "kind": "textFormat",
+      "text": "snake_case_navn og _kursiv_",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "snake_case_navn og "
+              },
+              {
+                "text": "kursiv",
+                "emphasis": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ulukket-er-tekst",
+      "kind": "textFormat",
+      "text": "**ulukket og `ulukket og _ulukket",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "**ulukket og `ulukket og _ulukket"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "escape",
+      "kind": "textFormat",
+      "text": "\\*ikke kursiv\\* og \\# og \\`",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "*ikke kursiv* og # og `"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "lenke-https",
+      "kind": "textFormat",
+      "text": "Se [HAVEN **docs**](https://example.org/docs?a=1) nå.",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Se "
+              },
+              {
+                "text": "HAVEN ",
+                "href": "https://example.org/docs?a=1"
+              },
+              {
+                "text": "docs",
+                "strong": true,
+                "href": "https://example.org/docs?a=1"
+              },
+              {
+                "text": " nå."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "lenke-mailto",
+      "kind": "textFormat",
+      "text": "[Skriv](mailto:post@example.org)",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "Skriv",
+                "href": "mailto:post@example.org"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "lenke-ikke-tillatt-skjema",
+      "kind": "textFormat",
+      "text": "[klikk](javascript:void) og [fil](file:///etc/passwd)",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "klikk og fil"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "lenke-med-mellomrom-er-tekst",
+      "kind": "textFormat",
+      "text": "[a](https://x.no med mellomrom)",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "[a](https://x.no med mellomrom)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "html-tolkes-ikke",
+      "kind": "textFormat",
+      "text": "<b>fet</b> <script>x</script>",
+      "expect": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "inlines": [
+              {
+                "text": "<b>fet</b> <script>x</script>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "tom-tekst",
+      "kind": "textFormat",
+      "text": "",
+      "expect": {
+        "blocks": []
+      }
+    }
+  ]
+}

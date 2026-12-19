@@ -1088,6 +1088,11 @@ public struct SkeletonView: View {
                 CellAudioView(skeletonAudio: audio, userInfoValue: userInfoValue)
                     .applySkeletonModifiers(audio.modifiers, userInfoValue: userInfoValue)
             )
+        case .Video(let video):
+            return AnyView(
+                SkeletonNativeVideoView(video: video, data: dataContext)
+                    .applySkeletonModifiers(video.modifiers, userInfoValue: userInfoValue)
+            )
         case .AudioQueue(let queue):
             // H/I: the surface's queue player bar. Modifiers go on the visible
             // bar inside the view, so a hidden bar leaves no padding behind.
@@ -1784,6 +1789,10 @@ private struct CellTextView: View {
     }
 
     private func renderText(_ content: String) -> AnyView {
+        // skeleton-spec/1.3, avsnitt 14: med format markdown gjelder spec-tolkningen.
+        if skeletonText.effectiveFormat == .markdown {
+            return AnyView(SkeletonMarkdownView(blocks: SkeletonMarkdown.parse(content)))
+        }
         let modifiers = textModifiers
         if modifiers.lineHeightMultiple != nil || modifiers.numericVariant == .proportional || modifiers.fontFamilies?.isEmpty == false {
             return AnyView(SkeletonNativeText(string: content, modifiers: modifiers))
@@ -2728,6 +2737,9 @@ private struct CellVisualizationView: View {
                 } else {
                     visualizationFallback(message: "Radaren har ingen data ennå. Start skanneren.")
                 }
+            case "progress":
+                // skeleton-spec/1.3, avsnitt 16. Med keypath er kilden ikke lastet før den er hentet.
+                SkeletonNativeProgressView(state: SkeletonProgress.state(progressSource))
             case "calendar":
                 let calendarSpec = visualizationCalendarSpec(from: currentSpec)
                 if calendarSpec.occurrences.isEmpty {
@@ -2755,6 +2767,11 @@ private struct CellVisualizationView: View {
                 await refresh()
             }
         }
+    }
+
+    private var progressSource: ValueType? {
+        guard let keypath = skeletonVisualization.keypath, keypath.isEmpty == false else { return skeletonVisualization.spec }
+        return renderData?.resolve(keypath) ?? resolvedSpec
     }
 
     private func refreshTaskID() -> String {

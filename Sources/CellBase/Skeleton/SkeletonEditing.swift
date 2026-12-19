@@ -173,6 +173,7 @@ public enum SkeletonEditing {
         case .Visualization: return "visualization"
         case .Audio: return "audio"
         case .AudioQueue: return "audioqueue"
+        case .Video: return "video"
         case .Unsupported: return "unsupported"
         }
     }

@@ -1,0 +1,462 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.3-utkast",
+  "section": "Visualization progress (16)",
+  "description": "Framdrift og status fra cellen. Ikke lastet er aldri 0 %, og 100 % er ikke det samme som nådd.",
+  "cases": [
+    {
+      "name": "ikke-lastet-er-aldri-null-prosent",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "expect": {
+        "state": "notLoaded"
+      }
+    },
+    {
+      "name": "tall-er-andel",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": 0.4,
+      "expect": {
+        "state": "ready",
+        "fraction": 0.4,
+        "percent": 40,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "objekt-med-status",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "value": 0.25,
+        "status": "inProgress",
+        "label": "Finne sted for møtet",
+        "statusText": "Venter på svar fra to steder"
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 0.25,
+        "percent": 25,
+        "status": "inProgress",
+        "label": "Finne sted for møtet",
+        "statusText": "Venter på svar fra to steder",
+        "steps": [],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "naadd-kommer-fra-cellen",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "value": 0.5,
+        "status": "reached",
+        "label": "Mål"
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 0.5,
+        "percent": 50,
+        "status": "reached",
+        "label": "Mål",
+        "statusText": null,
+        "steps": [],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "hundre-prosent-er-ikke-naadd",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "value": 1
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 1,
+        "percent": 100,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "klemmes-til-null-og-en",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "value": 1.7
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 1,
+        "percent": 100,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [],
+        "diagnostics": [
+          "valueClamped"
+        ]
+      }
+    },
+    {
+      "name": "negativ-klemmes",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "value": -0.2
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 0,
+        "percent": 0,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [],
+        "diagnostics": [
+          "valueClamped"
+        ]
+      }
+    },
+    {
+      "name": "ugyldig-verdi-ignoreres",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "value": "40%",
+        "status": "blocked"
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": null,
+        "percent": null,
+        "status": "blocked",
+        "label": null,
+        "statusText": null,
+        "steps": [],
+        "diagnostics": [
+          "invalidValue"
+        ]
+      }
+    },
+    {
+      "name": "andel-fra-trinn",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "steps": [
+          {
+            "label": "Spørre",
+            "state": "done"
+          },
+          {
+            "label": "Vente",
+            "state": "active"
+          },
+          {
+            "label": "Bekrefte"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 0.3333333333333333,
+        "percent": 33,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [
+          {
+            "label": "Spørre",
+            "state": "done"
+          },
+          {
+            "label": "Vente",
+            "state": "active"
+          },
+          {
+            "label": "Bekrefte",
+            "state": "pending"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "verdi-vinner-over-trinn",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "value": 0.9,
+        "steps": [
+          {
+            "label": "a",
+            "state": "done"
+          },
+          {
+            "label": "b"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 0.9,
+        "percent": 90,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [
+          {
+            "label": "a",
+            "state": "done"
+          },
+          {
+            "label": "b",
+            "state": "pending"
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "ugyldige-trinn-droppes",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "steps": [
+          {
+            "label": "ok",
+            "state": "waiting"
+          },
+          "tekst",
+          {
+            "state": "done"
+          },
+          {
+            "label": "rar",
+            "state": "ferdig"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 0,
+        "percent": 0,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [
+          {
+            "label": "ok",
+            "state": "waiting"
+          },
+          {
+            "label": "rar",
+            "state": "pending"
+          }
+        ],
+        "diagnostics": [
+          "invalidStep",
+          "invalidStep",
+          "unknownStepState"
+        ]
+      }
+    },
+    {
+      "name": "ukjent-status",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "value": 0.1,
+        "status": "done"
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 0.1,
+        "percent": 10,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [],
+        "diagnostics": [
+          "unknownStatus"
+        ]
+      }
+    },
+    {
+      "name": "ubestemt-uten-verdi-og-trinn",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": {
+        "label": "Leter",
+        "status": "inProgress"
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": null,
+        "percent": null,
+        "status": "inProgress",
+        "label": "Leter",
+        "statusText": null,
+        "steps": [],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "halvt-opp",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": 0.125,
+      "expect": {
+        "state": "ready",
+        "fraction": 0.125,
+        "percent": 13,
+        "status": "unknown",
+        "label": null,
+        "statusText": null,
+        "steps": [],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "liste-er-ugyldig-kilde",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": [
+        1,
+        2
+      ],
+      "expect": {
+        "state": "invalid",
+        "diagnostics": [
+          "invalidSource"
+        ]
+      }
+    },
+    {
+      "name": "streng-er-ugyldig-kilde",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "keypath": "purpose.progress"
+        }
+      },
+      "source": "40%",
+      "expect": {
+        "state": "invalid",
+        "diagnostics": [
+          "invalidSource"
+        ]
+      }
+    },
+    {
+      "name": "spec-uten-keypath",
+      "kind": "progress",
+      "skeleton": {
+        "Visualization": {
+          "kind": "progress",
+          "spec": {
+            "value": 0.6,
+            "status": "waiting",
+            "label": "Fra spec"
+          }
+        }
+      },
+      "expect": {
+        "state": "ready",
+        "fraction": 0.6,
+        "percent": 60,
+        "status": "waiting",
+        "label": "Fra spec",
+        "statusText": null,
+        "steps": [],
+        "diagnostics": []
+      }
+    }
+  ]
+}
