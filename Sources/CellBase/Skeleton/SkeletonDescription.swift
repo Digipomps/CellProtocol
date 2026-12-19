@@ -2341,6 +2341,8 @@ public struct SkeletonTextArea: Codable, Identifiable {
     public var submitOnEnter: Bool?
     public var submitActionKeypath: String?
     public var editorMode: SkeletonTextAreaEditorMode?
+    /// Med `editorMode: richMarkdown`: et klikk på `[[lenke]]` sender `{target, heading, alias, title}` hit.
+    public var linkActionKeypath: String?
     public var modifiers: SkeletonModifiers?
 
     public enum CodingKeys: CodingKey {
@@ -2356,6 +2358,7 @@ public struct SkeletonTextArea: Codable, Identifiable {
         case submitOnEnter
         case submitActionKeypath
         case editorMode
+        case linkActionKeypath
         case modifiers
     }
     enum ElementKey: CodingKey { case TextArea }
@@ -2373,7 +2376,8 @@ public struct SkeletonTextArea: Codable, Identifiable {
         modifiers: SkeletonModifiers? = nil,
         placeholderKeypath: String? = nil,
         secure: Bool? = nil,
-        secureKeypath: String? = nil
+        secureKeypath: String? = nil,
+        linkActionKeypath: String? = nil
     ) {
         self.text = text
         self.sourceKeypath = sourceKeypath
@@ -2387,6 +2391,7 @@ public struct SkeletonTextArea: Codable, Identifiable {
         self.submitOnEnter = submitOnEnter
         self.submitActionKeypath = submitActionKeypath
         self.editorMode = editorMode
+        self.linkActionKeypath = linkActionKeypath
         self.modifiers = modifiers
     }
 
@@ -2404,6 +2409,7 @@ public struct SkeletonTextArea: Codable, Identifiable {
         self.submitOnEnter = try container.decodeIfPresent(Bool.self, forKey: .submitOnEnter)
         self.submitActionKeypath = try container.decodeIfPresent(String.self, forKey: .submitActionKeypath)
         self.editorMode = try container.decodeIfPresent(SkeletonTextAreaEditorMode.self, forKey: .editorMode)
+        self.linkActionKeypath = try container.decodeIfPresent(String.self, forKey: .linkActionKeypath)
         self.modifiers = try container.decodeIfPresent(SkeletonModifiers.self, forKey: .modifiers)
     }
 
@@ -2422,6 +2428,7 @@ public struct SkeletonTextArea: Codable, Identifiable {
         try elementContainer.encodeIfPresent(self.submitOnEnter, forKey: .submitOnEnter)
         try elementContainer.encodeIfPresent(self.submitActionKeypath, forKey: .submitActionKeypath)
         try elementContainer.encodeIfPresent(self.editorMode, forKey: .editorMode)
+        try elementContainer.encodeIfPresent(self.linkActionKeypath, forKey: .linkActionKeypath)
         try elementContainer.encodeIfPresent(self.modifiers, forKey: .modifiers)
     }
 
@@ -3310,6 +3317,9 @@ public struct SkeletonButton: Codable, Identifiable {
     public var playQueueStartKeypath: String?
     /// H: label shown while this button's track or list plays, e.g. «Spiller».
     public var playingLabel: String?
+    /// The action returns a file to save: `{download: {fileName, mimeType, base64}}`.
+    /// The renderer saves it (web: browser download; Apple: save dialog). PDD notathvelv WP8.
+    public var downloadsResult: Bool?
     public var modifiers: SkeletonModifiers?
 
     public init(
@@ -3324,7 +3334,8 @@ public struct SkeletonButton: Codable, Identifiable {
         urlKeypath: String? = nil,
         playQueueKeypath: String? = nil,
         playQueueStartKeypath: String? = nil,
-        playingLabel: String? = nil
+        playingLabel: String? = nil,
+        downloadsResult: Bool? = nil
     ) {
         self.keypath = keypath
         self.label = label
@@ -3338,6 +3349,7 @@ public struct SkeletonButton: Codable, Identifiable {
         self.playQueueKeypath = playQueueKeypath
         self.playQueueStartKeypath = playQueueStartKeypath
         self.playingLabel = playingLabel
+        self.downloadsResult = downloadsResult
     }
 
     public enum CodingKeys: CodingKey {
@@ -3354,6 +3366,7 @@ public struct SkeletonButton: Codable, Identifiable {
         case playQueueKeypath
         case playQueueStartKeypath
         case playingLabel
+        case downloadsResult
         case modifiers
     }
 
@@ -3379,6 +3392,7 @@ public struct SkeletonButton: Codable, Identifiable {
         self.playQueueKeypath = try container.decodeIfPresent(String.self, forKey: .playQueueKeypath)
         self.playQueueStartKeypath = try container.decodeIfPresent(String.self, forKey: .playQueueStartKeypath)
         self.playingLabel = try container.decodeIfPresent(String.self, forKey: .playingLabel)
+        self.downloadsResult = try container.decodeIfPresent(Bool.self, forKey: .downloadsResult)
         self.modifiers = try container.decodeIfPresent(SkeletonModifiers.self, forKey: .modifiers)
         if playQueueStartKeypath != nil || playingLabel != nil, SkeletonDataBinding.normalized(playQueueKeypath) == nil {
             throw SkeletonFormatError(field: "playQueueKeypath", reason: "playQueueStartKeypath and playingLabel need playQueueKeypath")
@@ -3403,6 +3417,7 @@ public struct SkeletonButton: Codable, Identifiable {
         try elementContainer.encodeIfPresent(self.playQueueKeypath, forKey: .playQueueKeypath)
         try elementContainer.encodeIfPresent(self.playQueueStartKeypath, forKey: .playQueueStartKeypath)
         try elementContainer.encodeIfPresent(self.playingLabel, forKey: .playingLabel)
+        try elementContainer.encodeIfPresent(self.downloadsResult, forKey: .downloadsResult)
         try elementContainer.encodeIfPresent(self.modifiers, forKey: .modifiers)
     }
         
