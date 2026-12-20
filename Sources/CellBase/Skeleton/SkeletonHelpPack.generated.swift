@@ -27,7 +27,7 @@ public enum SkeletonHelpPack {
         .init(id: "skill", repo: "CellProtocol", path: "commons/skills/cellconfiguration-skeleton-authoring/SKILL.md", sha256: "d963dd682c311da2dfeb67aeff119938b0ec49ae3e76238db7b3e3e787ce6a71"),
         .init(id: "schema-and-limits", repo: "CellProtocol", path: "commons/skills/cellconfiguration-skeleton-authoring/references/schema-and-limits.md", sha256: "db594d6d276d7278fc463f6a46296872c691208f9a4b605f094871f8f9936e58"),
         .init(id: "examples", repo: "CellProtocol", path: "commons/skills/cellconfiguration-skeleton-authoring/references/examples.md", sha256: "5a03b1c5ab19fe3c528093314e2193fe3536db731bb079e82dbd73e21dee7d59"),
-        .init(id: "skeleton-spec", repo: "CellProtocol", path: "Docs/SkeletonSpec/SKELETON-SPEC.md", sha256: "31cd7af06cbf9e62d70292987e286a5e7ef3b9a7969e231aa071b873a2fe4ae0"),
+        .init(id: "skeleton-spec", repo: "CellProtocol", path: "Docs/SkeletonSpec/SKELETON-SPEC.md", sha256: "4f717bb27124636115fae0ed9050da3afcf3b432c227a266c309ed9ac0c85bcb"),
         .init(id: "book-12", repo: "CellProtocolDocuments", path: "Book/12_Skeleton_Spec.md", sha256: "b6de7c241625e6fc108e65dade6cebb894de16b1d219ac851a73d34b99a357d4"),
         .init(id: "book-22", repo: "CellProtocolDocuments", path: "Book/22_Explore_Contracts_For_Skeleton_Authoring.md", sha256: "0630fa6f6f11c664083fd284e57a530127081b62206a2fff740d2c37868fa053"),
         .init(id: "student-guide", repo: "CellProtocolDocuments", path: "Manuals/Student_Lag_din_egen_flate.md", sha256: "94cf75774b97c17d8e7bb689e4a61628dca19a24e8b59ef843f3edab826398a8"),
@@ -734,7 +734,7 @@ Eksempel på riktig responsmønster:
 - `Needs approval from Digipomps before implementation:` nytt `Video`-element
 <!-- /part -->
 
-<!-- part:skeleton-spec sha256:31cd7af06cbf9e62d70292987e286a5e7ef3b9a7969e231aa071b873a2fe4ae0 -->
+<!-- part:skeleton-spec sha256:4f717bb27124636115fae0ed9050da3afcf3b432c227a266c309ed9ac0c85bcb -->
 ## Skeleton-spesifikasjonen (utdrag)
 
 Kilde: CellProtocol `Docs/SkeletonSpec/SKELETON-SPEC.md`
@@ -831,17 +831,17 @@ To floating-felt, en DateInput og en TimeInput, identifiserer ikke alene et tids
 
 #### 6. Elementer som ikke er normativt beskrevet ennå
 
-Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå) (`Sources/CellBase/Skeleton/SkeletonDescription.swift`). De er **ikke normativt beskrevet ennå** i denne spesifikasjonen. Inntil de er det, er den beskrivende teksten i Book kapittel 12 (`CellProtocolDocuments/Book/12_Skeleton_Spec.md`) og Swift-modellen gjeldende referanse. De fylles inn i senere runder, med fixtures, etter regelen i 1.6.
+Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå; Video finnes fra 1.3) (`Sources/CellBase/Skeleton/SkeletonDescription.swift`). De er **ikke normativt beskrevet ennå** i denne spesifikasjonen. Inntil de er det, er den beskrivende teksten i Book kapittel 12 (`CellProtocolDocuments/Book/12_Skeleton_Spec.md`) og Swift-modellen gjeldende referanse. De fylles inn i senere runder, med fixtures, etter regelen i 1.6.
 
 | Element | Status |
 |---|---|
 | List | bare `scrollTargetKeypath` og radenes `scrollIDKeypath` er normativt (10) |
 | Tree | ikke normativt beskrevet ennå |
-| ComponentSurface | ikke normativt beskrevet ennå |
+| ComponentSurface | bare `variant` er normativt (17) |
 | Object | ikke normativt beskrevet ennå |
 | Spacer | ikke normativt beskrevet ennå |
 | Image | ikke normativt beskrevet ennå |
-| Text | ikke normativt beskrevet ennå |
+| Text | bare `format` er normativt (14) |
 | AttachmentField | ikke normativt beskrevet ennå |
 | FileUpload | ikke normativt beskrevet ennå |
 | TextField | bare `inputMode` er normativt (12) |
@@ -859,13 +859,14 @@ Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå) (`Sources/C
 | Grid | ikke normativt beskrevet ennå |
 | Toggle | ikke normativt beskrevet ennå |
 | Picker | normativt (2.7 og 8) |
-| Visualization | `kind: "chart"` med `yMin`/`yMax` (4) og `kind: "calendar"` (9) er normativt; resten ikke ennå |
+| Visualization | `kind: "chart"` med `yMin`/`yMax` (4), `kind: "calendar"` (9) og `kind: "progress"` (16) er normativt; resten ikke ennå |
 | Audio | ikke normativt beskrevet ennå |
 | AudioQueue | ikke normativt beskrevet ennå |
 | Unsupported | regelen for visning er normativ (1.3); feltene er ikke beskrevet ennå |
 | TimeInput | normativt (avsnitt 2) |
 | DateInput | normativt (avsnitt 3) |
 | Stepper | normativt (avsnitt 11) |
+| Video | normativt (avsnitt 15) |
 
 #### 7. Implementeringsstatus per renderer (ikke normativt)
 
@@ -878,7 +879,7 @@ Disse elementene finnes i Swift-modellen (Stepper finnes ikke ennå) (`Sources/C
 
 Kotlin-statusen er Vegars egen melding (sekvens 71, 7. desember 2026). Vi har ikke kjørt den.
 
-Ingen renderer har noe av 1.2 ennå. Avsnitt 8–13 beskriver i flere tilfeller dagens oppførsel i Swift eller web, og der de to er uenige, står det i teksten.
+Ingen renderer har noe av 1.2 ennå. 1.3 (avsnitt 14–17) er implementert i Swift CellBase (regler og fixtures), SwiftUI CellApple og web; Kotlin har det ikke ennå. Kjent avvik i SwiftUI: tekstspor fra `captionsURL` (15) vises ikke, fordi AVKit ikke tar et separat WebVTT-spor uten egen sammenfletting; web viser dem. Avsnitt 8–13 beskriver i flere tilfeller dagens oppførsel i Swift eller web, og der de to er uenige, står det i teksten.
 
 Web-rendereren avviser i dag rå ukjente elementnavn i validatoren før tegning. Den er derfor ikke i samsvar med 1.3 før det er rettet.
 
