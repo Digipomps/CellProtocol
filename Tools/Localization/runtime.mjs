@@ -123,12 +123,18 @@ export function validateDescriptor(descriptor) {
 
 export const textSlots = Object.freeze({
   Text: ["text"], Button: ["label"], TextField: ["placeholder"], TextArea: ["placeholder"],
+  // 2026-12-21 (Kjetil: «alt skal kunne oversettes»): upload texts, tab labels and the
+  // visualization title. Tabs.label is resolved per tab with scope "item" (the tab row).
+  FileUpload: ["title", "subtitle", "helperText", "emptyTitle", "emptyMessage"],
+  Tabs: ["label"], Visualization: ["title"],
 });
+/** Screen reader texts in modifiers, allowed on every element type. */
+export const accessibilitySlots = Object.freeze(["accessibilityLabel", "accessibilityDragLabel", "accessibilityDropLabel"]);
 export function validateSlots(elementType, declarations) {
   if (declarations == null) return null;
   if (!object(declarations)) return "localization must be an object";
   for (const [slot, descriptor] of Object.entries(declarations)) {
-    if (!(textSlots[elementType] || []).includes(slot)) return `unsupported ${elementType} localization slot: ${slot}`;
+    if (!(textSlots[elementType] || []).includes(slot) && !accessibilitySlots.includes(slot)) return `unsupported ${elementType} localization slot: ${slot}`;
     const error = validateDescriptor(descriptor);
     if (error) return `${slot}: ${error}`;
   }
@@ -187,6 +193,45 @@ function checkArgument(type, value) {
   return typeof value === type;
 }
 
+const approved = (nb, en, format = "literal", args) => ({ format, ...(args ? { arguments: args } : {}),
+  translations: { "nb-NO": { value: nb, state: "approved" }, "en-US": { value: en, state: "approved" } } });
+/**
+ * Texts the renderers write themselves (not from a skeleton). Always present; a configuration
+ * may not declare the same namespace. Keys are stable; renderers keep their old text as fallback.
+ */
+export const systemCatalog = Object.freeze({
+  schema: "haven.localization-catalog.v1", namespace: "haven.skeleton.system", revision: "2026-12-21.1", source_locale: "nb-NO",
+  messages: {
+    "file-upload.label": approved("Filopplasting", "File upload"),
+    "file-upload.empty-title": approved("Ingen fil valgt", "No file selected"),
+    "file-upload.empty-message": approved("Velg en fil for å sende den til denne cellen.", "Choose a file to send it to this cell."),
+    "file-upload.choose": approved("Velg fil", "Choose file"),
+    "file-upload.submit": approved("Last opp", "Upload"),
+    "file-upload.preparing": approved("Gjør klar filen …", "Preparing file…"),
+    "file-upload.sent": approved("Filen er sendt til cellen.", "File sent to cell."),
+    "file-upload.failed": approved("Opplastingen feilet.", "File upload failed."),
+    "file-upload.none-selected": approved("Ingen fil valgt.", "No file selected."),
+    "file-upload.too-large": approved("{name} er større enn {size}.", "{name} is larger than {size}.", "icu-mf1", { name: "string", size: "string" }),
+    "file-upload.ready": approved("{count, plural, one {# fil klar.} other {# filer klare.}}",
+      "{count, plural, one {# file ready.} other {# files ready.}}", "icu-mf1", { count: "integer" }),
+    "download.saved": approved("Lagret {name}.", "Saved {name}.", "icu-mf1", { name: "string" }),
+    "attachment.drop": approved("Slipp filen her", "Drop file here"),
+    "attachment.empty-title": approved("Ingen vedlegg", "No attachment"),
+    "attachment.empty-message": approved("Legg ved en fil for å fortsette.", "Attach a file to continue."),
+    "attachment.attach": approved("Legg ved …", "Attach…"),
+    "attachment.attach-another": approved("Legg ved en til …", "Attach another…"),
+    "attachment.replace": approved("Bytt ut …", "Replace…"),
+    "attachment.open": approved("Åpne", "Open"),
+    "attachment.remove": approved("Fjern", "Remove"),
+    "attachment.retry": approved("Prøv igjen", "Retry"),
+    "attachment.preparing": approved("Gjør klar vedlegget …", "Preparing attachment…"),
+    "attachment.uploading": approved("Laster opp vedlegget …", "Uploading attachment…"),
+    "attachment.ready": approved("Klar", "Ready"),
+    "attachment.file": approved("Vedlagt fil", "Attached file"),
+    "download.failed": approved("Nedlastingen feilet.", "Download failed."),
+  },
+});
+
 export function createRuntime(options = {}) {
   let catalogs = new Map();
   let context = { ui_locale: "nb-NO", timeZone: "UTC", ...options.context };
@@ -227,6 +272,8 @@ export function createRuntime(options = {}) {
       // Freeze ownership: callers cannot mutate accepted resources behind caches.
       nextCatalogs.set(catalog.namespace, JSON.parse(JSON.stringify(catalog)));
     }
+    if (nextCatalogs.has(systemCatalog.namespace)) throw new Error(`Reserved catalog namespace: ${systemCatalog.namespace}`);
+    nextCatalogs.set(systemCatalog.namespace, JSON.parse(JSON.stringify(systemCatalog)));
     for (const reference of next?.catalogs || []) {
       if (!object(reference) || !nonempty(reference.namespace) || !nonempty(reference.revision)) throw new Error("Invalid catalog reference");
       const catalog = nextCatalogs.get(reference.namespace);
