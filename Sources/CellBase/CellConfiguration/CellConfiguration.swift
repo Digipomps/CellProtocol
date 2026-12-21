@@ -100,18 +100,49 @@ public struct CellConfigurationDiscovery: Codable, Hashable {
 }
 
 public struct CellConfigurationDiscoveryLocalization: Codable, Hashable {
+    /// The configuration's name in this language, for menus and the library (2026-12-21).
+    /// `CellConfiguration.name` stays the stable identifier.
+    public var name: String?
     public var purpose: String?
     public var purposeDescription: String?
     public var interests: [String]
 
     public init(
+        name: String? = nil,
         purpose: String? = nil,
         purposeDescription: String? = nil,
         interests: [String] = []
     ) {
+        self.name = name
         self.purpose = purpose
         self.purposeDescription = purposeDescription
         self.interests = interests
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, purpose, purposeDescription, interests }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decodeIfPresent(String.self, forKey: .name)
+        purpose = try values.decodeIfPresent(String.self, forKey: .purpose)
+        purposeDescription = try values.decodeIfPresent(String.self, forKey: .purposeDescription)
+        interests = try values.decodeIfPresent([String].self, forKey: .interests) ?? []
+    }
+}
+
+public extension CellConfiguration {
+    /// The name to show a person whose UI language is `locale` (BCP 47, e.g. "en-US"): the exact
+    /// locale's `discovery.localizedText[...].name`, then one with the same language, then `name`.
+    func displayName(locale: String) -> String {
+        let texts = discovery?.localizedText ?? [:]
+        if let exact = texts[locale]?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !exact.isEmpty { return exact }
+        let language = locale.split(separator: "-").first.map { String($0).lowercased() } ?? ""
+        let sameLanguage = texts.keys.sorted().first { key in
+            let other = key.split(separator: "-").first.map { String($0).lowercased() } ?? ""
+            return !language.isEmpty && (other == language || (language == "no" && other == "nb") || (language == "nb" && other == "no"))
+        }
+        if let key = sameLanguage, let name = texts[key]?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        return name
     }
 }
 
