@@ -164,16 +164,26 @@ public struct SkeletonNativeTransferAdapter {
 }
 
 enum SkeletonNativeTransfer {
-    static func source(_ m: SkeletonModifiers, data: SkeletonRenderDataContext, id: String) -> SkeletonNativeDragSource? {
+    /// Screen reader labels go through modifiers.localization (accessibilityDragLabel /
+    /// accessibilityDropLabel slots) when the surface has a localization runtime.
+    static func label(_ m: SkeletonModifiers, slot: String, plain: String?, runtime: SkeletonLocalizationRuntime?) -> String? {
+        guard let plain else { return nil }
+        return runtime?.text(m.localization?[slot], fallback: plain) ?? plain
+    }
+    static func source(_ m: SkeletonModifiers, data: SkeletonRenderDataContext, id: String,
+                       runtime: SkeletonLocalizationRuntime? = nil) -> SkeletonNativeDragSource? {
         guard let role = m.draggableRole, !role.isEmpty else { return nil }
         return .init(elementID: id, role: role, payload: data.resolve(m.dragPayloadKeypath),
-                     previewRole: m.dragPreviewRole, accessibilityLabel: m.accessibilityDragLabel)
+                     previewRole: m.dragPreviewRole,
+                     accessibilityLabel: label(m, slot: "accessibilityDragLabel", plain: m.accessibilityDragLabel, runtime: runtime))
     }
-    static func target(_ m: SkeletonModifiers, data: SkeletonRenderDataContext, id: String) -> SkeletonNativeDropTarget? {
+    static func target(_ m: SkeletonModifiers, data: SkeletonRenderDataContext, id: String,
+                       runtime: SkeletonLocalizationRuntime? = nil) -> SkeletonNativeDropTarget? {
         guard let action = m.dropActionKeypath, !action.isEmpty else { return nil }
         return .init(elementID: id, role: m.dropTargetRole, acceptedRoles: m.acceptedDragRoles ?? [],
                      payload: data.resolve(m.dropTargetPayloadKeypath), actionKeypath: action,
-                     intents: m.dropIntents ?? [], accessibilityLabel: m.accessibilityDropLabel)
+                     intents: m.dropIntents ?? [],
+                     accessibilityLabel: label(m, slot: "accessibilityDropLabel", plain: m.accessibilityDropLabel, runtime: runtime))
     }
 }
 
@@ -182,9 +192,10 @@ struct SkeletonNativeTransferSurface: ViewModifier {
     @Environment(\.skeletonNativeTransferAdapter) private var adapter
     @Environment(\.skeletonRenderData) private var data
     @Environment(\.skeletonNativeElementID) private var elementID
+    @Environment(\.skeletonLocalizationRuntime) private var localization
     func body(content: Content) -> some View {
-        let source = SkeletonNativeTransfer.source(modifiers, data: data ?? .init(), id: elementID)
-        let target = SkeletonNativeTransfer.target(modifiers, data: data ?? .init(), id: elementID)
+        let source = SkeletonNativeTransfer.source(modifiers, data: data ?? .init(), id: elementID, runtime: localization)
+        let target = SkeletonNativeTransfer.target(modifiers, data: data ?? .init(), id: elementID, runtime: localization)
         return adapter?.decorate(AnyView(content), AnyView(content.allowsHitTesting(false).accessibilityHidden(true)), source, target)
             ?? AnyView(content)
     }
@@ -197,6 +208,7 @@ private struct NativeScopeKey: EnvironmentKey { static let defaultValue: Skeleto
 private struct NativeDragKey: EnvironmentKey { static let defaultValue: SkeletonNativeDragContext? = nil }
 private struct NativeTransferKey: EnvironmentKey { static let defaultValue: SkeletonNativeTransferAdapter? = nil }
 private struct NativeElementIDKey: EnvironmentKey { static let defaultValue = "root" }
+private struct LocalizationRuntimeKey: EnvironmentKey { static let defaultValue: SkeletonLocalizationRuntime? = nil }
 private struct ComponentAncestorsKey: EnvironmentKey { static let defaultValue: [String] = [] }
 private struct ComponentStateKey: EnvironmentKey { static let defaultValue: SkeletonComponentLocalState? = nil }
 
@@ -229,6 +241,10 @@ public extension EnvironmentValues {
     }
     var skeletonRenderData: SkeletonRenderDataContext? {
         get { self[DataContextKey.self] } set { self[DataContextKey.self] = newValue }
+    }
+    /// The surface's localization runtime, for views without the PortholeViewModel (drag/drop labels).
+    var skeletonLocalizationRuntime: SkeletonLocalizationRuntime? {
+        get { self[LocalizationRuntimeKey.self] } set { self[LocalizationRuntimeKey.self] = newValue }
     }
     var skeletonLayoutContext: SkeletonLayoutContext {
         get { self[LayoutContextKey.self] } set { self[LayoutContextKey.self] = newValue }
