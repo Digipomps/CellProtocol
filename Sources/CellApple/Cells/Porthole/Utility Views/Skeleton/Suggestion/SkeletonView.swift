@@ -826,6 +826,7 @@ public struct SkeletonView: View {
     public var body: some View {
         let content = render(element)
             .environment(\.skeletonRenderData, dataContext)
+            .environment(\.skeletonLocalizationRuntime, viewModel.localization)
             .environment(\.skeletonNativeDragContext, inheritedDrag ?? viewModel.skeletonDragContext)
             .applySkeletonKeyboardToolbar(enabled: showsKeyboardToolbar)
         // H: the outermost SkeletonView owns the surface's queue player, so the
@@ -1284,6 +1285,16 @@ private struct CellAttachmentFieldView: View {
         attachmentUTTypes(from: skeletonAttachmentField.acceptedContentTypes)
     }
 
+    /// A text from the skeleton slot (FileUpload/AttachmentField modifiers.localization) or its fallback.
+    private func slotText(_ slot: String, _ fallback: String) -> String {
+        viewModel.localization.text(skeletonAttachmentField.modifiers?.localization?[slot], fallback: fallback)
+    }
+
+    /// A text the renderer writes itself, from the system catalog haven.skeleton.system.
+    private func systemText(_ key: String, _ fallback: String) -> String {
+        viewModel.localization.text(SkeletonLocalizedText(namespace: "haven.skeleton.system", key: key), fallback: fallback)
+    }
+
     private var dropHighlightColor: Color {
         phase == .dragTargeted ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08)
     }
@@ -1295,12 +1306,12 @@ private struct CellAttachmentFieldView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let title = skeletonAttachmentField.title, title.isEmpty == false {
-                Text(title)
+                Text(slotText("title", title))
                     .font(.headline)
             }
 
             if let subtitle = skeletonAttachmentField.subtitle, subtitle.isEmpty == false {
-                Text(subtitle)
+                Text(slotText("subtitle", subtitle))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -1308,7 +1319,7 @@ private struct CellAttachmentFieldView: View {
             attachmentCard
 
             if let helperText = skeletonAttachmentField.helperText, helperText.isEmpty == false {
-                Text(helperText)
+                Text(slotText("helperText", helperText))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -1351,7 +1362,7 @@ private struct CellAttachmentFieldView: View {
             }
 
             if shouldShowDropHint {
-                Label("Drop file here", systemImage: "square.and.arrow.down.on.square")
+                Label(systemText("attachment.drop", "Drop file here"), systemImage: "square.and.arrow.down.on.square")
                     .font(.footnote)
                     .foregroundStyle(phase == .dragTargeted ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             }
@@ -1380,18 +1391,18 @@ private struct CellAttachmentFieldView: View {
 
     private var emptyStateView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(skeletonAttachmentField.emptyTitle ?? "No attachment")
+            Text(skeletonAttachmentField.emptyTitle.map { slotText("emptyTitle", $0) } ?? systemText("attachment.empty-title", "No attachment"))
                 .font(.headline)
-            Text(skeletonAttachmentField.emptyMessage ?? "Attach a file to continue.")
+            Text(skeletonAttachmentField.emptyMessage.map { slotText("emptyMessage", $0) } ?? systemText("attachment.empty-message", "Attach a file to continue."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            primaryAttachButton(label: "Attach…", actionKind: .pick)
+            primaryAttachButton(label: systemText("attachment.attach", "Attach…"), actionKind: .pick)
         }
     }
 
     private var uploadStateView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(phase == .picking ? "Preparing attachment…" : "Uploading attachment…")
+            Text(phase == .picking ? systemText("attachment.preparing", "Preparing attachment…") : systemText("attachment.uploading", "Uploading attachment…"))
                 .font(.headline)
             if let progress = resolvedState?.progressFraction {
                 ProgressView(value: min(max(progress, 0), 1))
@@ -1415,7 +1426,7 @@ private struct CellAttachmentFieldView: View {
         HStack(alignment: .top, spacing: 10) {
             previewThumbnail(for: attachment)
             VStack(alignment: .leading, spacing: 4) {
-                Text(attachment.displayName ?? "Attached file")
+                Text(attachment.displayName ?? systemText("attachment.file", "Attached file"))
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Text(attachmentSubtitle(for: attachment))
@@ -1461,15 +1472,16 @@ private struct CellAttachmentFieldView: View {
         HStack(spacing: 8) {
             if includePrimaryAttach {
                 primaryAttachButton(
-                    label: resolvedAttachments.isEmpty ? "Attach…" : (allowsMultiple ? "Attach another…" : "Replace…"),
+                    label: resolvedAttachments.isEmpty ? systemText("attachment.attach", "Attach…")
+                        : (allowsMultiple ? systemText("attachment.attach-another", "Attach another…") : systemText("attachment.replace", "Replace…")),
                     actionKind: resolvedAttachments.isEmpty ? .pick : (allowsMultiple ? .pick : .replace)
                 )
             } else if canReplace {
-                primaryAttachButton(label: "Replace…", actionKind: .replace)
+                primaryAttachButton(label: systemText("attachment.replace", "Replace…"), actionKind: .replace)
             }
 
             if canOpen {
-                Button("Open") {
+                Button(systemText("attachment.open", "Open")) {
                     Task {
                         await performAction(.openPreview)
                         await openResolvedPreview()
@@ -1479,7 +1491,7 @@ private struct CellAttachmentFieldView: View {
             }
 
             if canRemove {
-                Button("Remove") {
+                Button(systemText("attachment.remove", "Remove")) {
                     Task {
                         await performAction(.remove)
                     }
@@ -1488,7 +1500,7 @@ private struct CellAttachmentFieldView: View {
             }
 
             if phase == .failed || errorMessage != nil {
-                Button("Retry") {
+                Button(systemText("attachment.retry", "Retry")) {
                     Task {
                         await performAction(.retry)
                     }
@@ -1521,7 +1533,7 @@ private struct CellAttachmentFieldView: View {
         if let byteSize = attachment.byteSize, byteSize > 0 {
             parts.append(ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file))
         }
-        return parts.isEmpty ? "Ready" : parts.joined(separator: " • ")
+        return parts.isEmpty ? systemText("attachment.ready", "Ready") : parts.joined(separator: " • ")
     }
 
     private func iconName(for attachment: AttachmentValue) -> String {
@@ -1893,7 +1905,9 @@ private struct CellActionButtonView: View {
         .onAppear { if componentState?.focusedField == "button:" + skeletonButton.keypath { focused = true } }
         .disabled(executionState == .working)
         .opacity(executionState == .working ? 0.86 : 1.0)
-        .accessibilityLabel(Text(skeletonButton.modifiers?.accessibilityLabel ?? localizedLabel))
+        .accessibilityLabel(Text(skeletonButton.modifiers?.accessibilityLabel.map {
+            viewModel.localization.text(skeletonButton.modifiers?.localization?["accessibilityLabel"], fallback: $0, item: userInfoValue, contextValue: userInfoValue)
+        } ?? localizedLabel))
         .accessibilityIdentifier("skeleton.button.\(skeletonButton.id.uuidString)")
         .accessibilityValue(accessibilityValue)
         .applySkeletonModifiers(skeletonButton.modifiers, focusVisible: focused)
@@ -3315,10 +3329,14 @@ private struct CellTabsView: View {
     }
 
     private func tabLabel(for row: ValueType, fallback: String) -> String {
+        let plain: String
         if let label = row[skeletonTabs.labelKeypath] {
-            return skeletonDisplayStringValue(label) ?? fallback
+            plain = skeletonDisplayStringValue(label) ?? fallback
+        } else {
+            plain = skeletonDisplayStringValue(row) ?? fallback
         }
-        return skeletonDisplayStringValue(row) ?? fallback
+        // Tabs.label slot: resolved per tab, with the tab row as item (2026-12-21).
+        return viewModel.localization.text(skeletonTabs.modifiers?.localization?["label"], fallback: plain, item: row, contextValue: row)
     }
 
     private func defaultPanelTitle(_ id: String) -> String {

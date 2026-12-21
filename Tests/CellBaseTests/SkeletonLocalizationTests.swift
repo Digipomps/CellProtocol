@@ -65,6 +65,26 @@ final class SkeletonLocalizationTests: XCTestCase {
         XCTAssertThrowsError(try SkeletonLocalizationRuntime().configure(nil, skeleton: skeleton))
     }
 
+    /// 2026-12-21: upload, tab and screen reader slots are admitted, and the renderer's own texts
+    /// come from the built-in catalog haven.skeleton.system in both languages.
+    func testAppleAdmitsNewSlotsAndResolvesSystemTexts() throws {
+        let skeleton = try JSONDecoder().decode(SkeletonElement.self, from: Data(#"""
+        {"VStack":{"elements":[
+          {"FileUpload":{"title":"Importer","actionKeypath":"x.import","modifiers":{"localization":{"title":{"namespace":"demo","key":"import"}}}}},
+          {"Tabs":{"tabsKeypath":"x.tabs","activeTabStateKeypath":"x.active","idKeypath":"id","labelKeypath":"title","panels":[{"id":"a","content":[{"Text":{"text":"A"}}]}],"modifiers":{"localization":{"label":{"valueKeypath":"titleL10n","scope":"item"}}}}}
+        ],"modifiers":{"accessibilityDropLabel":"Slipp her","localization":{"accessibilityDropLabel":{"namespace":"demo","key":"drop"}}}}}
+        """#.utf8))
+        let runtime = SkeletonLocalizationRuntime()
+        XCTAssertNoThrow(try runtime.configure(nil, skeleton: skeleton))
+        let choose = SkeletonLocalizedText(namespace: "haven.skeleton.system", key: "file-upload.choose")
+        try runtime.setLocale("en-US")
+        XCTAssertEqual(runtime.text(choose, fallback: "Velg fil"), "Choose file")
+        XCTAssertEqual(runtime.text(SkeletonLocalizedText(valueKeypath: "titleL10n", scope: .item), fallback: "Graf",
+                                    item: .object(["titleL10n": .object(["values": .object(["nb-NO": .string("Graf"), "en-US": .string("Graph")])])])), "Graph")
+        try runtime.setLocale("nb-NO")
+        XCTAssertEqual(runtime.text(choose, fallback: "Velg fil"), "Velg fil")
+    }
+
     func testAppleAdapterUsesSharedMessageCorpus() throws {
         struct Corpus: Decodable {
             struct Sample: Decodable {

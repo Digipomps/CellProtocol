@@ -30,7 +30,7 @@ ICU4C experiments: macOS ICU78.3 and Linux ICU74.2 both exact19/20. Only English
 4. S5 real app user path, native performance and paint/layout timings, mobile/long text/third-language/RTL/rollback.
 5. S6 Butterpop, then info pages and Interest/Purpose migration. None is translated by this increment.
 
-Only Text.text, Button.label, TextField.placeholder and TextArea.placeholder are currently admitted. Data label descriptors work through those slots. Do not claim the planned full slot set, owner preference persistence or Linux runtime is finished.
+Only Text.text, Button.label, TextField.placeholder and TextArea.placeholder were admitted in this increment; see the 2026-12-21 addition below. Data label descriptors work through those slots. Do not claim the planned full slot set, owner preference persistence or Linux runtime is finished.
 
 ## Working tree and recovery
 
@@ -53,3 +53,21 @@ xcodebuild -workspace Binding.xcworkspace -scheme HAVEN -destination 'platform=m
 ```
 
 The Playwright command/config is captured in the evidence manifest; it selects localization plus atomic-render/navigation/textarea regressions and does not start production services.
+
+## Addition 2026-12-21: more slots and renderer system texts
+
+Kjetil asked that everything on a surface can be translated (Hvelv/Vault, «alt skal kunne oversettes»). Admitted slots now:
+
+| Element | Slots |
+|---|---|
+| Text | `text` |
+| Button | `label` |
+| TextField, TextArea | `placeholder` |
+| FileUpload | `title`, `subtitle`, `helperText`, `emptyTitle`, `emptyMessage` |
+| Tabs | `label`, resolved once per tab with the tab row as `item` (use `{"valueKeypath": "titleL10n", "scope": "item"}`) |
+| Visualization | `title` (the title the renderer draws from the visualization data) |
+| every element | `accessibilityLabel`, `accessibilityDragLabel`, `accessibilityDropLabel` (the modifiers of the same names) |
+
+Texts the renderers write themselves (FileUpload buttons and status, the app's attachment field) come from the built-in catalog `haven.skeleton.system` in `Tools/Localization/runtime.mjs` (`systemCatalog`, nb-NO and en-US). It is always loaded; a configuration may not declare that namespace. Renderers keep their old text as the fallback, so a page without the runtime looks as before.
+
+The app refreshes root-scope localized values (`scope: "root"` value keypaths and arguments) when the configuration is applied and after each local mutation, not on remote flow updates.
