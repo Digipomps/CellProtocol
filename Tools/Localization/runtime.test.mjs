@@ -103,3 +103,25 @@ test("two hosts retain independent locale, data and cache state", () => {
   a.clear();
   assert.equal(b.resolve(descriptor("title")).text, "Music studio");
 });
+
+test("system texts follow the UI locale and cannot be replaced by a configuration", async () => {
+  const { systemCatalog } = await import("./runtime.mjs");
+  const nb = createRuntime({ context: { ui_locale: "nb-NO" } });
+  const en = createRuntime({ context: { ui_locale: "en-US" } });
+  const choose = { namespace: "haven.skeleton.system", key: "file-upload.choose" };
+  assert.equal(nb.resolve(choose, "Velg fil").text, "Velg fil");
+  assert.equal(en.resolve(choose, "Velg fil").text, "Choose file");
+  const ready = (count) => ({ namespace: "haven.skeleton.system", key: "file-upload.ready", arguments: { count: { value: count } } });
+  assert.equal(en.resolve(ready(1)).text, "1 file ready.");
+  assert.equal(nb.resolve(ready(3)).text, "3 filer klare.");
+  assert.throws(() => createRuntime({ catalogs: [systemCatalog] }), /Reserved catalog namespace/);
+});
+
+test("upload, tab, visualization and screen reader slots are admitted", () => {
+  const value = { valueKeypath: "titleL10n", scope: "item" };
+  assert.equal(validateSlots("FileUpload", { title: { namespace: "x", key: "y" }, helperText: { namespace: "x", key: "z" } }), null);
+  assert.equal(validateSlots("Tabs", { label: value }), null);
+  assert.equal(validateSlots("Visualization", { title: { valueKeypath: "graph.titleL10n", scope: "root" } }), null);
+  assert.equal(validateSlots("VStack", { accessibilityDragLabel: { namespace: "x", key: "y" } }), null);
+  assert.match(validateSlots("VStack", { text: { namespace: "x", key: "y" } }), /unsupported VStack/);
+});
