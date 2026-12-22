@@ -2081,37 +2081,10 @@ public class CellResolver: CellResolverProtocol {
             )
             return cell
         case .scaffoldUnique:
-            if let cell = await loadCellFromMemory(name:reference) {
-                if await shouldRefreshSharedCell(cell, for: resolve) {
-                    await auditor.unregisterSharedReference(endpoint: reference)
-                } else {
-                    await applyLifecycleTrackingIfNeeded(
-                        cell: cell,
-                        resolve: resolve,
-                        endpoint: reference,
-                        identity: identity
-                    )
-                    return cell
-                }
-            }
-            
-            if resolve?.cellPersistancy == .persistant,
-               let cell = try await loadCellFromPersistance(uuid: reference) {
-                if await shouldRefreshSharedCell(cell, for: resolve) {
-                    _ = deletePersistedCellData(uuid: cell.uuid)
-                    await auditor.unregisterSharedReference(endpoint: reference)
-                } else {
-                    CellBase.diagnosticLog("Loaded persisted cell named \(reference)", domain: .resolver)
-                    await applyLifecycleTrackingIfNeeded(
-                        cell: cell,
-                        resolve: resolve,
-                        endpoint: reference,
-                        identity: identity
-                    )
-                    return cell
-                }
-            }
-
+            // The Cell's own `owner` is ground truth. The Identity the vault
+            // returns for the resolve's domain says nothing about who owns an
+            // existing Cell, so a difference is never a reason to drop, replace
+            // or delete it. Access is decided by the Cell's own admission.
             let emitter: Emit
             if resolve?.cellPersistancy == .persistant {
                 emitter = try await cellLoadingSequence(key: reference, loaders: [
@@ -2296,20 +2269,6 @@ public class CellResolver: CellResolverProtocol {
     }
     
 
-    private func shouldRefreshSharedCell(_ cell: Emit, for resolve: CellResolve?) async -> Bool {
-        guard let resolve,
-              resolve.cellScope == .scaffoldUnique else {
-            return false
-        }
-        guard let generalCell = cell as? GeneralCell else {
-            return false
-        }
-        guard let owner = try? await generalCell.getOwner(requester: resolve.owner) else {
-            return false
-        }
-        return owner.uuid != resolve.owner.uuid
-    }
-    
     private func createCell(reference: String, requester: Identity) async throws -> Emit {
         guard let resolve = await auditor.loadNamedResolve(reference) else {
             print("Error cell not found for: \(reference) at create cell")
@@ -2333,7 +2292,7 @@ public class CellResolver: CellResolverProtocol {
             throw CellResolverError.cellNotFound
         }
         await ensurePersistedCellMasterKeyLoaded()
-        let instance = try await resolve.new()
+        let instance = try await resolve.new(requester: resolve.ownerForNewSharedCell())
         guard let cell = instance as? Emit else {
             print("Error cell not found for: \(reference) at create and register cell(2)")
             throw CellResolverError.cellNotFound
@@ -2806,21 +2765,11 @@ public class CellResolver: CellResolverProtocol {
         }
     }
 
-    public func refreshNamedResolveOwnersFromCurrentVault() async {
-        guard let identityVault = CellBase.defaultIdentityVault else {
-            return
-        }
-        let resolves = await auditor.namedResolves()
-        for resolve in resolves {
-            guard let identity = await identityVault.identity(
-                for: resolve.identityDomain,
-                makeNewIfNotFound: true
-            ) else {
-                continue
-            }
-            resolve.owner = identity
-        }
-    }
+    /// Does nothing. A resolve no longer stores an owner: the Identity for its
+    /// domain is looked up in the current vault when a shared Cell is created,
+    /// and an existing Cell keeps the owner it has. Remove the call.
+    @available(*, deprecated, message: "Resolves hold no owner. Remove the call; existing Cells keep their own owner.")
+    public func refreshNamedResolveOwnersFromCurrentVault() async {}
     
     public func registerNamedEmitCell(name: String, emitCell: Emit, scope: CellUsageScope = .scaffoldUnique /*, persistancy: Persistancy = .ephemeral */, identity: Identity) async throws {
         if scope == .identityUnique {
@@ -2965,8 +2914,9 @@ public class CellResolver: CellResolverProtocol {
         guard ObjectIdentifier(resolve.cellType) == ObjectIdentifier(expectedType) else {
             return .rejected(.resolveTypeMismatch)
         }
-        guard resolve.owner.uuid == requester.uuid,
-              let resolveOwnerFingerprint = resolve.owner.signingPublicKeyFingerprint,
+        guard let domainIdentity = await resolve.existingDomainIdentity(),
+              domainIdentity.uuid == requester.uuid,
+              let resolveOwnerFingerprint = domainIdentity.signingPublicKeyFingerprint,
               resolveOwnerFingerprint == requester.signingPublicKeyFingerprint else {
             return .rejected(.resolveOwnerMismatch)
         }
