@@ -639,9 +639,9 @@ public class OrchestratorCell: GeneralCell {
         var reversedNamedCells = [String : String]()
         for (name, uuid) in namedEmitters {
             CellBase.diagnosticLog("Validating named cell \(name)=\(uuid)", domain: .resolver)
-            let cellDirURL = docDirURL.appending(path: uuid)
-            let fileManager = FileManager.default
-            if fileManager.fileExists(atPath: cellDirURL.path()) {
+            // Cells are stored under CellsContainer; older ones directly in the root.
+            let candidates = [docDirURL.appending(path: "CellsContainer").appending(path: uuid), docDirURL.appending(path: uuid)]
+            if candidates.contains(where: { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }) {
                 validatedNamedCells[name] = uuid
                 reversedNamedCells[uuid] = name
             }

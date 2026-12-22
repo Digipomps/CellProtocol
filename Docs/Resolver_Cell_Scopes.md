@@ -38,6 +38,40 @@ For `identityUnique` and `entityUnique` resolves with `persistency: .persistant`
 Non-persistent (`ephemeral`) owner-bound resolves keep the earlier behaviour: when
 the instance is gone from memory, the next resolve creates a new one.
 
+## Persistent shared Cells
+
+For `scaffoldUnique` resolves with `persistency: .persistant` a name and the Cell
+stored under it are kept together:
+
+- The resolver keeps name → Cell UUID itself, in memory and in
+  `SharedCellRegister.json` under `CellBase.documentRootPath` (mode 0600).
+- Creating a shared Cell is one operation: data on disk, name on disk, then
+  visible to requesters. If a step fails, the resolve fails and nothing is left.
+- If the name is known and the stored Cell is missing or unreadable, the resolve
+  fails with `CellSetupError.persistedCellUnavailable`. **No new, empty Cell is
+  created beside it**, and the name is kept for repair.
+- The Identity that is `owner` in the Cell is ground truth. The resolve's
+  identity domain is used only to find the owner of a Cell that is about to be
+  created for the first time. The host provisions that Identity; the resolver
+  never creates one.
+- A host table given to `setNamedCells` adds names. It cannot remove or move a
+  name that has a stored Cell, and neither can `registerNamedEmitCell`.
+  `unregisterEmitCell` takes a Cell out of memory, not out of the register.
+- If the register exists but cannot be read, new persistent shared Cells are
+  refused and the file is left untouched. A host with stored data also calls
+  `requireSharedCellRegister(true)` at start, so that a *missing* register is an
+  error too. `provisionSharedCellRegister()` creates it, once, when the scaffold
+  is provisioned.
+- `removeSharedCellName(_:requester:)` is the only way to remove a name. The
+  Cell's owner or the scaffold owner (`setScaffoldOwner`) must prove their key.
+  The stored data is kept. With a scaffold owner set, only that owner may call
+  `setNamedCells`.
+- When a Cell's data is deleted because its own lifetime ran out, its names are
+  released with it.
+
+A UUID is an address, not a name, and does not enter the name table.
+`ephemeral` shared Cells are recreated as before and never recorded.
+
 ## entityUnique after a restart
 
 Link records are restored from the owner's EntityAnchor. Before a requester with
