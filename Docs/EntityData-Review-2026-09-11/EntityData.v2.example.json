@@ -463,5 +463,33 @@
         ]
       }
     }
+  },
+  "storageContract": {
+    "placements": {
+      "relations": {
+        "family": "relations",
+        "accessLevel": "always-available",
+        "authority": {
+          "weight": 1.0,
+          "reference": "cell://sky.example/entity/relations"
+        },
+        "replicas": [
+          {
+            "weight": 0.5,
+            "reference": "cell://eier-mac.example/entity/relations"
+          }
+        ],
+        "epoch": 0,
+        "movePolicyRef": "default"
+      }
+    },
+    "moveSignals": [],
+    "movePolicies": {
+      "default": {
+        "id": "default",
+        "mode": "ask-first",
+        "default": true
+      }
+    }
   }
 }
