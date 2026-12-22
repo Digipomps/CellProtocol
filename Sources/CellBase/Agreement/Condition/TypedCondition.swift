@@ -21,6 +21,8 @@ struct TypedCondition: Codable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         type = try values.decode(ConditionType.self, forKey: .type)
         switch type {
+        case .login:
+            condition = try values.decode(LoginCondition.self, forKey: .condition)
         case .httpRequest:
             condition = try values.decode(DummyCondition.self, forKey: .condition)
         case .grant:
@@ -46,6 +48,10 @@ struct TypedCondition: Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(type, forKey: .type)
         switch type {
+        case .login:
+            if let login = condition as? LoginCondition {
+                try container.encode(login, forKey: .condition)
+            }
         case .httpRequest:
             if let encodeCondition = condition as? DummyCondition {
                 try container.encode(encodeCondition, forKey: .condition)
