@@ -1,6 +1,6 @@
 # Beslutning 18.12.2026: lagringskontrakt for entitetsdata (`entities.storageContract`)
 
-Status: besluttet som formål og kontrakt (G1 18.12 18:16, G2 18.12 21:50 Oslo). Ikke implementert i Swift. Skjemaendringen gjøres som byggesteg (`apply_decisions_2026_12_18_storage_contract.py`), aldri for hånd.
+Status: besluttet som formål og kontrakt (G1 18.12 18:16, G2 18.12 21:50 Oslo). Ikke implementert i Swift. Skjemaendringen gjøres som byggesteg (`apply_decisions_2026_12_22_storage_contract.py`), aldri for hånd.
 
 PDD: CellProtocolDocuments/Deliverables/PDD_entitetsdata-plassering_2026-12-18/ (purposeRef-rot `purpose://candidate.entitetsdata-plassering.root`).
 
