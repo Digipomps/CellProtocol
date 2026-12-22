@@ -68,6 +68,7 @@ struct CellGridView: View {
     @Environment(\.skeletonNativeActionScope) private var actionScope
     @Environment(\.skeletonRenderData) private var renderData
     @Environment(\.skeletonLayoutContext) private var layoutContext
+    @Environment(\.skeletonEditorPath) private var editorPath
     @EnvironmentObject var viewModel: PortholeViewModel
 
     init(skeletonGrid: SkeletonGrid, userInfoValue: ValueType? = nil) {
@@ -107,6 +108,7 @@ struct CellGridView: View {
                 ForEach(SkeletonNativeChild.children(skeletonGrid.elements)) { child in
                     SkeletonView(element: child.element, userInfoValue: userInfoValue, renderData: renderData)
                         .environment(\.skeletonLayoutContext, childLayout(child.index))
+                        .environment(\.skeletonEditorPath, editorPath.skeletonEditorChild(child.index))
                         .environmentObject(viewModel)
                 }
             }
@@ -140,6 +142,7 @@ struct CellGridView: View {
                 renderData: (renderData ?? SkeletonRenderDataContext(root: userInfoValue)).row(gridResolvedUserInfoValue(from: value))
             )
             .environmentObject(viewModel)
+            .environment(\.skeletonEditorPath, nil)
         } else {
             VTVF.view(for: value)
         }
