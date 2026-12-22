@@ -177,10 +177,22 @@ final class SharedCellRegisterTests: XCTestCase {
         XCTAssertEqual(again.uuid, first.uuid)
     }
 
+    func testCellMadeByTheHostIsStoredTogetherWithItsName() async throws {
+        let owner = try await provision(domain)
+        let name = uniqueName()
+        try await register(name)
+        let made = await GeneralCell(owner: owner)
+        try await resolver.registerNamedEmitCell(name: name, emitCell: made, scope: .scaffoldUnique, identity: owner)
+        try await restart(name)
+        let again = try await resolve(name, owner)
+        XCTAssertEqual(again.uuid, made.uuid)
+    }
+
     func testHostNamesAreAdoptedWhenTheResolveIsRegisteredLater() async throws {
         let (name, owner, first) = try await createSharedCell()
         try FileManager.default.removeItem(at: registerURL)
         await resolver.resetRuntimeStateForTesting()
+        useStorage(PlainFileCellStorage(root: root))
         await resolver.setNamedCells([name: first.uuid], requester: owner)
         try await register(name)
         XCTAssertEqual(try storedNames(), [name: first.uuid])
