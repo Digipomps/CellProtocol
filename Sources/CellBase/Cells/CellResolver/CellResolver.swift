@@ -2918,7 +2918,27 @@ public class CellResolver: CellResolverProtocol {
             
         case .scaffoldUnique:
             do {
-                try await auditor.registerReference(emitCell, endpoint: name)
+                if let resolve = await auditor.loadNamedResolve(name),
+                   resolve.cellScope == .scaffoldUnique,
+                   resolve.cellPersistancy == .persistant,
+                   await auditor.celluuid(for: name) == nil {
+                    // The host made the Cell itself. The name still must not
+                    // exist without stored data.
+                    guard await auditor.sharedRegisterAllowsNewCells() else {
+                        throw CellSetupError.persistedCellUnavailable
+                    }
+                    emitCell.cellScope = resolve.cellScope
+                    emitCell.persistancy = resolve.cellPersistancy
+                    let stored = try await storeNewSharedCell(emitCell)
+                    try await auditor.registerNewSharedCell(emitCell, name: name, stored: stored)
+                } else {
+                    try await auditor.registerReference(emitCell, endpoint: name)
+                }
+            } catch let error as CellSetupError {
+                throw error
+            } catch let error as ResolverAuditor.DurableRegisterError {
+                CellBase.diagnosticLog("Shared cell register write failed endpoint=\(name): \(error)", domain: .resolver)
+                throw CellSetupError.persistedCellUnavailable
             } catch ResolverAuditor.AuditorError.nameHeldByStoredCell {
                 CellBase.diagnosticLog(
                     "Refusing to register \(emitCell.uuid) as \(name): another stored Cell has that name",
