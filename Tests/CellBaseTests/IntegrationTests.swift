@@ -443,8 +443,13 @@ final class IntegrationTests: XCTestCase {
         } catch {
             XCTFail("Unexpected unavailable Porthole error: \(error)")
         }
+        // Nothing from the Porthole's own IdentityNamedEmitters.json is imported
+        // while it is unavailable. The only mapping is the resolver's own durable
+        // record of the stored Porthole, kept so no replacement is created.
         let unavailableMappings = await resolver.identityNamedCells(requester: ownerA)
-        XCTAssertTrue(unavailableMappings.isEmpty)
+        XCTAssertNil(unavailableMappings[ownerA.uuid]?["OwnerOnly"])
+        XCTAssertNil(unavailableMappings[ownerB.uuid])
+        XCTAssertEqual(unavailableMappings[ownerA.uuid]?["Porthole"], ownerAPorthole.uuid)
         XCTAssertEqual(try Data(contentsOf: encryptedCellURL), encryptedBefore)
         CellBase.persistedCellMasterKey = Data(repeating: 0x37, count: 32)
 
@@ -483,7 +488,8 @@ final class IntegrationTests: XCTestCase {
             XCTFail("Unexpected owner-authority readiness error: \(error)")
         }
         let mappingsAfterFailedReadiness = await resolver.identityNamedCells(requester: ownerA)
-        XCTAssertTrue(mappingsAfterFailedReadiness.isEmpty)
+        XCTAssertNil(mappingsAfterFailedReadiness[ownerA.uuid]?["OwnerOnly"])
+        XCTAssertNil(mappingsAfterFailedReadiness[ownerB.uuid])
 
         CellBase.defaultIdentityVault = vault
         try await retryPorthole.ensureRuntimeReady()
