@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "dateEncoding": "Swift Codable Date, seconds since 2001-01-01T00:00:00Z",
+  "revokedKeysEncoding": "TimeInterval, seconds since 1970-01-01T00:00:00Z",
+  "now": 820000000,
+  "cellUUID": "00000000-0000-0000-0000-000000000002",
+  "subjectUUID": "00000000-0000-0000-0000-000000000003",
+  "signingKeyFingerprint": "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "condition": {
+    "type": "lookup",
+    "condition": {
+      "uuid": "00000000-0000-0000-0000-000000000004",
+      "name": "Lookup condition",
+      "keypath": "target.group.admission.invited",
+      "expectedValue": true
+    }
+  },
+  "cases": [
+    {
+      "name": "valid",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "invitation.expiresAt": "seconds since 2001-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "invitation": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "cellUUID": "00000000-0000-0000-0000-000000000002",
+        "subjectUUID": "00000000-0000-0000-0000-000000000003",
+        "signingKeyFingerprint": "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "expiresAt": 820000060
+      },
+      "decodes": true,
+      "admits": true
+    },
+    {
+      "name": "wrongCell",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "invitation.expiresAt": "seconds since 2001-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "invitation": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "cellUUID": "00000000-0000-0000-0000-000000000005",
+        "subjectUUID": "00000000-0000-0000-0000-000000000003",
+        "signingKeyFingerprint": "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "expiresAt": 820000060
+      },
+      "decodes": true,
+      "admits": false
+    },
+    {
+      "name": "wrongKey",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "invitation.expiresAt": "seconds since 2001-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "invitation": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "cellUUID": "00000000-0000-0000-0000-000000000002",
+        "subjectUUID": "00000000-0000-0000-0000-000000000003",
+        "signingKeyFingerprint": "EdDSA:Curve25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+        "expiresAt": 820000060
+      },
+      "decodes": true,
+      "admits": false
+    },
+    {
+      "name": "expired",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "invitation.expiresAt": "seconds since 2001-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "invitation": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "cellUUID": "00000000-0000-0000-0000-000000000002",
+        "subjectUUID": "00000000-0000-0000-0000-000000000003",
+        "signingKeyFingerprint": "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "expiresAt": 819999999
+      },
+      "decodes": true,
+      "admits": false
+    },
+    {
+      "name": "atDeadline",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "invitation.expiresAt": "seconds since 2001-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "invitation": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "cellUUID": "00000000-0000-0000-0000-000000000002",
+        "subjectUUID": "00000000-0000-0000-0000-000000000003",
+        "signingKeyFingerprint": "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "expiresAt": 820000000
+      },
+      "decodes": true,
+      "admits": false
+    },
+    {
+      "name": "unknownField",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "invitation.expiresAt": "seconds since 2001-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "invitation": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "cellUUID": "00000000-0000-0000-0000-000000000002",
+        "subjectUUID": "00000000-0000-0000-0000-000000000003",
+        "signingKeyFingerprint": "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "expiresAt": 820000060,
+        "unrecognized": true
+      },
+      "decodes": false,
+      "admits": false
+    },
+    {
+      "name": "missingField",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "invitation.expiresAt": "seconds since 2001-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "invitation": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "cellUUID": "00000000-0000-0000-0000-000000000002",
+        "subjectUUID": "00000000-0000-0000-0000-000000000003",
+        "expiresAt": 820000060
+      },
+      "decodes": false,
+      "admits": false
+    },
+    {
+      "name": "removed",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "admissionAt": "seconds since 2001-01-01T00:00:00Z",
+        "groupInvitations.revokedKeys.*.*": "seconds since 1970-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "admissionAt": 820000010,
+      "groupInvitations": {
+        "invitations": [],
+        "revokedKeys": {
+          "00000000-0000-0000-0000-000000000003": {
+            "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=": 1798307205
+          }
+        }
+      },
+      "decodes": true,
+      "admits": false
+    },
+    {
+      "name": "reinvited",
+      "timeEncoding": {
+        "now": "seconds since 2001-01-01T00:00:00Z",
+        "admissionAt": "seconds since 2001-01-01T00:00:00Z",
+        "groupInvitations.revokedKeys.*.*": "seconds since 1970-01-01T00:00:00Z",
+        "groupInvitations.invitations[].expiresAt": "seconds since 2001-01-01T00:00:00Z",
+        "group.invite.expiresAt": "ISO 8601 with timezone, no fractional seconds"
+      },
+      "admissionAt": 820000010,
+      "groupInvitations": {
+        "invitations": [
+          {
+            "id": "00000000-0000-0000-0000-000000000006",
+            "cellUUID": "00000000-0000-0000-0000-000000000002",
+            "subjectUUID": "00000000-0000-0000-0000-000000000003",
+            "signingKeyFingerprint": "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            "expiresAt": 820000060
+          }
+        ],
+        "revokedKeys": {
+          "00000000-0000-0000-0000-000000000003": {
+            "EdDSA:Curve25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=": 1798307205
+          }
+        }
+      },
+      "decodes": true,
+      "admits": true
+    }
+  ]
+}

@@ -167,6 +167,12 @@ struct AdmissionFactScope: Codable, Hashable, Sendable {
     let fingerprint: String
     let path: String
 
+    init(invitation: GroupInvitation, path: String) {
+        uuid = invitation.subjectUUID
+        fingerprint = invitation.signingKeyFingerprint
+        self.path = path
+    }
+
     init?(_ identity: Identity, path: String) {
         guard let key = identity.signingPublicKeyFingerprint else { return nil }
         uuid = identity.uuid
@@ -188,8 +194,53 @@ struct AdmissionFactScope: Codable, Hashable, Sendable {
 }
 
 actor GeneralAuditor {
-    typealias AuthorizationSnapshot = (revision: Int, contracts: [Contract], members: [Identity],
-                                  revokedBefore: [String: TimeInterval], factCutoffs: [AdmissionFactScope: TimeInterval])
+    struct GroupState: Codable {
+        var invitations: [GroupInvitation] = []
+        var revokedKeys: [String: [String: TimeInterval]] = [:]
+
+        func invitation(cell: String, uuid: String, fingerprint: String) -> GroupInvitation? {
+            invitations.first {
+                $0.matches(cell: cell, uuid: uuid, fingerprint: fingerprint)
+            }
+        }
+    }
+
+    struct AuthorizationSnapshot {
+        var revision = 0
+        var contracts: [Contract] = []
+        var revokedBefore: [String: TimeInterval] = [:]
+        var factCutoffs: [AdmissionFactScope: TimeInterval] = [:]
+        var group: GroupState?
+
+        // Populated only on a read by the cell that owns the verification policy.
+        // A raw actor snapshot is never evidence of active membership.
+        var members: [Identity] = []
+
+        static func subjects(of contracts: [Contract]) -> [Identity] {
+            var seen: [String: Set<String>] = [:]
+            return contracts.compactMap { contract in
+                let subject = contract.subject
+                guard let key = subject.signingPublicKeyFingerprint,
+                      seen[subject.uuid, default: []].insert(key).inserted else { return nil }
+                return subject.publicIdentitySnapshot()
+            }
+        }
+
+        func cutoff(for subject: Identity) -> TimeInterval {
+            let key = subject.signingPublicKeyFingerprint ?? ""
+            return max(revokedBefore[subject.uuid] ?? -.infinity,
+                       group?.revokedKeys[subject.uuid]?[key] ?? -.infinity)
+        }
+
+        func permits(_ contract: Contract) -> Bool {
+            contract.issuedAt > cutoff(for: contract.subject) &&
+                AdmissionFactScope.scopes(contract.agreement, for: contract.subject).allSatisfy {
+                    contract.issuedAt > (factCutoffs[$0] ?? -.infinity)
+                }
+        }
+    }
+
+    private var group: GroupState?
     private var subscribedFeeds: [String: AnyPublisher<FlowElement, Error>] = [:]
     private var pendingFlowSubscriptionIDs: [String: String] = [:]
     private var pendingFlowSubscriptionFlights: [String: FlowSubscriptionFlight] = [:]
@@ -451,52 +502,48 @@ actor GeneralAuditor {
     private var authorizationRevision = 0
     private var factCutoffs: [AdmissionFactScope: TimeInterval] = [:]
     private var revokedBefore: [String: TimeInterval] = [:]
-    func loadContracts() -> [Contract] {
-        return contracts
-    }
-    func addContract(_ contract: Contract) {
+    private func addContract(_ contract: Contract) {
         contracts.removeAll(where: {
             $0.uuid == contract.uuid ||
                 $0.authorizationDeduplicationKey == contract.authorizationDeduplicationKey
         })
         contracts.append(contract)
     }
-    func replaceContracts(_ contracts: [Contract]) {
-        self.contracts = contracts
-    }
-    func removeContract(contract: Contract) {
-        contracts.removeAll(where: { storedContract in
-            storedContract.uuid == contract.uuid
-        })
-    }
 
-    func removeContracts(subjectUUID: String) {
-        contracts.removeAll { $0.subject.uuid == subjectUUID }
+    func changeGroup(restoring persisted: AuthorizationSnapshot,
+                     _ change: (inout GroupState) -> Void) -> AuthorizationSnapshot {
+        hydrateAuthorizationIfEmpty(from: persisted)
+        var state = group ?? GroupState()
+        change(&state)
+        group = state
+        authorizationRevision += 1
+        return authorizationSnapshot()
     }
-    
-    private var members = [Identity]()
 
     func installAuthorization(
         contract: Contract,
-        member: Identity,
-        restoring persisted: AuthorizationSnapshot
+        member _: Identity,
+        restoring persisted: AuthorizationSnapshot,
+        supersededByTemplateChange: Data? = nil
     ) -> AuthorizationSnapshot {
         hydrateAuthorizationIfEmpty(from: persisted)
-        guard contract.issuedAt > (revokedBefore[contract.subject.uuid] ?? -.infinity),
-              AdmissionFactScope.scopes(contract.agreement, for: contract.subject).allSatisfy({
-                  contract.issuedAt > (factCutoffs[$0] ?? -.infinity)
-              }) else {
+        guard authorizationSnapshot().permits(contract) else {
             return authorizationSnapshot()
         }
         if contract.targetCellUUID != nil {
             let previous = contracts.filter { $0.subject.referencesSameSigningIdentity(as: contract.subject) && $0.targetCellUUID == contract.targetCellUUID }
-            guard previous.allSatisfy({ $0.uuid == contract.uuid || $0.expiresAt < contract.expiresAt }) else {
+            // A shorter template can require an earlier expiry. Only a newer
+            // signature may replace the exact, now incompatible agreement.
+            guard previous.allSatisfy({ prior in
+                if prior.uuid == contract.uuid || prior.expiresAt < contract.expiresAt { return true }
+                guard let supersededByTemplateChange, prior.issuedAt < contract.issuedAt else { return false }
+                return (try? prior.signedContentDigest()) == supersededByTemplateChange
+            }) else {
                 return authorizationSnapshot()
             }
             contracts.removeAll { $0.subject.referencesSameSigningIdentity(as: contract.subject) && $0.targetCellUUID == contract.targetCellUUID }
         }
         addContract(contract)
-        addMember(member)
         authorizationRevision += 1
         return authorizationSnapshot()
     }
@@ -525,15 +572,30 @@ actor GeneralAuditor {
         contracts.removeAll { contract in
             scope.matches(contract.subject) && affected.contains { $0.uuid == contract.uuid }
         }
-        if !contracts.contains(where: { scope.matches($0.subject) }) {
-            members.removeAll { scope.matches($0) }
-        }
         authorizationRevision += 1
+        return authorizationSnapshot()
+    }
+
+    func revokeInvitation(_ invitation: GroupInvitation, paths: [String], revokedAt: TimeInterval,
+                          restoring persisted: AuthorizationSnapshot) -> AuthorizationSnapshot {
+        hydrateAuthorizationIfEmpty(from: persisted)
+        group?.invitations.removeAll { $0.id == invitation.id }
+        authorizationRevision += 1
+        for path in paths {
+            let scope = AdmissionFactScope(invitation: invitation, path: path)
+            if let observed = observedContract(requiring: scope, restoring: persisted) {
+                _ = endAgreements(requiring: scope, at: revokedAt, observed: observed, restoring: persisted)
+            } else {
+                // Cover first signatures in flight, including legacy lookup paths.
+                factCutoffs[scope] = max(revokedAt, factCutoffs[scope]?.nextUp ?? -.infinity)
+            }
+        }
         return authorizationSnapshot()
     }
 
     func removeAuthorization(
         subjectUUID: String,
+        fingerprint: String? = nil,
         revokedAt: TimeInterval,
         restoring persisted: AuthorizationSnapshot
     ) -> AuthorizationSnapshot {
@@ -541,11 +603,24 @@ actor GeneralAuditor {
         // Advance on every removal, including a frozen clock. Also cover any
         // currently installed contract timestamp, so removal cannot be undone
         // by replaying a locally reissued contract just beyond the prior cutoff.
-        let previous = revokedBefore[subjectUUID]?.nextUp ?? -.infinity
-        let installed = contracts.filter { $0.subject.uuid == subjectUUID }.map(\.issuedAt).max() ?? -.infinity
-        revokedBefore[subjectUUID] = max(revokedAt, max(previous, installed))
-        contracts.removeAll { $0.subject.uuid == subjectUUID }
-        members.removeAll { $0.uuid == subjectUUID }
+        func matches(_ contract: Contract) -> Bool {
+            contract.subject.uuid == subjectUUID &&
+                (fingerprint == nil || contract.subject.signingPublicKeyFingerprint == fingerprint)
+        }
+        let installed = contracts.filter(matches).map(\.issuedAt).max() ?? -.infinity
+        if let fingerprint {
+            guard var state = group else { return authorizationSnapshot() }
+            let previous = state.revokedKeys[subjectUUID]?[fingerprint]?.nextUp ?? -.infinity
+            state.revokedKeys[subjectUUID, default: [:]][fingerprint] = max(revokedAt, previous, installed)
+            group = state
+        } else {
+            let previous = revokedBefore[subjectUUID]?.nextUp ?? -.infinity
+            revokedBefore[subjectUUID] = max(revokedAt, previous, installed)
+        }
+        group?.invitations.removeAll {
+            $0.subjectUUID == subjectUUID && (fingerprint == nil || $0.signingKeyFingerprint == fingerprint)
+        }
+        contracts.removeAll(where: matches)
         authorizationRevision += 1
         return authorizationSnapshot()
     }
@@ -560,37 +635,18 @@ actor GeneralAuditor {
         return removeAuthorization(subjectUUID: command.subjectUUID, revokedAt: max(command.issuedAt, cutoff), restoring: persisted)
     }
 
-    func replaceAuthorization(
-        contracts: [Contract],
-        members: [Identity],
-        revision: Int,
-        revokedBefore: [String: TimeInterval],
-        factCutoffs: [AdmissionFactScope: TimeInterval]
-    ) -> AuthorizationSnapshot {
-        guard revision >= authorizationRevision else {
-            return authorizationSnapshot()
-        }
-        self.contracts = contracts
-        self.revokedBefore = revokedBefore
-        self.factCutoffs = factCutoffs
-        self.members = members
-        authorizationRevision = max(authorizationRevision, revision)
+    func authorizationSnapshot(restoring persisted: AuthorizationSnapshot) -> AuthorizationSnapshot {
+        hydrateAuthorizationIfEmpty(from: persisted)
         return authorizationSnapshot()
     }
 
     private func hydrateAuthorizationIfEmpty(from persisted: AuthorizationSnapshot) {
-        guard contracts.isEmpty,
-              members.isEmpty,
-              authorizationRevision == 0,
-              persisted.revision >= authorizationRevision,
-              persisted.contracts.isEmpty == false || persisted.members.isEmpty == false || !persisted.revokedBefore.isEmpty || !persisted.factCutoffs.isEmpty else {
-            return
-        }
+        guard authorizationRevision == 0, contracts.isEmpty, group == nil else { return }
         contracts = persisted.contracts
         revokedBefore = persisted.revokedBefore
         factCutoffs = persisted.factCutoffs
-        members = persisted.members
-        authorizationRevision = max(authorizationRevision, persisted.revision)
+        group = persisted.group
+        authorizationRevision = persisted.revision
     }
 
     // A synchronous effect here cannot interleave with actor revocation.
@@ -599,34 +655,10 @@ actor GeneralAuditor {
     }
 
     func authorizationSnapshot() -> AuthorizationSnapshot {
-        (authorizationRevision, contracts, members, revokedBefore, factCutoffs)
+        AuthorizationSnapshot(revision: authorizationRevision, contracts: contracts,
+                              revokedBefore: revokedBefore, factCutoffs: factCutoffs, group: group)
     }
-    
-    func loadMembers() -> [Identity] {
-        return members
-    }
-    func addMember(_ member: Identity) {
-        members.removeAll(where: { storedMember in
-            storedMember.referencesSameSigningIdentity(as: member)
-        })
-        members.append(member)
-    }
-    func replaceMembers(_ members: [Identity]) {
-        self.members = members
-    }
-    func removeMember(_ member: Identity) {
-        members.removeAll(where: { storedMember in
-            storedMember == member
-        })
-    }
-    func removeMember(_ uuid: String) {
-        members.removeAll(where: { storedMember in
-            storedMember.uuid == uuid
-        })
-    }
-    
 
-    
     func auditorState() -> String {
         "connectedCellPublishers: \(connectedCellEmitters.count) subscribedFeeds: \(subscribedFeeds.count)"
     }

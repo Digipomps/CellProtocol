@@ -137,15 +137,14 @@ final class ChatAgreementAdmissionTests: XCTestCase {
         let unchanged = try await f.cell.get(keypath: "audience.admissionConditions", requester: f.owner)
         XCTAssertEqual(try names(unchanged), ["invitationAccepted"])
 
-        // The proof carries both signatures, so whoever delivers it, it admits the invitee only.
-        let relayed = try await f.cell.set(
-            keypath: "audience.acceptInvitationArtifact",
-            value: .object(["artifact": .object(f.artifact), "acceptance": .object(f.acceptance)]),
-            requester: f.stranger
-        )
-        guard case let .object(relayedObject)? = relayed else { return XCTFail("relay failed: \(String(describing: relayed))") }
-        XCTAssertEqual(relayedObject.keys.sorted(), ["status"])
-        XCTAssertEqual(ExploreContract.string(from: relayedObject["status"]), "received")
+        let payload = ValueType.object(["artifact": .object(f.artifact), "acceptance": .object(f.acceptance)])
+        do {
+            _ = try await f.cell.set(keypath: "audience.acceptInvitationArtifact", value: payload, requester: f.stranger)
+            XCTFail("Third-party acceptance")
+        } catch FlowError.denied { }
+        let before = await f.cell.addAgreement(try await request(from: f.cell, requester: f.guest), for: f.guest)
+        XCTAssertEqual(before, .rejected)
+        _ = try await f.cell.set(keypath: "audience.acceptInvitationArtifact", value: payload, requester: f.guest)
         let strangerState = await f.cell.addAgreement(try await request(from: f.cell, requester: f.stranger), for: f.stranger)
         XCTAssertEqual(strangerState, .rejected)
         let guestState = await f.cell.addAgreement(try await request(from: f.cell, requester: f.guest), for: f.guest)
@@ -216,20 +215,23 @@ final class ChatAgreementAdmissionTests: XCTestCase {
         }
         func assertPrivate() async throws {
             for requester in [f.stranger, f.guest.publicIdentitySnapshot(), wrongKey] {
-                let checks = try await inspect(requester, artifact: f.artifact)
-                XCTAssertEqual(checks.keys.sorted(), ["expired", "signatureValid"])
-                XCTAssertEqual(ExploreContract.bool(from: checks["signatureValid"]), true)
-                XCTAssertEqual(ExploreContract.bool(from: checks["expired"]), false)
-                let reply = try await f.cell.set(keypath: "audience.acceptInvitationArtifact",
-                                                 value: delivery, requester: requester)
-                let receipt = try XCTUnwrap(ExploreContract.object(from: reply))
-                XCTAssertEqual(receipt.keys.sorted(), ["status"])
-                XCTAssertEqual(ExploreContract.string(from: receipt["status"]), "received")
+                do {
+                    _ = try await inspect(requester, artifact: f.artifact)
+                    XCTFail("Inspected another identity's invitation")
+                } catch FlowError.denied { }
+                do {
+                    _ = try await f.cell.set(keypath: "audience.acceptInvitationArtifact",
+                                             value: delivery, requester: requester)
+                    XCTFail("Accepted another identity's invitation")
+                } catch FlowError.denied { }
             }
         }
         _ = try await f.cell.set(keypath: "audience.inviteIdentities",
                                  value: .list([.identity(f.stranger.publicIdentitySnapshot())]), requester: f.owner)
         try await assertPrivate()
+        let pending = try await inspect(f.guest, artifact: f.artifact)
+        XCTAssertEqual(ExploreContract.string(from: pending["recordStatus"]), "pending")
+        _ = try await f.cell.set(keypath: "audience.acceptInvitationArtifact", value: delivery, requester: f.guest)
         for requester in [f.guest, f.owner] {
             let details = try await inspect(requester, artifact: f.artifact)
             XCTAssertEqual(ExploreContract.string(from: details["recordStatus"]), "accepted")
@@ -250,9 +252,10 @@ final class ChatAgreementAdmissionTests: XCTestCase {
         }
         var tampered = f.artifact
         tampered["topic"] = .string("tampered")
-        let invalid = try await inspect(f.guest, artifact: tampered)
-        XCTAssertEqual(invalid.keys.sorted(), ["expired", "signatureValid"])
-        XCTAssertEqual(ExploreContract.bool(from: invalid["signatureValid"]), false)
+        do {
+            _ = try await inspect(f.guest, artifact: tampered)
+            XCTFail("Inspected a tampered invitation")
+        } catch FlowError.denied { }
         for (operation, reason) in [("revokeInvites", "revoked"), ("declineInvites", "declined"),
                                     ("generateInvitationArtifacts", "superseded"), ("clearInvites", "not found")] {
             _ = try await f.cell.set(keypath: "audience." + operation, value: .null, requester: f.owner)
@@ -422,6 +425,10 @@ final class ChatAgreementAdmissionTests: XCTestCase {
         XCTAssertEqual(initial.contracts.first?.signature, contract.signature)
         let sent = try await cell.set(keypath: "sendMessage", value: .string("legacy"), requester: guest)
         XCTAssertEqual(ExploreContract.string(from: ExploreContract.object(from: sent)?["status"]), "sent")
+        do {
+            _ = try await cell.set(keypath: "audience.revokeInvites", value: .null, requester: guest)
+            XCTFail("A signed legacy administration grant must not override the owner check")
+        } catch CellAuthorizationError.denied { }
         _ = try await cell.set(keypath: "audience.revokeInvites", value: .list([.string(guest.uuid)]), requester: owner)
         do {
             _ = try await cell.set(keypath: "sendMessage", value: .string("revoked"), requester: guest)
