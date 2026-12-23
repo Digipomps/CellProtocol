@@ -259,6 +259,30 @@ public actor IdentityLinkRegistry {
             .sorted { $0.linkedAt < $1.linkedAt }
     }
 
+    /// Sant når eierens lenker er lagt inn med `register` eller `restore` i denne prosessen
+    /// (også når listen er tom). Usant etter omstart til eierens EntityAnchor er lastet.
+    public func hasLoadedLinks(ownerUUID: String) -> Bool {
+        linksByOwner[ownerUUID] != nil
+    }
+
+    /// Eierne `requesterUUID` er verifisert lenket til som samme entitet for `domain`, med
+    /// de samme kravene som `sameEntityLink`. Brukes av `entityUnique` for å finne entitetens
+    /// instans. Flere enn én eier er tvetydig, og kalleren skal da feile lukket.
+    public func sameEntityOwnerUUIDs(
+        requesterUUID: String,
+        requesterSigningKey: Data?,
+        domain: String
+    ) -> [String] {
+        linksByOwner.keys.filter { ownerUUID in
+            ownerUUID != requesterUUID && sameEntityLink(
+                ownerUUID: ownerUUID,
+                requesterUUID: requesterUUID,
+                requesterSigningKey: requesterSigningKey,
+                domain: domain
+            ) != nil
+        }.sorted()
+    }
+
     /// Feiler lukket: status må være aktiv, UUID *og* signeringsnøkkel må matche den lenkede
     /// identiteten, scopet må gi «samme entitet», og domenet må stå eksplisitt i `approvedDomains`.
     /// Resolveren må i tillegg la requesteren bevise kontroll over nøkkelen (`checkIdentityOrigin`).

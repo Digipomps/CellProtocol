@@ -115,7 +115,7 @@ jobs:
             EntityRelationAdmissionSecurityTests CellStoragePathPolicyTests VaultCellTests VaultIdeaRetentionTests \
             SkeletonDataBindingTests SkeletonEditingTests SkeletonReachabilityAuditTests SkeletonConfigurationCheckTests SkeletonHelpPackTests SkeletonHelpTests InteropFixturesV1Tests InteropFixturesV1OrganizationCases InteropFixturesV1MembershipCases ValueTypeEquatableTests EntityAuthorityReplicaStoreTests FlowPlacementTests \
             FlowPlacementRunnerTests IdentityLinkClientTests \
-            GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests GroupMembershipTests; do
+            GovernancePolicyEvaluatorTests OrganizationGenesisTests OrganizationVaultTests OrganizationVaultRestoreTests GroupMembershipTests SharedCellOwnershipTests; do
             cp "Tests/CellBaseTests/${suite}.swift" "${gate_root}/Tests/DeviceIngressLinuxTests/"
           done
           cp Tests/CellBaseTests/TestSupport/TestEmitCell.swift \
