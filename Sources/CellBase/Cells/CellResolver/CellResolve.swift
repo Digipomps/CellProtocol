@@ -75,11 +75,27 @@ class CellResolve {
     let cellPersistancy: Persistancy
     let lifecyclePolicy: CellLifecyclePolicy?
     let resolver: CellResolver
-    var owner: Identity
 
-    func new() async throws -> OwnerInstantiable {
-        return await cellType.init(owner: owner) // Maybe a bit dirty but it should always return from vault
+    /// The Identity the current vault already holds for `identityDomain`, or
+    /// nil. Never creates one: provisioning identities is the host's decision.
+    func existingDomainIdentity() async -> Identity? {
+        await CellBase.defaultIdentityVault?.identity(for: identityDomain, makeNewIfNotFound: false)
     }
+
+    /// Owner of a shared Cell that is about to be created for the first time.
+    /// It has no meaning for a Cell that already exists: that Cell's own
+    /// `owner` is ground truth.
+    func ownerForNewSharedCell() async throws -> Identity {
+        guard let identity = await existingDomainIdentity() else {
+            CellBase.diagnosticLog(
+                "Refusing to create shared Cell \(name): the vault has no identity for domain \(identityDomain). The host must provision it explicitly.",
+                domain: .resolver
+            )
+            throw IdentityVaultError.noVaultIdentity
+        }
+        return identity
+    }
+
     func new(requester: Identity) async throws -> OwnerInstantiable {
         return await cellType.init(owner: requester) // Maybe a bit dirty but it should always return from vault
     }
@@ -89,13 +105,6 @@ class CellResolve {
         self.cellScope = cellScope
         self.identityDomain = identityDomain
         self.resolver = resolver
-//        self.owner = Identity() // Dummy
-        
-            guard let tmpOwner = await (CellBase.defaultIdentityVault?.identity(for: identityDomain, makeNewIfNotFound: true)) else {
-                throw IdentityVaultError.noVaultIdentity
-            }
-            self.owner = tmpOwner
-        
         self.cellPersistancy = percistancy // TODO: needs better encoding
         self.lifecyclePolicy = lifecyclePolicy
     }

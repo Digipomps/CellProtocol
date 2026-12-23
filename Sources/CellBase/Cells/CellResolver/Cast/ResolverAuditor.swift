@@ -431,15 +431,6 @@ actor ResolverAuditor {
         namedCellResolves[resolve.name] = resolve
     }
 
-    func unregisterSharedReference(endpoint: String) {
-        guard let uuid = namedCellsDict[endpoint] else {
-            return
-        }
-        namedCellsDict[endpoint] = nil
-        reversedNamedCellsDict[uuid] = nil
-        cellInstanceDict[uuid] = nil
-    }
-    
     func loadNamedResolve(_ name: String) -> CellResolve? {
         namedCellResolves[name]
     }
@@ -521,10 +512,6 @@ actor ResolverAuditor {
                 hasLifecyclePolicy: resolve.lifecyclePolicy != nil
             )
         }
-    }
-
-    func namedResolves() -> [CellResolve] {
-        Array(namedCellResolves.values)
     }
 
 #if DEBUG

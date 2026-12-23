@@ -139,7 +139,6 @@ public enum AppInitializer {
             }
             CellBase.defaultIdentityVault = identityVault
             await prepareLocalRuntime()
-            await CellResolver.sharedInstance.refreshNamedResolveOwnersFromCurrentVault()
 
             // 8) Optionally load default CellConfigurations from a folder (adjust to your environment)
             // if let defaultUrl = URL(string: "file:///Users/Shared/CellsContainer/CellConfigurations/") {
@@ -501,6 +500,9 @@ public enum AppInitializer {
 //                    self.cockpitCell = porthole
 //                    self.selectedAgreement = cockpitCell?.agreementTemplate
                 }
+                // The resolver never creates identities. "Identities" is a shared
+                // Cell in the default "scaffold" domain, so provision that here.
+                _ = await CellBase.defaultIdentityVault?.identity(for: "scaffold", makeNewIfNotFound: true)
                 // Make a Identities Cell for handling interactions with identities (never expose identity vaults)
                 try await resolver.addCellResolve(name: "Identities", cellScope: .scaffoldUnique, type: IdentitiesCell.self)
             }
