@@ -171,7 +171,9 @@ public class Agreement: Codable, Grantable {
             for condition in conditions {
                 
                 var type = ConditionType.httpRequest
-                if condition is GrantCondition { // remember to expand to prove later
+                if condition is LoginCondition {
+                    type = .login
+                } else if condition is GrantCondition {
                     type = .grant
                 } else if condition is ConditionalEngagement {
                     type = .engagement

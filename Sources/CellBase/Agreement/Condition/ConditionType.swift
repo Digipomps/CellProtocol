@@ -4,6 +4,7 @@
 import Foundation
 
 public enum ConditionType: String, Codable {
+    case login
     case httpRequest
     case grant
     case prove
