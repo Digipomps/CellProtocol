@@ -307,7 +307,9 @@ final class ResolverTests: XCTestCase {
         XCTAssertNil(rejectedMapping)
     }
 
-    func testPersistedNamedScaffoldRestoreRejectsResolveOwnerMismatch() async throws {
+    /// The Cell's owner may restore it. The resolve's identity domain says nothing
+    /// about who owns a Cell.
+    func testPersistedNamedScaffoldRestoreFollowsCellOwnerNotResolveDomain() async throws {
         let resolver = CellResolver.sharedInstance
         resolver.tcUtility = TypedCellUtility(storage: ResolverTestCellStorage())
         let requesterValue = await CellBase.defaultIdentityVault?.identity(
@@ -337,11 +339,12 @@ final class ResolverTests: XCTestCase {
             requester: requester,
             authorization: CellResolverRecoveryAuthorization()
         )
-        guard case .rejected(.resolveOwnerMismatch) = result else {
-            return XCTFail("A resolve created for another owner context must fail closed")
+        guard case .restored(let restored) = result else {
+            return XCTFail("The Cell's own owner decides, got \(result)")
         }
+        XCTAssertTrue(restored === cell)
         let mapping = await resolver.cellUUID(for: name)
-        XCTAssertNil(mapping)
+        XCTAssertEqual(mapping, cell.uuid)
     }
 
     func testPersistedNamedScaffoldRestoreRejectsEndpointConflictBeforeRegistration() async throws {
