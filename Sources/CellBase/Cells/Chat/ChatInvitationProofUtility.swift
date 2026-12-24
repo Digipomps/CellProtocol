@@ -308,6 +308,10 @@ public enum ChatInvitationProofUtility {
         if isExpired(artifact.expiresAt) {
             throw ChatInvitationProofUtilityError.expiredArtifact
         }
+        return try verifyArtifactSignature(artifact)
+    }
+
+    private static func verifyArtifactSignature(_ artifact: ChatInvitationArtifact) throws -> Bool {
         guard let proof = artifact.proof,
               let signature = proof.signature else {
             throw ChatInvitationProofUtilityError.missingSignature
@@ -395,6 +399,25 @@ public enum ChatInvitationProofUtility {
             expectedInviterUUID: acceptance.inviterIdentityUUID,
             identityVault: identityVault
         )
+        return try verifyAcceptanceSignature(acceptance, for: artifact)
+    }
+
+    // Recheck both signatures on restore and use. The acceptance must have
+    // been made within the signed window. Its end is not a membership expiry.
+    static func verifyStoredAcceptance(_ acceptance: ChatInvitationAcceptance,
+                                       for artifact: ChatInvitationArtifact, cellUUID: String) throws {
+        guard artifact.chatCellUUID == cellUUID,
+              acceptance.inviterIdentityUUID == artifact.inviterIdentity.uuid,
+              let acceptedAt = date(from: acceptance.createdAt) else {
+            throw ChatInvitationProofUtilityError.invitationHashMismatch
+        }
+        try validateInvitationPayload(artifact, now: acceptedAt)
+        _ = try verifyArtifactSignature(artifact)
+        _ = try verifyAcceptanceSignature(acceptance, for: artifact)
+    }
+
+    private static func verifyAcceptanceSignature(_ acceptance: ChatInvitationAcceptance,
+                                                   for artifact: ChatInvitationArtifact) throws -> Bool {
         try validateAcceptancePayload(acceptance, for: artifact)
 
         guard acceptance.invitationID == artifact.invitationID else {
