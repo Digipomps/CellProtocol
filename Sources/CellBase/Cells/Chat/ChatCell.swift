@@ -166,6 +166,9 @@ public final class ChatCell: GeneralCell {
         var updatedAt: String
         var artifact: ChatInvitationArtifact?
         var acceptance: ChatInvitationAcceptance?
+        // A chat-v1 delivery receipt. Only the corresponding GeneralCell
+        // decision permits first admission. Old receipts have no binding.
+        var groupID: String?
 
         func objectValue() -> Object {
             [
@@ -223,6 +226,7 @@ public final class ChatCell: GeneralCell {
         var inviteeIdentityUUID: String
         var artifactHash: Data
         var consumedAt: String
+        var priorDelivery: ChatInvitationRecord?
 
         func matches(artifact: ChatInvitationArtifact, acceptance: ChatInvitationAcceptance, artifactHash: Data) -> Bool {
             invitationID == artifact.invitationID &&
@@ -252,6 +256,9 @@ public final class ChatCell: GeneralCell {
         var senderDisplayName: String
         var contentType: String
         var recipients: [IdentityRolePublicKeyDescriptor]
+        // Same order as recipients and wrapped keys. Pre-binding records lack
+        // this evidence. Never infer their signers from today's membership.
+        var recipientSigningFingerprints: [String]?
         var envelope: EncryptedContentEnvelope
         var updatedAt: String
     }
@@ -344,6 +351,7 @@ public final class ChatCell: GeneralCell {
         var contentType: String
         var topic: String
         var recipients: [IdentityRolePublicKeyDescriptor]
+        var recipientSigningFingerprints: [String]?
         var envelope: EncryptedContentEnvelope
         var source: String
         var persistedAt: String
@@ -385,13 +393,24 @@ public final class ChatCell: GeneralCell {
         return formatter
     }()
 
-    private var chatMessageHistory = [ChatMessage]()
+    private var content = ChatContent()
+    private var chatMessageHistory: [ChatMessage] { content.snapshot }
+    private var topic: String { content.topic }
+    private var messagesLimit: Int { content.messagesLimit }
     private var participantRecords = [String: ChatParticipantRecord]()
     private var participantIdentitiesByUUID = [String: Identity]()
     private var audienceMode: ChatAudienceMode = .hybrid
-    private var factHandles: [ChatAdmissionCondition: AdmissionFactHandle] = [:]
-    private var invitedIdentitiesByUUID = [String: Identity]()
-    private var invitationRecordsByIdentityUUID = [String: ChatInvitationRecord]()
+    private var acceptanceHandle: AdmissionFactHandle?
+    // Owner presentation and signed chat-v1 delivery evidence only.
+    // This cache never issues a decision or establishes membership.
+    private var deliveryReceipts = [String: ChatInvitationRecord]()
+    private var acceptedRecipients: [String: Identity] {
+        deliveryReceipts.compactMapValues { record in
+            guard record.status == .accepted, currentDecision(record) != nil ||
+                (record.groupID == nil && hasStoredAgreement(for: record.identity)) else { return nil }
+            return record.identity
+        }
+    }
     private var invitationConsumptionRecordsByInvitationID = [String: ChatInvitationConsumptionRecord]()
     private var invitationArtifactLedgerByInvitationID = [String: ChatInvitationArtifactLedgerRecord]()
     private var composerDraftsByRequester = [String: ChatComposerDraft]()
@@ -404,18 +423,15 @@ public final class ChatCell: GeneralCell {
     private var lastMembershipChangeAt: String?
     private var lastMembershipChangeReason: String?
     private var lastRekeyCheckpoint: ChatRekeyCheckpointRecord?
-    private var messagesLimit = 200
-    private var topic = "chat"
     private var running = false
     private var emitterTask: Task<Void, Never>?
     private var cellOwnedFlowEmitter: ((FlowElement) -> Void)?
 
     enum CodingKeys: String, CodingKey {
-        case chatMessageHistory
         case participantRecords
         case audienceMode
         case invitedIdentitiesByUUID
-        case invitationRecordsByIdentityUUID
+        case deliveryReceipts = "invitationRecordsByIdentityUUID"
         case invitationConsumptionRecordsByInvitationID
         case invitationArtifactLedgerByInvitationID
         case composerDraftsByRequester
@@ -428,8 +444,6 @@ public final class ChatCell: GeneralCell {
         case lastMembershipChangeAt
         case lastMembershipChangeReason
         case lastRekeyCheckpoint
-        case messagesLimit
-        case topic
         case running
         case generalCell
     }
@@ -438,18 +452,20 @@ public final class ChatCell: GeneralCell {
 
     public required init(owner: Identity) async {
         await super.init(owner: owner)
+        agreementTemplate.conditions = [GeneralCell.groupInvitationCondition]
+        agreementAdmissionPolicy = .automaticWhenConditionsMet
+        setupPermissions()
         initializeMembershipTrackingIfNeeded(reason: "initialized")
         try? await ensureRuntimeReady()
     }
 
     public required init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.chatMessageHistory = try container.decodeIfPresent([ChatMessage].self, forKey: .chatMessageHistory) ?? []
+        self.content = try ChatContent(from: decoder)
         self.participantRecords = try container.decodeIfPresent([String: ChatParticipantRecord].self, forKey: .participantRecords) ?? [:]
         self.audienceMode = try container.decodeIfPresent(ChatAudienceMode.self, forKey: .audienceMode) ?? .hybrid
         let legacyInvitedIdentities = try container.decodeIfPresent([String: Identity].self, forKey: .invitedIdentitiesByUUID) ?? [:]
-        self.invitedIdentitiesByUUID = legacyInvitedIdentities
-        self.invitationRecordsByIdentityUUID = try container.decodeIfPresent([String: ChatInvitationRecord].self, forKey: .invitationRecordsByIdentityUUID) ?? legacyInvitedIdentities.reduce(into: [:]) { partialResult, item in
+        self.deliveryReceipts = try container.decodeIfPresent([String: ChatInvitationRecord].self, forKey: .deliveryReceipts) ?? legacyInvitedIdentities.reduce(into: [:]) { partialResult, item in
             partialResult[item.key] = ChatInvitationRecord(
                 identity: item.value,
                 status: .accepted,
@@ -474,17 +490,23 @@ public final class ChatCell: GeneralCell {
         self.currentEnvelopeGeneration = try container.decodeIfPresent(Int.self, forKey: .currentEnvelopeGeneration)
             ?? self.lastRekeyCheckpoint?.envelopeGeneration
             ?? 1
-        self.messagesLimit = try container.decodeIfPresent(Int.self, forKey: .messagesLimit) ?? 200
-        self.topic = try container.decodeIfPresent(String.self, forKey: .topic) ?? "chat"
         self.running = try container.decodeIfPresent(Bool.self, forKey: .running) ?? false
         try super.init(from: decoder)
+        // Pre-group snapshots carry no binding between a delivery and a
+        // group decision. Never turn an unused legacy delivery into an invite.
+        deliveryReceipts = deliveryReceipts.filter { _, receipt in
+            if receipt.groupID == nil {
+                return receipt.status == .accepted && hasStoredAgreement(for: receipt.identity)
+            }
+            return currentDecision(receipt) != nil || receipt.status == .revoked || receipt.status == .declined
+        }
         normalizeInvitationArtifactLedger()
         initializeMembershipTrackingIfNeeded(reason: "decoded")
 
     }
 
     public override func installCellRuntimeBindingsForAccess() async throws {
-        await setupPermissions(owner: owner)
+        try await enableGroupInvitations()
         try await setupKeys(owner: owner)
     }
 
@@ -499,11 +521,11 @@ public final class ChatCell: GeneralCell {
     private func encodeChat(to encoder: Encoder) throws {
         try super.encode(to: encoder)
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(chatMessageHistory, forKey: .chatMessageHistory)
+        try content.encode(to: encoder)
         try container.encode(participantRecords, forKey: .participantRecords)
         try container.encode(audienceMode, forKey: .audienceMode)
-        try container.encode(invitedIdentitiesByUUID, forKey: .invitedIdentitiesByUUID)
-        try container.encode(invitationRecordsByIdentityUUID, forKey: .invitationRecordsByIdentityUUID)
+        try container.encode(acceptedRecipients, forKey: .invitedIdentitiesByUUID)
+        try container.encode(deliveryReceipts, forKey: .deliveryReceipts)
         try container.encode(invitationConsumptionRecordsByInvitationID, forKey: .invitationConsumptionRecordsByInvitationID)
         try container.encode(invitationArtifactLedgerByInvitationID, forKey: .invitationArtifactLedgerByInvitationID)
         try container.encode(composerDraftsByRequester, forKey: .composerDraftsByRequester)
@@ -516,8 +538,6 @@ public final class ChatCell: GeneralCell {
         try container.encode(lastMembershipChangeAt, forKey: .lastMembershipChangeAt)
         try container.encode(lastMembershipChangeReason, forKey: .lastMembershipChangeReason)
         try container.encode(lastRekeyCheckpoint, forKey: .lastRekeyCheckpoint)
-        try container.encode(messagesLimit, forKey: .messagesLimit)
-        try container.encode(topic, forKey: .topic)
         try container.encode(running, forKey: .running)
     }
 
@@ -531,32 +551,19 @@ public final class ChatCell: GeneralCell {
         return publisher
     }
 
-    private func setupPermissions(owner: Identity) async {
+    private func setupPermissions() {
         agreementTemplate.addGrant("r---", for: "feed")
         agreementTemplate.addGrant("rw--", for: "chat")
         agreementTemplate.addGrant("rw--", for: "status")
         agreementTemplate.addGrant("rw--", for: "state")
         agreementTemplate.addGrant("rw--", for: "messages")
         agreementTemplate.addGrant("rw--", for: "participants")
-        agreementTemplate.addGrant("rw--", for: "members")
-        agreementTemplate.addGrant("rw--", for: "audience")
-        agreementTemplate.addGrant("rw--", for: "audience.mode")
+        agreementTemplate.addGrant("r---", for: "members")
+        agreementTemplate.addGrant("r---", for: "isMember")
+        agreementTemplate.addGrant("r---", for: "audience")
+        agreementTemplate.addGrant("r---", for: "audience.mode")
         agreementTemplate.addGrant("r---", for: "audience.inheritedRecipients")
-        agreementTemplate.addGrant("r---", for: "audience.invitedRecipients")
-        agreementTemplate.addGrant("r---", for: "audience.resolvedRecipients")
-        agreementTemplate.addGrant("r---", for: "audience.invitations")
-        agreementTemplate.addGrant("r---", for: "audience.invitationLedger")
-        agreementTemplate.addGrant("r---", for: "audience.invitationArtifacts")
         agreementTemplate.addGrant("-w--", for: "audience.inspectInvitationArtifact")
-        agreementTemplate.addGrant("rw--", for: "audience.inviteIdentities")
-        agreementTemplate.addGrant("rw--", for: "audience.generateInvitationArtifacts")
-        agreementTemplate.addGrant("rw--", for: "audience.generateInvitationAcceptance")
-        agreementTemplate.addGrant("rw--", for: "audience.acceptInvitationArtifact")
-        agreementTemplate.addGrant("rw--", for: "audience.acceptInvites")
-        agreementTemplate.addGrant("rw--", for: "audience.declineInvites")
-        agreementTemplate.addGrant("rw--", for: "audience.revokeInvites")
-        agreementTemplate.addGrant("rw--", for: "audience.removeContextMembers")
-        agreementTemplate.addGrant("rw--", for: "audience.clearInvites")
         agreementTemplate.addGrant("rw--", for: "compose")
         agreementTemplate.addGrant("rw--", for: "compose.body")
         agreementTemplate.addGrant("rw--", for: "compose.contentType")
@@ -618,7 +625,7 @@ public final class ChatCell: GeneralCell {
                 self.publishParticipantEvent(update.record, requester: requester)
                 self.publishStatusEvent(requester: requester)
             }
-            return .object(self.statePayload(for: requester))
+            return .object(await self.statePayload(for: requester))
         }
 
         await registerGet(key: "messages", owner: owner) { [weak self] requester in
@@ -628,7 +635,7 @@ public final class ChatCell: GeneralCell {
             if update.shouldPublish {
                 self.publishParticipantEvent(update.record, requester: requester)
             }
-            return self.messagesPayload()
+            return self.messagesPayload(for: requester)
         }
 
         await registerGet(key: "participants", owner: owner) { [weak self] requester in
@@ -651,7 +658,7 @@ public final class ChatCell: GeneralCell {
         await registerGet(key: "audience", owner: owner) { [weak self] requester in
             guard let self else { return .string("failure") }
             guard await self.canRead(requester, keypath: "audience") else { return .string("denied") }
-            return .object(self.audiencePayload(for: requester))
+            return .object(await self.audiencePayload(for: requester))
         }
 
         await registerGet(key: "audience.mode", owner: owner) { [weak self] requester in
@@ -669,13 +676,17 @@ public final class ChatCell: GeneralCell {
             self.audienceMode = mode
             self.noteAudienceMembershipMutation(reason: "audienceModeChanged")
             self.invalidateAllPreparedEnvelopeDrafts()
-            return .object(self.audiencePayload(for: requester))
+            return .object(await self.audiencePayload(for: requester))
         }
 
         await registerGet(key: "audience.inheritedRecipients", owner: owner) { [weak self] requester in
             guard let self else { return .string("failure") }
             guard await self.canRead(requester, keypath: "audience.inheritedRecipients") else { return .string("denied") }
-            return .list(self.contextAudienceRecipientObjects())
+            if self.owner.referencesSameSigningIdentity(as: requester) {
+                return .list(self.contextAudienceRecipientObjects())
+            }
+            let members = await self.authorizationMembers()
+            return .list(self.contextAudienceRecipientObjects([self.owner] + members))
         }
 
         await registerGet(key: "audience.invitedRecipients", owner: owner) { [weak self] requester in
@@ -693,7 +704,7 @@ public final class ChatCell: GeneralCell {
         await registerGet(key: "audience.invitations", owner: owner) { [weak self] requester in
             guard let self else { return .string("failure") }
             guard await self.canRead(requester, keypath: "audience.invitations") else { return .string("denied") }
-            return .list(self.invitationObjects())
+            return .list(self.invitationObjects(members: await self.authorizationMembers()))
         }
 
         await registerGet(key: "audience.invitationLedger", owner: owner) { [weak self] requester in
@@ -717,7 +728,7 @@ public final class ChatCell: GeneralCell {
         await registerSet(key: "audience.inviteIdentities", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.inviteIdentities") else { return .string("denied") }
-            return .object(await self.inviteIdentities(from: payload, source: "manual", requester: requester))
+            return .object(try await self.inviteIdentities(from: payload, source: "manual", requester: requester))
         }
 
         await registerSet(key: "audience.generateInvitationArtifacts", owner: owner) { [weak self] requester, payload in
@@ -738,54 +749,59 @@ public final class ChatCell: GeneralCell {
             return await self.acceptInvitationArtifact(payload: payload, requester: requester)
         }
 
-        for condition in ChatAdmissionCondition.allCases {
-            factHandles[condition] = try await registerAdmissionFact(name: condition.rawValue, keypath: condition.keypath) { [weak self] subject in
-                guard let self else { throw FlowError.denied }
-                return try self.readAdmissionFactState {
-                    try self.admissionConditionHolds(condition, for: subject)
-                }
-            }
+        let member = ChatAdmissionCondition.member
+        try await registerAdmissionFact(name: member.rawValue, keypath: member.keypath) { subject in
+            // Only issued while rechecking an auditor-installed, owner-signed
+            // contract after fresh proof of this exact signing identity.
+            subject.checkingInstalledContract
+        }
+        let accepted = ChatAdmissionCondition.invitationAccepted
+        acceptanceHandle = try await registerAdmissionFact(name: accepted.rawValue, keypath: accepted.keypath) { [weak self] subject in
+            guard let self else { throw FlowError.denied }
+            return try self.readAdmissionFactState { try self.hasSignedAcceptance(for: subject) }
         }
         try await registerAdmissionFactSelection(keypath: "audience.admissionConditions")
 
         await registerSet(key: "audience.acceptInvites", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.acceptInvites") else { return .string("denied") }
-            return await self.updateInvitationStatuses(from: payload, to: .accepted, requester: requester)
+            return try await self.updateInvitationStatuses(from: payload, to: .accepted, requester: requester)
         }
 
         await registerSet(key: "audience.declineInvites", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.declineInvites") else { return .string("denied") }
-            return await self.updateInvitationStatuses(from: payload, to: .declined, requester: requester)
+            return try await self.updateInvitationStatuses(from: payload, to: .declined, requester: requester)
         }
 
         await registerSet(key: "audience.revokeInvites", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.revokeInvites") else { return .string("denied") }
-            return await self.updateInvitationStatuses(from: payload, to: .revoked, requester: requester)
+            return try await self.updateInvitationStatuses(from: payload, to: .revoked, requester: requester)
         }
 
         await registerSet(key: "audience.removeContextMembers", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.removeContextMembers") else { return .string("denied") }
-            return self.removeContextMembers(from: payload, requester: requester)
+            return try await self.removeContextMembers(from: payload, requester: requester)
         }
 
         await registerSet(key: "audience.clearInvites", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "audience.clearInvites") else { return .string("denied") }
             guard self.isSupportedTriggerPayload(payload) else { return .string("error: invalid trigger payload") }
-            return await self.withAdmissionFactChanges { report in
+            let decisions = self.localGroupInvitations
+            for decision in decisions {
+                try await self.revokeInvitation(id: decision.id, requester: requester)
+            }
+            try await self.withdrawLegacyDeliveries(requester: requester)
+            await self.withAdmissionFactChanges { _ in
                 self.persistInvitationArtifactLedgerBeforeClearingInvites()
-                self.invitedIdentitiesByUUID.removeAll()
-                let previous = self.invitationRecordsByIdentityUUID.values
-                self.invitationRecordsByIdentityUUID.removeAll()
-                for record in previous { self.reportLoss(of: record, replacedBy: nil, report: report) }
+                self.deliveryReceipts.removeAll()
                 self.noteAudienceMembershipMutation(reason: "invitesCleared")
                 self.invalidateAllPreparedEnvelopeDrafts()
-                return .object(self.audiencePayload(for: requester))
             }
+            return .object(await self.audiencePayload(for: requester))
         }
 
         await registerGet(key: "compose.body", owner: owner) { [weak self] requester in
@@ -829,13 +845,13 @@ public final class ChatCell: GeneralCell {
         await registerGet(key: "crypto", owner: owner) { [weak self] requester in
             guard let self else { return .string("failure") }
             guard await self.canRead(requester, keypath: "crypto") else { return .string("denied") }
-            return .object(self.cryptoStatePayload())
+            return .object(self.cryptoStatePayload(for: requester))
         }
 
         await registerGet(key: "crypto.state", owner: owner) { [weak self] requester in
             guard let self else { return .string("failure") }
             guard await self.canRead(requester, keypath: "crypto.state") else { return .string("denied") }
-            return .object(self.cryptoStatePayload())
+            return .object(self.cryptoStatePayload(for: requester))
         }
 
         await registerGet(key: "crypto.policy", owner: owner) { [weak self] requester in
@@ -895,13 +911,13 @@ public final class ChatCell: GeneralCell {
         await registerGet(key: "crypto.encryptedMessages", owner: owner) { [weak self] requester in
             guard let self else { return .string("failure") }
             guard await self.canRead(requester, keypath: "crypto.encryptedMessages") else { return .string("denied") }
-            return .list(self.persistedEncryptedMessageObjects())
+            return .list(await self.persistedEncryptedMessageObjects(for: requester))
         }
 
         await registerGet(key: "crypto.draftEnvelope", owner: owner) { [weak self] requester in
             guard let self else { return .string("failure") }
             guard await self.canRead(requester, keypath: "crypto.draftEnvelope") else { return .string("denied") }
-            return self.preparedEnvelopeDraftValue(for: requester)
+            return await self.preparedEnvelopeDraftValue(for: requester)
         }
 
         await registerSet(key: "crypto.prepareDraftEnvelope", owner: owner) { [weak self] requester, payload in
@@ -979,7 +995,7 @@ public final class ChatCell: GeneralCell {
         await registerSet(key: "compose.contentType", owner: owner) { [weak self] requester, payload in
             guard let self else { return .string("failure") }
             guard await self.canWrite(requester, keypath: "compose.contentType") else { return .string("denied") }
-            let normalized = self.normalizedContentType(from: self.stringValue(payload))
+            let normalized = ChatContent.normalizedContentType(from: self.stringValue(payload))
             self.setDraftContentType(normalized, requester: requester)
             return .string(normalized)
         }
@@ -1013,7 +1029,59 @@ public final class ChatCell: GeneralCell {
 
     }
 
+    override var legacyMembershipPath: String? { "target.\(ChatAdmissionCondition.member.keypath)" }
+
+    override var legacyInvitationPaths: [String] {
+        ChatAdmissionCondition.allCases.map { "target.\($0.keypath)" }
+    }
+
+    override func didWithdrawGroupAccess(uuid: String, fingerprint: String?, invitationID: String?) {
+        guard uuid != owner.uuid else { return }
+        for (id, consumption) in invitationConsumptionRecordsByInvitationID {
+            guard let prior = consumption.priorDelivery, prior.identity.uuid == uuid,
+                  fingerprint == nil || prior.identity.signingPublicKeyFingerprint == fingerprint,
+                  invitationID == nil || prior.groupID == invitationID else { continue }
+            invitationConsumptionRecordsByInvitationID[id]?.priorDelivery = nil
+        }
+        if var receipt = deliveryReceipts[uuid],
+           fingerprint == nil || receipt.identity.signingPublicKeyFingerprint == fingerprint,
+           invitationID == nil || receipt.groupID == invitationID {
+            receipt.status = .revoked
+            receipt.updatedAt = Self.timestampString()
+            if let artifact = receipt.artifact {
+                syncInvitationArtifactLedger(for: artifact, record: receipt, stateOverride: .revoked, at: receipt.updatedAt)
+            }
+            // Retain the delivery history for owner inspection after a
+            // revocation. Full removal also forgets the delivery target.
+            deliveryReceipts[uuid] = invitationID == nil ? nil : receipt
+        }
+        if fingerprint == nil || participantIdentitiesByUUID[uuid]?.signingPublicKeyFingerprint == fingerprint {
+            participantIdentitiesByUUID.removeValue(forKey: uuid)
+            participantRecords.removeValue(forKey: uuid)
+            composerDraftsByRequester.removeValue(forKey: uuid)
+        }
+        noteAudienceMembershipMutation(reason: invitationID == nil ? "contextMembersRemoved" : "invitationStatusChanged:revoked")
+        invalidateAllPreparedEnvelopeDrafts()
+    }
+
+    override func requiresOwnerProof(at keypath: String, access: String) -> Bool {
+        if keypath == "members" { return access != "r---" }
+        // Preparation resolves recipients internally. Standalone rosters and
+        // rekey checkpoints would reveal changes and past recipients.
+        if ["crypto.recipients", "crypto.membership", "crypto.rekeyStatus", "crypto.requestRekey"].contains(keypath) {
+            return true
+        }
+        guard keypath == "audience" || keypath.hasPrefix("audience.") else { return false }
+        if access == "r---" {
+            return !["audience", "audience.mode", "audience.inheritedRecipients"].contains(keypath)
+        }
+        return keypath != "audience.inspectInvitationArtifact"
+    }
+
     private func canRead(_ requester: Identity, keypath: String) async -> Bool {
+        if requiresOwnerProof(at: keypath, access: "r---") {
+            return await provesOwner(requester)
+        }
         let directAccess = await validateAccess("r---", at: keypath, for: requester)
         if directAccess {
             return true
@@ -1022,6 +1090,9 @@ public final class ChatCell: GeneralCell {
     }
 
     private func canWrite(_ requester: Identity, keypath: String) async -> Bool {
+        if requiresOwnerProof(at: keypath, access: "-w--") {
+            return await provesOwner(requester)
+        }
         let directAccess = await validateAccess("-w--", at: keypath, for: requester)
         if directAccess {
             return true
@@ -1038,31 +1109,30 @@ public final class ChatCell: GeneralCell {
         }
     }
 
-    private func messagesPayload() -> ValueType {
-        .list(chatMessageHistory.map { .object(messageObject(for: $0)) })
+    private func messagesPayload(for requester: Identity) -> ValueType {
+        .list(chatMessageHistory.map { .object(messageObject(for: $0, requester: requester)) })
     }
 
     private func participantsPayload() -> ValueType {
         .list(sortedParticipants().map { .object($0.objectValue(presentationScopeID: uuid)) })
     }
 
-    private func statePayload(for requester: Identity) -> Object {
-        [
-            "topic": .string(topic),
+    private func statePayload(for requester: Identity) async -> Object {
+        var state = content.state { messageObject(for: $0, requester: requester) }
+        let details: Object = [
             "status": .string(statusSummary()),
             "statusDetail": .object(statusPayloadObject()),
-            "messages": messagesPayload(),
             "participants": participantsPayload(),
             "members": participantsPayload(),
-            "audience": .object(audiencePayload(for: requester)),
-            "messageCount": .integer(chatMessageHistory.count),
+            "audience": .object(await audiencePayload(for: requester)),
             "participantCount": .integer(participantRecords.count),
-            "messagesLimit": .integer(messagesLimit),
             "running": .bool(running),
             "composer": .object(composerStatePayload(for: requester)),
-            "crypto": .object(cryptoStatePayload()),
+            "crypto": .object(cryptoStatePayload(for: requester)),
             "availableFormats": .list(Self.availableFormats.map(ValueType.object))
         ]
+        state.merge(details) { _, value in value }
+        return state
     }
 
     private func statusPayloadObject() -> Object {
@@ -1256,14 +1326,11 @@ public final class ChatCell: GeneralCell {
         ]
     }
 
-    private func cryptoStatePayload() -> Object {
+    private func cryptoStatePayload(for requester: Identity) -> Object {
         initializeMembershipTrackingIfNeeded(reason: "cryptoState")
         let preferredSuite = preferredContentCryptoSuite()
         let keyProviderAvailable = activeKeyProvider() != nil
-        let recipientCount = currentRecipientIdentities().count
-        let rekeyRequired = isRekeyRequired()
-
-        return [
+        var state: Object = [
             "status": .string(keyProviderAvailable ? "preview-ready" : "bootstrap"),
             "summary": .string(keyProviderAvailable
                 ? "Envelope-forberedelse og åpning er tilgjengelig for løste mottakere, men vanlig send-flyt er fortsatt ukryptert."
@@ -1273,6 +1340,19 @@ public final class ChatCell: GeneralCell {
             "bootstrapOnly": .bool(true),
             "envelopePreparationAvailable": .bool(keyProviderAvailable),
             "envelopeOpenAvailable": .bool(keyProviderAvailable),
+            "preferredSuiteID": .string(Self.contentCryptoPolicy.preferredSuiteID),
+            "preferredSuite": .object(Self.contentCryptoSuiteObject(preferredSuite)),
+            "policy": .object(Self.contentCryptoPolicyObject()),
+            "supportedSuites": .list(Self.supportedContentCryptoSuites.map { .object(Self.contentCryptoSuiteObject($0)) }),
+            "audienceMode": .string(audienceMode.rawValue),
+            "audienceModeLabel": .string(audienceMode.label),
+            "supportsForwardSecrecy": .bool(preferredSuite.supportsForwardSecrecy),
+            "requiresSenderSignature": .bool(preferredSuite.requiresSenderSignature)
+        ]
+        guard owner.referencesSameSigningIdentity(as: requester) else { return state }
+        let recipientCount = currentRecipientIdentities().count
+        let rekeyRequired = isRekeyRequired()
+        let details: Object = [
             "draftEnvelopeCacheCount": .integer(preparedEnvelopeDraftsByRequester.count),
             "encryptedMessageArchiveCount": .integer(encryptedMessageRecordsByMessageID.count),
             "rekeyRequired": .bool(rekeyRequired),
@@ -1282,19 +1362,13 @@ public final class ChatCell: GeneralCell {
             "lastMembershipChangeAt": lastMembershipChangeAt.map(ValueType.string) ?? .null,
             "lastMembershipChangeReason": lastMembershipChangeReason.map(ValueType.string) ?? .null,
             "lastRekeyAt": lastRekeyCheckpoint.map { .string($0.updatedAt) } ?? .null,
-            "preferredSuiteID": .string(Self.contentCryptoPolicy.preferredSuiteID),
-            "preferredSuite": .object(Self.contentCryptoSuiteObject(preferredSuite)),
-            "policy": .object(Self.contentCryptoPolicyObject()),
             "persistencePolicy": .object(cryptoPersistencePolicyPayload()),
             "membership": .object(cryptoMembershipPayload()),
             "rekeyStatus": .object(cryptoRekeyStatusPayload()),
-            "supportedSuites": .list(Self.supportedContentCryptoSuites.map { .object(Self.contentCryptoSuiteObject($0)) }),
-            "recipientCount": .integer(recipientCount),
-            "audienceMode": .string(audienceMode.rawValue),
-            "audienceModeLabel": .string(audienceMode.label),
-            "supportsForwardSecrecy": .bool(preferredSuite.supportsForwardSecrecy),
-            "requiresSenderSignature": .bool(preferredSuite.requiresSenderSignature)
+            "recipientCount": .integer(recipientCount)
         ]
+        state.merge(details) { _, value in value }
+        return state
     }
 
     private func cryptoPersistencePolicyPayload() -> Object {
@@ -1317,7 +1391,7 @@ public final class ChatCell: GeneralCell {
             guard body.isEmpty == false else { return 0 }
             return body.components(separatedBy: .newlines).count
         }()
-        let contentType = normalizedContentType(from: currentDraft.contentType)
+        let contentType = ChatContent.normalizedContentType(from: currentDraft.contentType)
         let isMarkdown = ChatPresentation.isMarkdown(contentType: contentType)
         let previewText = trimmed.isEmpty
             ? "_Start å skrive for å se forhåndsvisning her._"
@@ -1356,7 +1430,7 @@ public final class ChatCell: GeneralCell {
 
     private func setDraftContentType(_ contentType: String, requester: Identity) {
         var current = draft(for: requester)
-        current.contentType = normalizedContentType(from: contentType)
+        current.contentType = ChatContent.normalizedContentType(from: contentType)
         composerDraftsByRequester[requester.uuid] = current
         clearPreparedEnvelopeDraft(for: requester)
     }
@@ -1414,16 +1488,29 @@ public final class ChatCell: GeneralCell {
         return nil
     }
 
-    private func audiencePayload(for requester: Identity) -> Object {
-        readAdmissionFactState { audienceSnapshot(for: requester) }
+    private func audiencePayload(for requester: Identity) async -> Object {
+        let members = await authorizationMembers()
+        return readAdmissionFactState { audienceSnapshot(for: requester, members: members) }
     }
 
-    private func audienceSnapshot(for requester: Identity) -> Object {
-        let inheritedRecipients = contextRecipientIdentities()
+    private func audienceSnapshot(for requester: Identity, members: [Identity]) -> Object {
+        guard owner.referencesSameSigningIdentity(as: requester) else {
+            let inheritedRecipients = [owner] + members
+            return [
+                "mode": .string(audienceMode.rawValue),
+                "inheritedRecipients": .list(contextAudienceRecipientObjects(inheritedRecipients)),
+                "groupPresentation": .object(ChatPresentation.groupPresentation(
+                    members: inheritedRecipients.map { (participantID: $0.uuid, displayName: $0.displayName) },
+                    scopeID: uuid, excludingParticipantID: requester.uuid
+                ))
+            ]
+        }
         let resolvedRecipients = currentRecipientIdentities()
         let invitationRecords = sortedInvitationRecords()
+        let inheritedRecipients = contextRecipientIdentities()
+        let invitations = invitationObjects(members: members)
         let acceptedInviteCount = invitationRecords.filter { $0.status == .accepted }.count
-        let pendingInviteCount = invitationRecords.filter { $0.status == .pending }.count
+        let pendingInviteCount = invitations.filter { objectValue($0)?["status"] == .string("pending") }.count
         let declinedInviteCount = invitationRecords.filter { $0.status == .declined }.count
         let revokedInviteCount = invitationRecords.filter { $0.status == .revoked }.count
 
@@ -1439,12 +1526,12 @@ public final class ChatCell: GeneralCell {
                 scopeID: uuid,
                 excludingParticipantID: requester.uuid
             )),
-            "invitations": .list(invitationObjects()),
+            "invitations": .list(invitations),
             "invitationLedgerCount": .integer(invitationArtifactLedgerByInvitationID.count),
             "inheritedCount": .integer(max(inheritedRecipients.count - 1, 0)),
             "invitedCount": .integer(acceptedInviteCount),
             "resolvedCount": .integer(resolvedRecipients.count),
-            "invitationCount": .integer(invitationRecords.count),
+            "invitationCount": .integer(invitations.count),
             "pendingInviteCount": .integer(pendingInviteCount),
             "acceptedInviteCount": .integer(acceptedInviteCount),
             "declinedInviteCount": .integer(declinedInviteCount),
@@ -1466,14 +1553,19 @@ public final class ChatCell: GeneralCell {
     }
 
     private func invitedRecipientIdentities() -> [Identity] {
-        let invited = readAdmissionFactState { invitedIdentitiesByUUID.values }.sorted {
+        let invited = readAdmissionFactState { acceptedRecipients.values }.sorted {
             $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }
         return deduplicatedIdentities(from: [owner] + invited)
     }
 
     private func sortedInvitationRecords() -> [ChatInvitationRecord] {
-        readAdmissionFactState { invitationRecordsByIdentityUUID.values }.sorted { lhs, rhs in
+        readAdmissionFactState {
+            deliveryReceipts.values.filter { receipt in
+                receipt.status == .revoked || receipt.status == .declined || currentDecision(receipt) != nil ||
+                    (receipt.groupID == nil && hasStoredAgreement(for: receipt.identity))
+            }
+        }.sorted { lhs, rhs in
             if lhs.status != rhs.status {
                 return lhs.status.rawValue < rhs.status.rawValue
             }
@@ -1525,8 +1617,8 @@ public final class ChatCell: GeneralCell {
         ])
     }
 
-    private func contextAudienceRecipientObjects() -> [ValueType] {
-        contextRecipientIdentities().map { identity in
+    private func contextAudienceRecipientObjects(_ identities: [Identity]? = nil) -> [ValueType] {
+        (identities ?? contextRecipientIdentities()).map { identity in
             audienceRecipientObject(identity, source: identity.uuid == owner.uuid ? "owner" : "context")
         }
     }
@@ -1555,8 +1647,29 @@ public final class ChatCell: GeneralCell {
         }
     }
 
-    private func invitationObjects() -> [ValueType] {
-        sortedInvitationRecords().map { .object($0.objectValue()) }
+    private func invitationObjects(members: [Identity]) -> [ValueType] {
+        readAdmissionFactState {
+            let receipts = sortedInvitationRecords()
+            let represented = Set(receipts.compactMap(\.groupID))
+            let other = localGroupInvitations.filter { !represented.contains($0.id) }
+            let rows: [ValueType] = receipts.map { receipt in
+                var row = receipt.objectValue()
+                if let decision = currentDecision(receipt) {
+                    row["groupID"] = .string(decision.id)
+                    row["signingKeyFingerprint"] = .string(decision.signingKeyFingerprint)
+                }
+                return .object(row)
+            }
+            return rows + other.map { decision in
+                // A different key can occupy the UUID's single chat-v1 delivery slot.
+                let displacedMember = deliveryReceipts[decision.subjectUUID] != nil && members.contains {
+                    $0.uuid == decision.subjectUUID && $0.signingPublicKeyFingerprint == decision.signingKeyFingerprint
+                }
+                return .object(["identityUUID": .string(decision.subjectUUID), "groupID": .string(decision.id),
+                                "signingKeyFingerprint": .string(decision.signingKeyFingerprint),
+                                "status": .string(displacedMember ? "member" : "pending")])
+            }
+        }
     }
 
     private func invitationArtifactLedgerObjects() -> [ValueType] {
@@ -1587,7 +1700,7 @@ public final class ChatCell: GeneralCell {
             return presented.referencesSameSigningIdentity(as: requester) ? .owner : nil
         }
         let invited = ChatInvitationProofUtility.identity(from: artifact.invitedIdentity)
-        guard artifact.chatCellUUID == uuid,
+        guard !agreementTemplate.conditions.isEmpty, artifact.chatCellUUID == uuid,
               owner.referencesSameSigningIdentity(as: ChatInvitationProofUtility.identity(from: artifact.inviterIdentity)),
               invited.referencesSameSigningIdentity(as: presented),
               Self.hasValidSignature(artifact),
@@ -1595,8 +1708,10 @@ public final class ChatCell: GeneralCell {
               invited.referencesSameSigningIdentity(as: requester) else { return nil }
         // An old invitation cannot disclose a replacement key's record.
         return readAdmissionFactState {
-            if let record = invitationRecordsByIdentityUUID[invited.uuid],
-               !record.identity.referencesSameSigningIdentity(as: invited) { return nil }
+            guard let record = deliveryReceipts[invited.uuid],
+                  record.identity.referencesSameSigningIdentity(as: invited),
+                  record.artifact?.invitationID == artifact.invitationID,
+                  currentDecision(record) != nil else { return nil }
             return .invitee
         }
     }
@@ -1622,15 +1737,74 @@ public final class ChatCell: GeneralCell {
         return readAdmissionFactState { .object(invitationArtifactInspectionObject(for: artifact)) }
     }
 
-    private func preparedEnvelopeDraftValue(for requester: Identity) -> ValueType {
-        guard let record = preparedEnvelopeDraftsByRequester[requester.uuid] else {
+    // The key ID alone need not distinguish two keys under one UUID.
+    // Both lists are produced in the order passed to sealForRecipients.
+    private func matchesWrappedKeys(_ recipients: [IdentityRolePublicKeyDescriptor],
+                                    in envelope: EncryptedContentEnvelope) -> Bool {
+        recipients.elementsEqual(envelope.header.recipientKeys, by: { descriptor, wrapped in
+            descriptor.identityUUID == wrapped.recipientIdentityUUID && descriptor.keyID == wrapped.recipientKeyID
+        })
+    }
+
+    private func matchesRecipient(_ identity: Identity, descriptor: IdentityRolePublicKeyDescriptor,
+                                  fingerprint: String) -> Bool {
+        identity.uuid == descriptor.identityUUID && identity.signingPublicKeyFingerprint == fingerprint &&
+            identity.publicKeyAgreementSecureKey?.compressedKey == descriptor.publicKey
+    }
+
+    // A restored draft can predate membership checks, or a contract can
+    // expire without a delivery event. Validate both lists before reuse.
+    private func usableDraft(for requester: Identity) async -> PreparedEnvelopeDraftRecord? {
+        guard let record = preparedEnvelopeDraftsByRequester[requester.uuid],
+              let fingerprints = record.recipientSigningFingerprints,
+              fingerprints.count == record.recipients.count,
+              matchesWrappedKeys(record.recipients, in: record.envelope) else { return nil }
+        let allowed = await draftRecipients(for: requester, preferredIDs: nil)
+        var includesSender = false
+        for index in record.recipients.indices {
+            let descriptor = record.recipients[index]
+            guard let recipient = allowed.first(where: {
+                matchesRecipient($0, descriptor: descriptor, fingerprint: fingerprints[index])
+            }) else { return nil }
+            if recipient.referencesSameSigningIdentity(as: requester) { includesSender = true }
+        }
+        return includesSender ? record : nil
+    }
+
+    private func preparedEnvelopeDraftValue(for requester: Identity) async -> ValueType {
+        guard let record = await usableDraft(for: requester) else {
             return .null
         }
         return .object(Self.preparedEnvelopeDraftObject(record))
     }
 
-    private func persistedEncryptedMessageObjects() -> [ValueType] {
-        sortedPersistedEncryptedMessageRecords().map { .object(Self.persistedEncryptedMessageObject($0)) }
+    private func isRecipient(_ identity: Identity, of record: PersistedEncryptedMessageRecord) -> Bool {
+        guard let fingerprints = record.recipientSigningFingerprints,
+              fingerprints.count == record.recipients.count,
+              matchesWrappedKeys(record.recipients, in: record.envelope) else { return false }
+        return record.recipients.indices.contains { index in
+            matchesRecipient(identity, descriptor: record.recipients[index], fingerprint: fingerprints[index])
+        }
+    }
+
+    private func persistedEncryptedMessageObjects(for requester: Identity) async -> [ValueType] {
+        let isOwner = owner.referencesSameSigningIdentity(as: requester)
+        let reader: Identity
+        if isOwner {
+            reader = owner
+        } else {
+            let members = await authorizationMembers()
+            guard let member = members.first(where: { $0.referencesSameSigningIdentity(as: requester) }),
+                  member.publicKeyAgreementSecureKey?.compressedKey == requester.publicKeyAgreementSecureKey?.compressedKey
+            else { return [] }
+            reader = member
+        }
+        // Keep the authenticated header intact for decryption. Never return
+        // another recipient's archive on the strength of a UUID alone.
+        return sortedPersistedEncryptedMessageRecords().compactMap { record in
+            guard isOwner || isRecipient(reader, of: record) else { return nil }
+            return .object(Self.persistedEncryptedMessageObject(record))
+        }
     }
 
     private func storePreparedEnvelopeDraft(
@@ -1638,6 +1812,7 @@ public final class ChatCell: GeneralCell {
         sender: Identity,
         contentType: String,
         recipients: [IdentityRolePublicKeyDescriptor],
+        recipientSigningFingerprints: [String],
         envelope: EncryptedContentEnvelope
     ) {
         preparedEnvelopeDraftsByRequester[requester.uuid] = PreparedEnvelopeDraftRecord(
@@ -1645,6 +1820,7 @@ public final class ChatCell: GeneralCell {
             senderDisplayName: sender.displayName,
             contentType: contentType,
             recipients: recipients,
+            recipientSigningFingerprints: recipientSigningFingerprints,
             envelope: envelope,
             updatedAt: Self.timestampString()
         )
@@ -1667,12 +1843,20 @@ public final class ChatCell: GeneralCell {
         }
     }
 
-    private func messageObject(for message: ChatMessage) -> Object {
+    private func messageObject(for message: ChatMessage, requester: Identity? = nil) -> Object {
         var object = message.messageObject(presentationScopeID: uuid)
         if let encryptedRecord = encryptedMessageRecordsByMessageID[message.id] {
             object["cryptoState"] = .string("encryptedCompanionAvailable")
             object["encryptedCompanionAvailable"] = .bool(true)
-            object["crypto"] = .object(Self.persistedEncryptedMessageSummaryObject(encryptedRecord))
+            var summary = Self.persistedEncryptedMessageSummaryObject(encryptedRecord)
+            // Shared Flow and member history expose no recipient audit trail.
+            // The required count is the number of recipients shown here.
+            if requester.map({ owner.referencesSameSigningIdentity(as: $0) }) != true {
+                summary["recipientCount"] = .integer(0)
+                summary["lastOpenRecipientUUID"] = .null
+                summary["lastOpenError"] = .null
+            }
+            object["crypto"] = .object(summary)
         } else {
             object["cryptoState"] = .string("plaintextOnly")
             object["encryptedCompanionAvailable"] = .bool(false)
@@ -1703,6 +1887,18 @@ public final class ChatCell: GeneralCell {
         return descriptors.map { .object(Self.recipientDescriptorObject($0)) }
     }
 
+    private func draftRecipients(for requester: Identity, preferredIDs: [String]?) async -> [Identity] {
+        // Audience modes describe the owner's delivery views. Only verified
+        // contracts supply envelope keys, even for an explicit selection.
+        let members = await authorizationMembers()
+        guard owner.referencesSameSigningIdentity(as: requester) ||
+                members.contains(where: { $0.referencesSameSigningIdentity(as: requester) }) else { return [] }
+        return [owner] + members.filter {
+            !$0.referencesSameSigningIdentity(as: owner) &&
+                ($0.referencesSameSigningIdentity(as: requester) || (preferredIDs?.contains($0.uuid) ?? true))
+        }
+    }
+
     private func prepareDraftEnvelope(payload: ValueType, requester: Identity) async -> ValueType? {
         guard let provider = activeKeyProvider() else {
             return .string("error: crypto key provider unavailable")
@@ -1719,7 +1915,7 @@ public final class ChatCell: GeneralCell {
             stringValue(objectValue(payload)?["content"]) ??
             stringValue(objectValue(payload)?["body"]) ??
             stringValue(objectValue(payload)?["text"])
-        let contentTypeOverride = normalizedContentType(
+        let contentTypeOverride = ChatContent.normalizedContentType(
             from: stringValue(objectValue(payload)?["contentType"]) ?? stringValue(objectValue(payload)?["format"])
         )
         let recipientIDs = stringListValue(objectValue(payload)?["recipientIDs"])
@@ -1730,12 +1926,15 @@ public final class ChatCell: GeneralCell {
             return .string("error: empty composer body")
         }
 
-        let contentType = requestedBody == nil ? normalizedContentType(from: draft(for: requester).contentType) : contentTypeOverride
-        let recipients = currentRecipientIdentities(preferredIDs: recipientIDs)
+        let contentType = requestedBody == nil ? ChatContent.normalizedContentType(from: draft(for: requester).contentType) : contentTypeOverride
+        let recipientVersion = membershipVersion
+        let recipients = await draftRecipients(for: requester, preferredIDs: recipientIDs)
+        let fingerprints = recipients.compactMap(\.signingPublicKeyFingerprint)
+        guard !recipients.isEmpty, fingerprints.count == recipients.count else { return .string("denied") }
         let suite = Self.supportedContentCryptoSuites.first ?? .chatMessageV1
 
         do {
-            let envelope = try await ContentCryptoEnvelopeUtility.seal(
+            let envelope = try await ContentCryptoEnvelopeUtility.sealForRecipients(
                 plaintext: Data(trimmedBody.utf8),
                 sender: requester,
                 recipients: recipients,
@@ -1749,11 +1948,22 @@ public final class ChatCell: GeneralCell {
                 for: recipients,
                 provider: provider
             )
+            let current = await draftRecipients(for: requester, preferredIDs: recipientIDs)
+            guard recipientVersion == membershipVersion, recipientDescriptors.count == recipients.count,
+                  matchesWrappedKeys(recipientDescriptors, in: envelope),
+                  recipients.indices.allSatisfy({ index in
+                      matchesRecipient(recipients[index], descriptor: recipientDescriptors[index], fingerprint: fingerprints[index])
+                  }),
+                  current.elementsEqual(recipients, by: { lhs, rhs in
+                      lhs.referencesSameSigningIdentity(as: rhs) &&
+                          lhs.publicKeyAgreementSecureKey?.compressedKey == rhs.publicKeyAgreementSecureKey?.compressedKey
+                  }) else { return .string("error: recipients changed") }
             storePreparedEnvelopeDraft(
                 for: requester,
                 sender: requester,
                 contentType: contentType,
                 recipients: recipientDescriptors,
+                recipientSigningFingerprints: fingerprints,
                 envelope: envelope
             )
 
@@ -1785,6 +1995,17 @@ public final class ChatCell: GeneralCell {
 
         let payloadObject = objectValue(payload) ?? [:]
         let messageID = stringValue(payloadObject["messageID"])
+        // Never probe the delivery register on a member's behalf.
+        let isOwner = owner.referencesSameSigningIdentity(as: requester)
+        let members: [Identity] = isOwner ? [] : await authorizationMembers()
+        func envelopeIdentity(_ id: String) -> Identity? {
+            if isOwner { return resolveIdentity(explicitUUID: id) }
+            if id == owner.uuid { return owner }
+            if id == requester.uuid, let member = members.first(where: { $0.referencesSameSigningIdentity(as: requester) }) {
+                return member
+            }
+            return members.first { $0.uuid == id } ?? participantIdentitiesByUUID[id]
+        }
         let recipient: Identity
         if let directRecipient = payloadObject["recipientIdentity"] {
             guard let resolvedRecipient = identityValue(directRecipient) else {
@@ -1792,7 +2013,7 @@ public final class ChatCell: GeneralCell {
             }
             recipient = resolvedRecipient
         } else if let explicitRecipientUUID = stringValue(payloadObject["recipientIdentityUUID"]) {
-            guard let resolvedRecipient = resolveIdentity(explicitUUID: explicitRecipientUUID) else {
+            guard let resolvedRecipient = envelopeIdentity(explicitRecipientUUID) else {
                 return .string("error: unknown recipient identity")
             }
             recipient = resolvedRecipient
@@ -1807,7 +2028,7 @@ public final class ChatCell: GeneralCell {
             return .string("denied: recipient must match the proved requester identity")
         }
         let sender = identityValue(payloadObject["senderIdentity"]) ??
-            stringValue(payloadObject["senderIdentityUUID"]).flatMap { resolveIdentity(explicitUUID: $0) }
+            stringValue(payloadObject["senderIdentityUUID"]).flatMap(envelopeIdentity)
 
         do {
             let opened = try await ContentCryptoEnvelopeUtility.open(
@@ -1849,10 +2070,9 @@ public final class ChatCell: GeneralCell {
     }
 
     private func generateInvitationArtifacts(from payload: ValueType, requester: Identity) async -> ValueType? {
-        _ = requester
         let eligibleInvitationIDs = readAdmissionFactState {
             Set(
-                invitationRecordsByIdentityUUID.compactMap { identityUUID, record in
+                deliveryReceipts.compactMap { identityUUID, record in
                     record.status == .revoked ? nil : identityUUID
                 }
             )
@@ -1871,11 +2091,16 @@ public final class ChatCell: GeneralCell {
         }
         let createdAt = Self.timestampString()
         let expiresAt = Self.timestampString(Date().addingTimeInterval(60 * 60 * 24 * 7))
+        // Use the precision of the actual signed timestamp.
+        guard let deadline = Self.timestampFormatter.date(from: expiresAt) else {
+            return .string("error: invalid invitation deadline")
+        }
         var artifacts = [ValueType]()
 
         for id in idsToGenerate {
             let pending = await withAdmissionFactChanges { _ -> ChatInvitationRecord? in
-                guard let record = invitationRecordsByIdentityUUID[id], record.status != .revoked else { return nil }
+                guard let record = deliveryReceipts[id], record.status != .revoked,
+                      record.status == .declined || currentDecision(record) != nil else { return nil }
                 if let artifact = record.artifact,
                    invitationArtifactInspectionState(for: artifact, currentRecord: record) == .issued {
                     syncInvitationArtifactLedger(for: artifact, record: record, stateOverride: .issued, at: record.updatedAt)
@@ -1887,9 +2112,15 @@ public final class ChatCell: GeneralCell {
             guard var record = pending else { continue }
 
             let originalStatus = record.status
-            if record.status == .declined {
+            let originalID = record.groupID
+            if originalStatus == .declined {
+                guard let decision = try? await invite(record.identity, expiresAt: deadline, requester: requester) else {
+                    return .string("denied")
+                }
+                record.groupID = decision.id
                 record.status = .pending
             }
+            guard let decision = currentDecision(record) else { continue }
 
             let priorArtifact = record.artifact
             let priorInvitationID = priorArtifact?.invitationID
@@ -1906,18 +2137,19 @@ public final class ChatCell: GeneralCell {
                     createdAt: createdAt,
                     expiresAt: expiresAt
                 )
-                await withAdmissionFactChanges { report in
+                try await commitInvitationDelivery(decision, expiresAt: deadline, requester: requester) { report in
                     // Signing suspended. Never overwrite a removal, revocation or
                     // replacement that happened while the signer was busy.
-                    guard let current = invitationRecordsByIdentityUUID[id],
-                          current.status == originalStatus,
+                    guard let current = deliveryReceipts[id],
+                          current.status == originalStatus, current.groupID == originalID,
+                          currentDecision(record) != nil,
                           current.identity.referencesSameSigningIdentity(as: record.identity),
                           current.artifact?.invitationID == priorInvitationID,
-                          current.acceptance?.acceptanceID == record.acceptance?.acceptanceID else { return }
+                          current.acceptance?.acceptanceID == record.acceptance?.acceptanceID else { return false }
                     record.artifact = artifact
                     record.acceptance = nil
                     record.updatedAt = createdAt
-                    invitationRecordsByIdentityUUID[id] = record
+                    deliveryReceipts[id] = record
                     if let priorInvitationID {
                         invitationConsumptionRecordsByInvitationID.removeValue(forKey: priorInvitationID)
                     }
@@ -1932,7 +2164,10 @@ public final class ChatCell: GeneralCell {
                     }
                     syncInvitationArtifactLedger(for: artifact, record: record, stateOverride: .issued, at: createdAt)
                     artifacts.append(.object(Self.invitationArtifactObject(artifact)))
-                    reportLoss(of: current, replacedBy: record, report: report)
+                    if current.acceptance != nil, let handle = acceptanceHandle {
+                        report(ChatAdmissionCondition.invitationAccepted.rawValue, current.identity, handle)
+                    }
+                    return true
                 }
             } catch {
                 return .string("error: \(error)")
@@ -1946,7 +2181,8 @@ public final class ChatCell: GeneralCell {
         guard let artifact = invitationArtifactValue(from: payload) else {
             return .string("error: invalid invitation artifact payload")
         }
-        guard artifact.invitedIdentity.uuid == requester.uuid else {
+        guard ChatInvitationProofUtility.identity(from: artifact.invitedIdentity)
+            .referencesSameSigningIdentity(as: requester) else {
             return .string("error: requester does not match invited identity")
         }
 
@@ -1968,8 +2204,7 @@ public final class ChatCell: GeneralCell {
     public enum ChatAdmissionCondition: String, CaseIterable, Sendable {
         /// The requester presented a signed acceptance of a current, unrevoked invitation.
         case invitationAccepted
-        /// The requester is on the chat's member list: an accepted invitation or
-        /// one the owner accepted directly.
+        /// Legacy spelling for group admission and subsequent contract checks.
         case member
 
         public var keypath: String { "audience.admission.\(rawValue)" }
@@ -1983,49 +2218,69 @@ public final class ChatCell: GeneralCell {
         try await setAdmissionFacts(conditions.map(\.rawValue), requester: requester)
     }
 
-    private func reportLoss(of previous: ChatInvitationRecord, replacedBy current: ChatInvitationRecord?,
-                            report: AdmissionFactLapseReporter) {
-        guard previous.status == .accepted else { return }
-        let lostMember = current?.status != .accepted ||
-            current?.identity.referencesSameSigningIdentity(as: previous.identity) != true
-        if lostMember, let handle = factHandles[.member] {
-            report(ChatAdmissionCondition.member.rawValue, previous.identity, handle)
-        }
-        if previous.acceptance != nil && (lostMember || current?.acceptance == nil),
-           let handle = factHandles[.invitationAccepted] {
-            report(ChatAdmissionCondition.invitationAccepted.rawValue, previous.identity, handle)
+    private func currentDecision(_ record: ChatInvitationRecord) -> GroupInvitation? {
+        guard let id = record.groupID, let key = record.identity.signingPublicKeyFingerprint else { return nil }
+        return localGroupInvitations.first {
+            $0.id == id && $0.matches(cell: uuid, uuid: record.identity.uuid, fingerprint: key)
         }
     }
 
-    private func admissionConditionHolds(_ condition: ChatAdmissionCondition, for requester: VerifiedAdmissionSubject) throws -> Bool {
-        guard let record = invitationRecordsByIdentityUUID[requester.uuid],
-              record.status == .accepted,
-              requester.matches(record.identity) else {
+    private func liveInvitation(for subject: VerifiedAdmissionSubject) -> GroupInvitation? {
+        localGroupInvitations.first {
+            $0.matches(cell: uuid, uuid: subject.uuid, fingerprint: subject.signingKeyFingerprint)
+                && $0.permitsAdmission(at: authorizationClock())
+        }
+    }
+
+    private func hasSignedAcceptance(for subject: VerifiedAdmissionSubject) throws -> Bool {
+        var candidate = deliveryReceipts[subject.uuid]
+        let established = subject.checkingInstalledContract || subject.renewingInstalledContract
+        if established, candidate.map({ subject.matches($0.identity) }) != true {
+            candidate = invitationConsumptionRecordsByInvitationID.values.compactMap(\.priorDelivery).first {
+                subject.matches($0.identity) && ($0.groupID == nil || currentDecision($0) != nil)
+            }
+        }
+        guard let receipt = candidate, subject.matches(receipt.identity),
+              receipt.status == .accepted, let artifact = receipt.artifact, let acceptance = receipt.acceptance,
+              let consumption = invitationConsumptionRecordsByInvitationID[artifact.invitationID],
+              owner.referencesSameSigningIdentity(as: ChatInvitationProofUtility.identity(from: artifact.inviterIdentity)),
+              subject.matches(ChatInvitationProofUtility.identity(from: artifact.invitedIdentity)) else { return false }
+        if !established {
+            guard let decision = liveInvitation(for: subject), decision.id == receipt.groupID,
+                  !ChatInvitationProofUtility.isExpired(artifact.expiresAt) else { throw FlowError.denied }
+        } else if receipt.groupID != nil && currentDecision(receipt) == nil {
             return false
         }
-        switch condition {
-        case .member:
-            return true
-        case .invitationAccepted:
-            guard let artifact = record.artifact,
-                  let acceptance = record.acceptance,
-                  let consumption = invitationConsumptionRecordsByInvitationID[artifact.invitationID] else {
-                return false
-            }
-            let artifactHash = try ChatInvitationProofUtility.invitationHash(for: artifact)
-            return consumption.matches(artifact: artifact, acceptance: acceptance, artifactHash: artifactHash)
-                && !ChatInvitationProofUtility.isExpired(artifact.expiresAt)
-        }
+        try ChatInvitationProofUtility.verifyStoredAcceptance(acceptance, for: artifact, cellUUID: uuid)
+        return consumption.matches(artifact: artifact, acceptance: acceptance,
+                                   artifactHash: try ChatInvitationProofUtility.invitationHash(for: artifact))
     }
 
-    /// The signed invitation and acceptance may be relayed before admission.
-    private static let keysOpenBeforeAdmission: [String: String] = [
-        "audience.acceptInvitationArtifact": "-w--",
-        "audience.inspectInvitationArtifact": "-w--"
-    ]
+    private func provesOwner(_ requester: Identity) async -> Bool {
+        guard owner.referencesSameSigningIdentity(as: requester),
+              await verifyRequesterIdentityControl(requester) else { return false }
+        return owner.referencesSameSigningIdentity(as: requester)
+    }
 
-    public override func validateCellSpecificAccess(_ requestedAccess: String, at keypath: String, for identity: Identity) async -> Bool {
-        Self.keysOpenBeforeAdmission[keypath] == requestedAccess
+    // Before a contract exists, the invitee can submit only a proof for
+    // their own signed artifact. No general keypath access or relay authority.
+    public override func set(keypath: String, value: ValueType, requester: Identity) async throws -> ValueType? {
+        switch keypath {
+        case "audience.generateInvitationAcceptance":
+            guard await verifyRequesterIdentityControl(requester) else { throw FlowError.denied }
+            return await generateInvitationAcceptance(payload: value, requester: requester)
+        case "audience.acceptInvitationArtifact", "audience.inspectInvitationArtifact":
+            try await ensureRuntimeReady()
+            let accepting = keypath == "audience.acceptInvitationArtifact"
+            let input = accepting ? (objectValue(value)?["artifact"] ?? value) : value
+            if let artifact = invitationArtifactValue(from: input) {
+                guard await registryAccess(artifact, requester: requester) != nil else { throw FlowError.denied }
+                if accepting { return await acceptInvitationArtifact(payload: value, requester: requester) }
+                return await inspectInvitationArtifact(payload: value, requester: requester)
+            }
+        default: break
+        }
+        return try await super.set(keypath: keypath, value: value, requester: requester)
     }
 
     private func acceptInvitationArtifact(payload: ValueType, requester: Identity) async -> ValueType? {
@@ -2035,10 +2290,8 @@ public final class ChatCell: GeneralCell {
             return .string("error: invalid invitation artifact acceptance payload")
         }
 
+        guard let access = await registryAccess(artifact, requester: requester) else { return .string("denied") }
         let outcome = await recordAcceptance(artifact, acceptance)
-        guard let access = await registryAccess(artifact, requester: requester) else {
-            return .object(["status": .string("received")])
-        }
         switch outcome {
         case let .failure(message):
             return .string(message)
@@ -2051,7 +2304,7 @@ public final class ChatCell: GeneralCell {
                 "invitation": .object(record.objectValue())
             ]
             if access == .owner {
-                receipt["audience"] = .object(audiencePayload(for: requester))
+                receipt["audience"] = .object(await audiencePayload(for: requester))
             }
             return .object(receipt)
         }
@@ -2091,7 +2344,7 @@ public final class ChatCell: GeneralCell {
                                            _ acceptance: ChatInvitationAcceptance) -> AcceptanceOutcome {
         do {
             let inviteeIdentity = ChatInvitationProofUtility.identity(from: artifact.invitedIdentity)
-            guard var record = invitationRecordsByIdentityUUID[inviteeIdentity.uuid] else {
+            guard var record = deliveryReceipts[inviteeIdentity.uuid] else {
                 return .failure("error: invitation record not found for artifact")
             }
 
@@ -2116,6 +2369,9 @@ public final class ChatCell: GeneralCell {
                 return .failure("error: invitation artifact has been declined")
             }
 
+            guard let decision = currentDecision(record), decision.permitsAdmission(at: authorizationClock()) else {
+                return .failure("error: invitation no longer active")
+            }
             if invitationArtifactInspectionState(for: artifact, currentRecord: record) == .expired {
                 return .failure("error: invitation artifact has expired")
             }
@@ -2143,7 +2399,7 @@ public final class ChatCell: GeneralCell {
             record.updatedAt = now
             record.artifact = artifact
             record.acceptance = acceptance
-            invitationRecordsByIdentityUUID[inviteeIdentity.uuid] = record
+            deliveryReceipts[inviteeIdentity.uuid] = record
             invitationConsumptionRecordsByInvitationID[artifact.invitationID] = ChatInvitationConsumptionRecord(
                 invitationID: artifact.invitationID,
                 acceptanceID: acceptance.acceptanceID,
@@ -2153,7 +2409,6 @@ public final class ChatCell: GeneralCell {
             )
             syncInvitationArtifactLedger(for: artifact, record: record, stateOverride: .consumed, at: now)
 
-            syncAcceptedInvitedIdentitiesFromInvitationRecords()
             noteAudienceMembershipMutation(reason: "artifactAccepted")
             invalidateAllPreparedEnvelopeDrafts()
 
@@ -2163,94 +2418,95 @@ public final class ChatCell: GeneralCell {
         }
     }
 
-    private func inviteIdentities(from payload: ValueType, source: String, requester: Identity) async -> Object {
-        await withAdmissionFactChanges { report in
-            let newIdentities = identities(from: payload)
-            let resolvedFromIDs = stringListValue(payload)?.compactMap { resolveIdentity(explicitUUID: $0) } ?? []
-            let allIdentities = deduplicatedIdentities(from: newIdentities + resolvedFromIDs)
-            let timestamp = Self.timestampString()
-
-            for identity in allIdentities where identity.uuid != owner.uuid {
-                if var existing = invitationRecordsByIdentityUUID[identity.uuid] {
-                    let previous = existing
-                    if !existing.identity.referencesSameSigningIdentity(as: identity) {
-                        existing.status = .pending
-                        existing.artifact = nil
+    private func inviteIdentities(from payload: ValueType, source: String, requester: Identity) async throws -> Object {
+        for identity in deduplicatedIdentities(from: identities(from: payload)) where identity.uuid != owner.uuid {
+            let principal = identity.publicIdentitySnapshot()
+            let decision = try await invite(principal, expiresAt: nil, requester: requester)
+            await withAdmissionFactChanges { report in
+                guard localGroupInvitations.contains(decision) else { return }
+                if let previous = deliveryReceipts[principal.uuid], previous.acceptance != nil,
+                   let artifact = previous.artifact {
+                    if !previous.identity.referencesSameSigningIdentity(as: principal) {
+                        // Keep the signed proof needed by the first key's strict
+                        // agreement when reusing the UUID's chat-v1 delivery slot.
+                        if hasStoredAgreement(for: previous.identity) {
+                            invitationConsumptionRecordsByInvitationID[artifact.invitationID]?.priorDelivery = previous
+                        }
+                    } else if let handle = acceptanceHandle {
+                        report(ChatAdmissionCondition.invitationAccepted.rawValue, previous.identity, handle)
                     }
-                    existing.identity = identity
-                    if existing.status != .accepted {
-                        existing.status = .pending
-                    }
-                    existing.source = source
-                    existing.updatedAt = timestamp
-                    existing.acceptance = nil
-                    invitationRecordsByIdentityUUID[identity.uuid] = existing
-                    if let artifact = existing.artifact {
-                        syncInvitationArtifactLedger(for: artifact, record: existing, at: timestamp)
-                    }
-                    reportLoss(of: previous, replacedBy: existing, report: report)
-                } else {
-                    invitationRecordsByIdentityUUID[identity.uuid] = ChatInvitationRecord(
-                        identity: identity,
-                        status: .pending,
-                        source: source,
-                        createdAt: timestamp,
-                        updatedAt: timestamp,
-                        artifact: nil,
-                        acceptance: nil
-                    )
                 }
+                let timestamp = Self.timestampString()
+                deliveryReceipts[principal.uuid] = ChatInvitationRecord(identity: principal, status: .pending,
+                    source: source, createdAt: timestamp, updatedAt: timestamp, artifact: nil, acceptance: nil,
+                    groupID: decision.id)
+                noteAudienceMembershipMutation(reason: "inviteesUpdated")
+                invalidateAllPreparedEnvelopeDrafts()
             }
+        }
+        return await audiencePayload(for: requester)
+    }
 
-            syncAcceptedInvitedIdentitiesFromInvitationRecords()
-            noteAudienceMembershipMutation(reason: "inviteesUpdated")
-            invalidateAllPreparedEnvelopeDrafts()
-            return audiencePayload(for: requester)
+    private func withdrawLegacyDeliveries(requester: Identity) async throws {
+        let legacy = readAdmissionFactState { deliveryReceipts.values.filter { $0.groupID == nil } }
+        for receipt in legacy {
+            try await removeMember(uuid: receipt.identity.uuid, signingKeyFingerprint: nil, requester: requester)
         }
     }
 
     private func updateInvitationStatuses(
-        from payload: ValueType,
-        to status: ChatInvitationStatus,
-        requester: Identity
-    ) async -> ValueType {
-        await withAdmissionFactChanges { report in
-            let knownInvitationIDs = Set(invitationRecordsByIdentityUUID.keys)
-            let idsToUpdate: Set<String>
-            switch invitationTargetSelection(from: payload) {
-            case .all:
-                idsToUpdate = knownInvitationIDs
-            case .selected(let targetUUIDs):
-                guard targetUUIDs.isSubset(of: knownInvitationIDs) else {
-                    return .string("error: invitation targets must all reference known invitation records")
-                }
-                idsToUpdate = targetUUIDs
-            case .invalid:
-                return .string("error: invalid invitation target payload")
+        from payload: ValueType, to status: ChatInvitationStatus, requester: Identity
+    ) async throws -> ValueType {
+        let receipts = readAdmissionFactState { deliveryReceipts }
+        let decisions = localGroupInvitations
+        let known = Set(receipts.keys).union(decisions.map(\.subjectUUID))
+        let targets: Set<String>
+        switch invitationTargetSelection(from: payload) {
+        case .all: targets = known
+        case .selected(let ids):
+            guard ids.isSubset(of: known) else {
+                return .string("error: invitation targets must all reference known invitation records")
             }
-            let timestamp = Self.timestampString()
-
-            for id in idsToUpdate {
-                guard var existing = invitationRecordsByIdentityUUID[id] else { continue }
-                let previous = existing
-                existing.status = status
-                existing.updatedAt = timestamp
-                invitationRecordsByIdentityUUID[id] = existing
-                if let artifact = existing.artifact {
-                    syncInvitationArtifactLedger(for: artifact, record: existing, at: timestamp)
-                }
-                reportLoss(of: previous, replacedBy: existing, report: report)
-            }
-
-            syncAcceptedInvitedIdentitiesFromInvitationRecords()
-            noteAudienceMembershipMutation(reason: "invitationStatusChanged:\(status.rawValue)")
-            invalidateAllPreparedEnvelopeDrafts()
-            return .object(audiencePayload(for: requester))
+            targets = ids
+        case .invalid: return .string("error: invalid invitation target payload")
         }
+        for id in targets {
+            var receipt = receipts[id]
+            if status == .accepted {
+                if var renewed = receipt, currentDecision(renewed) == nil {
+                    let decision = try await invite(renewed.identity, expiresAt: nil, requester: requester)
+                    renewed.groupID = decision.id
+                    renewed.acceptance = nil
+                    renewed.artifact = nil
+                    receipt = renewed
+                }
+            } else {
+                for decision in decisions where decision.subjectUUID == id {
+                    try await revokeInvitation(id: decision.id, requester: requester)
+                }
+                if receipt?.groupID == nil && receipt != nil {
+                    try await removeMember(uuid: id, signingKeyFingerprint: nil, requester: requester)
+                }
+            }
+            guard var updated = receipt else { continue }
+            await withAdmissionFactChanges { _ in
+                guard deliveryReceipts[id]?.groupID == receipts[id]?.groupID else { return }
+                updated.status = status
+                updated.updatedAt = Self.timestampString()
+                deliveryReceipts[id] = updated
+                if let artifact = updated.artifact {
+                    syncInvitationArtifactLedger(for: artifact, record: updated, at: updated.updatedAt)
+                }
+                noteAudienceMembershipMutation(reason: "invitationStatusChanged:\(status.rawValue)")
+                invalidateAllPreparedEnvelopeDrafts()
+            }
+        }
+        return .object(await audiencePayload(for: requester))
     }
 
-    private func removeContextMembers(from payload: ValueType, requester: Identity) -> ValueType {
+    private func removeContextMembers(from payload: ValueType, requester: Identity) async throws -> ValueType {
         let removableContextMemberIDs = Set(participantRecords.keys.filter { $0 != owner.uuid })
+            .union(localGroupInvitations.map(\.subjectUUID))
         let idsToRemove: Set<String>
         switch invitationTargetSelection(from: payload) {
         case .all:
@@ -2264,21 +2520,10 @@ public final class ChatCell: GeneralCell {
             return .string("error: invalid context-member target payload")
         }
 
-        var removedAny = false
         for id in idsToRemove {
-            let removedRecord = participantRecords.removeValue(forKey: id)
-            let removedIdentity = participantIdentitiesByUUID.removeValue(forKey: id)
-            if removedRecord != nil || removedIdentity != nil {
-                removedAny = true
-            }
+            try await removeMember(uuid: id, signingKeyFingerprint: nil, requester: requester)
         }
-
-        if removedAny {
-            noteAudienceMembershipMutation(reason: "contextMembersRemoved")
-            invalidateAllPreparedEnvelopeDrafts()
-        }
-
-        return .object(audiencePayload(for: requester))
+        return .object(await audiencePayload(for: requester))
     }
 
     private enum InvitationTargetSelection {
@@ -2317,23 +2562,8 @@ public final class ChatCell: GeneralCell {
         return targetUUIDs.isEmpty ? .invalid : .selected(targetUUIDs)
     }
 
-    private func syncAcceptedInvitedIdentitiesFromInvitationRecords() {
-        invitedIdentitiesByUUID = invitationRecordsByIdentityUUID.reduce(into: [:]) { partialResult, item in
-            guard item.value.status == .accepted else { return }
-            partialResult[item.key] = item.value.identity
-        }
-    }
-
     private func normalizeInvitationArtifactLedger() {
-        if invitationArtifactLedgerByInvitationID.isEmpty == false {
-            for record in invitationRecordsByIdentityUUID.values {
-                guard let artifact = record.artifact else { continue }
-                syncInvitationArtifactLedger(for: artifact, record: record, at: record.updatedAt)
-            }
-            return
-        }
-
-        for record in invitationRecordsByIdentityUUID.values {
+        for record in deliveryReceipts.values {
             guard let artifact = record.artifact else { continue }
             syncInvitationArtifactLedger(for: artifact, record: record, at: record.updatedAt)
         }
@@ -2403,7 +2633,7 @@ public final class ChatCell: GeneralCell {
 
     private func persistInvitationArtifactLedgerBeforeClearingInvites() {
         let timestamp = Self.timestampString()
-        for record in invitationRecordsByIdentityUUID.values {
+        for record in deliveryReceipts.values {
             guard let artifact = record.artifact else { continue }
             let currentState = invitationArtifactInspectionStateFromCurrentRecord(for: artifact, currentRecord: record)
             let stateToPersist: ChatInvitationArtifactInspectionState
@@ -2430,7 +2660,7 @@ public final class ChatCell: GeneralCell {
     }
 
     private func sendMessage(payload: ValueType, requester: Identity) async -> ValueType? {
-        guard let message = message(from: payload, requester: requester) else {
+        guard let message = content.message(from: payload, requester: requester, defaultFormat: draft(for: requester).contentType) else {
             return .string("error: invalid chat payload")
         }
         return storeMessage(message, requester: requester)
@@ -2444,12 +2674,12 @@ public final class ChatCell: GeneralCell {
         }
 
         let message = ChatMessage(
-            owner: requester,
+            owner: requester.publicIdentitySnapshot(),
             content: trimmed,
-            contentType: normalizedContentType(from: currentDraft.contentType),
+            contentType: ChatContent.normalizedContentType(from: currentDraft.contentType),
             topic: topic
         )
-        let preparedEnvelopeRecord = preparedEnvelopeDraftsByRequester[requester.uuid]
+        let preparedEnvelopeRecord = await usableDraft(for: requester)
         clearDraft(for: requester, keepContentType: true)
         return storeMessage(message, requester: requester, encryptedDraftRecord: preparedEnvelopeRecord)
     }
@@ -2459,21 +2689,19 @@ public final class ChatCell: GeneralCell {
         requester: Identity,
         encryptedDraftRecord: PreparedEnvelopeDraftRecord? = nil
     ) -> ValueType {
-        chatMessageHistory.append(message)
-        if chatMessageHistory.count > messagesLimit {
-            chatMessageHistory.removeFirst(chatMessageHistory.count - messagesLimit)
-        }
+        let count = content.append(message)
         archiveEncryptedCompanionIfNeeded(for: message, draftRecord: encryptedDraftRecord)
 
         let participantUpdate = observeParticipant(requester: requester, action: "sentMessage", incrementMessageCount: true)
-        publishMessageEvent(message, requester: requester)
+        let fields = messageObject(for: message)
+        content.publish(message, fields: fields, origin: uuid) { cellOwnedFlowEmitter?($0) }
         publishParticipantEvent(participantUpdate.record, requester: requester)
         publishStatusEvent(requester: requester)
 
         return .object([
             "status": .string("sent"),
-            "message": .object(messageObject(for: message)),
-            "messageCount": .integer(chatMessageHistory.count),
+            "message": .object(messageObject(for: message, requester: requester)),
+            "messageCount": .integer(count),
             "participantCount": .integer(participantRecords.count)
         ])
     }
@@ -2491,6 +2719,7 @@ public final class ChatCell: GeneralCell {
             contentType: draftRecord.contentType,
             topic: message.topic,
             recipients: draftRecord.recipients,
+            recipientSigningFingerprints: draftRecord.recipientSigningFingerprints,
             envelope: draftRecord.envelope,
             source: "sendComposedMessage",
             persistedAt: Self.timestampString(),
@@ -2520,37 +2749,6 @@ public final class ChatCell: GeneralCell {
         existing.lastSenderVerified = nil
         existing.lastOpenError = String(describing: error)
         encryptedMessageRecordsByMessageID[messageID] = existing
-    }
-
-    private func message(from payload: ValueType, requester: Identity) -> ChatMessage? {
-        switch payload {
-        case .string(let content):
-            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.isEmpty == false else { return nil }
-            return ChatMessage(
-                owner: requester,
-                content: trimmed,
-                contentType: draft(for: requester).contentType,
-                topic: topic
-            )
-        case .object(let object):
-            let body = stringValue(object["content"]) ?? stringValue(object["body"]) ?? stringValue(object["text"])
-            guard let body else { return nil }
-            let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.isEmpty == false else { return nil }
-            let requestedTopic = stringValue(object["topic"]) ?? topic
-            let contentType = normalizedContentType(
-                from: stringValue(object["contentType"]) ?? stringValue(object["format"]) ?? draft(for: requester).contentType
-            )
-            return ChatMessage(
-                owner: requester,
-                content: trimmed,
-                contentType: contentType,
-                topic: requestedTopic
-            )
-        default:
-            return nil
-        }
     }
 
     private func stringValue(_ value: ValueType?) -> String? {
@@ -2622,7 +2820,7 @@ public final class ChatCell: GeneralCell {
         for artifact: ChatInvitationArtifact,
         currentRecord: ChatInvitationRecord? = nil
     ) -> ChatInvitationArtifactInspectionState {
-        guard let record = currentRecord ?? invitationRecordsByIdentityUUID[artifact.invitedIdentity.uuid] else {
+        guard let record = currentRecord ?? deliveryReceipts[artifact.invitedIdentity.uuid] else {
             return .notFound
         }
         guard let currentArtifact = record.artifact else {
@@ -2663,14 +2861,17 @@ public final class ChatCell: GeneralCell {
     }
 
     private func effectiveInvitationArtifactInspectionState(for ledgerRecord: ChatInvitationArtifactLedgerRecord) -> ChatInvitationArtifactInspectionState {
-        if ledgerRecord.state == .issued && ChatInvitationProofUtility.isExpired(ledgerRecord.expiresAt) {
-            return .expired
+        if ledgerRecord.state == .issued {
+            guard let record = deliveryReceipts[ledgerRecord.invitedIdentityUUID],
+                  record.artifact?.invitationID == ledgerRecord.invitationID,
+                  currentDecision(record) != nil else { return .revoked }
+            if ChatInvitationProofUtility.isExpired(ledgerRecord.expiresAt) { return .expired }
         }
         return ledgerRecord.state
     }
 
     private func invitationArtifactInspectionObject(for artifact: ChatInvitationArtifact) -> Object {
-        let record = invitationRecordsByIdentityUUID[artifact.invitedIdentity.uuid]
+        let record = deliveryReceipts[artifact.invitedIdentity.uuid]
         let ledgerRecord = invitationArtifactLedgerRecord(for: artifact)
         let state = ledgerRecord.map(effectiveInvitationArtifactInspectionState(for:)) ?? invitationArtifactInspectionStateFromCurrentRecord(for: artifact, currentRecord: record)
         let currentArtifact = record?.artifact
@@ -2774,7 +2975,7 @@ public final class ChatCell: GeneralCell {
             return participant
         }
         return readAdmissionFactState {
-            invitationRecordsByIdentityUUID[explicitUUID]?.identity ?? invitedIdentitiesByUUID[explicitUUID]
+            deliveryReceipts[explicitUUID]?.identity
         }
     }
 
@@ -2883,31 +3084,6 @@ public final class ChatCell: GeneralCell {
         let topic = String(components[1])
         let contentType = components.dropFirst(2).joined(separator: ":")
         return (topic.isEmpty ? nil : topic, contentType.isEmpty ? nil : contentType)
-    }
-
-    private func normalizedContentType(from rawValue: String?) -> String {
-        guard let rawValue else { return Self.defaultContentType }
-        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        switch normalized {
-        case "", "plain", "plaintext", "text", "text/plain":
-            return Self.defaultContentType
-        case "markdown", "md", "text/markdown":
-            return Self.markdownContentType
-        default:
-            return normalized.contains("/") ? normalized : Self.defaultContentType
-        }
-    }
-
-    private func publishMessageEvent(_ message: ChatMessage, requester: Identity) {
-        var flowElement = FlowElement(
-            id: message.id,
-            title: "Chat message",
-            content: .object(messageObject(for: message)),
-            properties: FlowElement.Properties(type: .event, contentType: .object)
-        )
-        flowElement.topic = "chat.message"
-        flowElement.origin = uuid
-        cellOwnedFlowEmitter?(flowElement)
     }
 
     private func publishParticipantEvent(_ participant: ChatParticipantRecord, requester: Identity) {
@@ -3145,7 +3321,7 @@ public final class ChatCell: GeneralCell {
             ),
             permissions: ["r---"],
             required: false,
-            description: .string("Returns the encrypted companion-envelope archive that belongs to sent composed messages when the persistence policy allows it.")
+            description: .string("The owner sees the full archive. Members receive intact envelopes addressed to their own key.")
         )
 
         await registerExploreContract(
@@ -3191,7 +3367,7 @@ public final class ChatCell: GeneralCell {
             ),
             permissions: ["-w--"],
             required: false,
-            description: .string("Prepares a signed encrypted envelope preview for the current draft and known recipients without changing normal send behavior.")
+            description: .string("Prepares a signed preview. Member drafts target active contract holders and the owner. The owner retains the configured audience.")
         )
 
         await registerExploreContract(
@@ -3474,18 +3650,16 @@ public final class ChatCell: GeneralCell {
                             "audience": Self.audienceStateSchema(),
                             "invitation": Self.invitationSchema()
                         ],
-                        requiredKeys: ["status", "idempotent", "invitationID", "acceptanceID", "audience", "invitation"],
+                        requiredKeys: ["status", "idempotent", "invitationID", "acceptanceID", "invitation"],
                         description: "Successful proof-based invitation acceptance response."
                     ),
-                    ExploreContract.objectSchema(properties: ["status": ExploreContract.schema(type: "string")],
-                        requiredKeys: ["status"], description: "Neutral receipt for a relay, independent of acceptance."),
                     ExploreContract.schema(type: "string")
                 ],
                 description: "Returns the updated invitation state or a denial/failure string."
             ),
             permissions: ["-w--"],
             required: false,
-            description: .string("Verifies inviter and invitee signatures for an invitation artifact + acceptance pair, then marks the invitation accepted.")
+            description: .string("Only the proven invitee or owner may submit both signatures for the current chat invitation.")
         )
 
         for (key, statusDescription) in [
@@ -3533,7 +3707,7 @@ public final class ChatCell: GeneralCell {
             ),
             permissions: ["-w--"],
             required: false,
-            description: .string("Removes non-owner context members from the inherited audience set without changing explicit invitation records.")
+            description: .string("Owner only. Removes members, their invitations and their context participation for every key under each selected UUID.")
         )
 
         await registerExploreContract(
@@ -4094,9 +4268,17 @@ public final class ChatCell: GeneralCell {
     }
 
     private static func invitationSchema() -> ValueType {
-        ExploreContract.objectSchema(
+        let group = ExploreContract.objectSchema(properties: [
+            "identityUUID": ExploreContract.schema(type: "string"),
+            "groupID": ExploreContract.schema(type: "string"),
+            "signingKeyFingerprint": ExploreContract.schema(type: "string"),
+            "status": ExploreContract.schema(type: "string")
+        ], requiredKeys: ["identityUUID", "groupID", "signingKeyFingerprint", "status"])
+        let delivery = ExploreContract.objectSchema(
             properties: [
                 "identityUUID": ExploreContract.schema(type: "string"),
+                "groupID": ExploreContract.schema(type: "string"),
+                "signingKeyFingerprint": ExploreContract.schema(type: "string"),
                 "displayName": ExploreContract.schema(type: "string"),
                 "status": ExploreContract.schema(type: "string"),
                 "statusLabel": ExploreContract.schema(type: "string"),
@@ -4121,6 +4303,7 @@ public final class ChatCell: GeneralCell {
             requiredKeys: ["identityUUID", "displayName", "status", "source", "createdAt", "updatedAt", "isResolvedRecipient"],
             description: "Explicit chat invitation record with lifecycle status."
         )
+        return ExploreContract.oneOfSchema(options: [delivery, group])
     }
 
     private static func invitationArtifactProofSchema() -> ValueType {
@@ -4265,8 +4448,8 @@ public final class ChatCell: GeneralCell {
                 "defaultForEmbeddedComponent": ExploreContract.schema(type: "string"),
                 "assistantHint": ExploreContract.schema(type: "string")
             ],
-            requiredKeys: ["mode", "modeLabel", "summary", "resolvedRecipients", "resolvedCount"],
-            description: "Current audience strategy for resolving chat recipients."
+            requiredKeys: ["mode", "inheritedRecipients", "groupPresentation"],
+            description: "Audience presentation. Only the owner receives invitation records and resolved recipients."
         )
     }
 

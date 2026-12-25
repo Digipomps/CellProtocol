@@ -16,6 +16,8 @@ actor ResolverAuditor {
         case duplicatedEndpointName
         case personalInstanceAlreadyRegistered
         case persistedInstanceAlreadyRegistered
+        /// The name belongs to a stored shared Cell. Nothing may take it over.
+        case nameHeldByStoredCell
     }
     struct CellInstanceWrapper {
 //        let endpoints: [String] // Deprecate it
@@ -43,8 +45,364 @@ actor ResolverAuditor {
     private var reversedNamedCellsDict = [String: String]() // ["uuid" : "name"]
     
     private var personalCellReferenceDict = [String : [String : String]]()
-    
+
+    // MARK: Durable owner-bound register
+    //
+    // The resolver owns the identity/entity-unique mappings of persistent
+    // Cells, in RAM and on disk. A host restore (`restoreIdentityNamedCellsFillingGaps`)
+    // still works, but a host that forgets it no longer makes the resolver
+    // create a new, empty Cell beside the stored one.
+
+    static let durableRegisterFileName = "OwnerBoundCellRegister.json"
+
+    enum DurableRegisterError: Error {
+        case unreadable
+        case writeFailed(Error)
+    }
+
+    /// Document root the durable register was last loaded from; a different
+    /// root (or a simulated restart) loads again.
+    private var durableRegisterRoot: String??
+    private var durablePersonalReferences = [String: [String: String]]()
+    private var durableRegisterUnreadable = false
+
+    private static func durableRegisterURL() -> URL? {
+        guard let root = CellBase.documentRootPath, root.isEmpty == false else { return nil }
+        return URL(fileURLWithPath: root).appendingPathComponent(durableRegisterFileName)
+    }
+
+    /// Loads the durable register once per document root and fills gaps in the
+    /// live table. A live mapping is never replaced by a stored one.
+    private func ensureDurableRegisterLoaded() {
+        let root = CellBase.documentRootPath
+        if case .some(let loadedRoot) = durableRegisterRoot, loadedRoot == root { return }
+        durableRegisterRoot = .some(root)
+        durablePersonalReferences = [:]
+        durableRegisterUnreadable = false
+        guard let url = Self.durableRegisterURL(),
+              FileManager.default.fileExists(atPath: url.path) else {
+            return
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            durablePersonalReferences = try JSONDecoder().decode([String: [String: String]].self, from: data)
+        } catch {
+            // Fail closed: never overwrite a register we could not read, and
+            // never create new persistent owner-bound Cells beside it.
+            durableRegisterUnreadable = true
+            CellBase.diagnosticLog(
+                "Owner-bound cell register unreadable at \(url.path): \(error); refusing to create or rewrite",
+                domain: .resolver
+            )
+            return
+        }
+        for (identityUUID, references) in durablePersonalReferences {
+            for (name, cellUUID) in references where personalCellReferenceDict[identityUUID]?[name] == nil {
+                personalCellReferenceDict[identityUUID, default: [:]][name] = cellUUID
+            }
+        }
+    }
+
+    private func saveDurableRegister() throws {
+        guard let url = Self.durableRegisterURL() else { return }
+        guard durableRegisterUnreadable == false else { throw DurableRegisterError.unreadable }
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(durablePersonalReferences).write(to: url, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            throw DurableRegisterError.writeFailed(error)
+        }
+    }
+
+    /// True when new persistent owner-bound Cells may be created: the register
+    /// was readable (or there is no document root to keep one in).
+    func durableRegisterIsWritable() -> Bool {
+        ensureDurableRegisterLoaded()
+        return durableRegisterUnreadable == false
+    }
+
+    /// Records the mapping of a persistent owner-bound Cell on disk. On failure
+    /// the caller must undo the live registration.
+    func recordDurablePersonalReference(cellUUID: String, name: String, identityUUID: String) throws {
+        ensureDurableRegisterLoaded()
+        let previous = durablePersonalReferences[identityUUID]?[name]
+        guard previous != cellUUID else { return }
+        durablePersonalReferences[identityUUID, default: [:]][name] = cellUUID
+        do {
+            try saveDurableRegister()
+        } catch {
+            durablePersonalReferences[identityUUID]?[name] = previous
+            if durablePersonalReferences[identityUUID]?.isEmpty == true {
+                durablePersonalReferences[identityUUID] = nil
+            }
+            throw error
+        }
+    }
+
+    /// Adds host-supplied mappings of persistent names to the durable register.
+    /// A host table never removes a stored mapping: only the resolver's own
+    /// unregister does, so a stale or partial host table cannot orphan a Cell.
+    private func syncDurableRegister(fromLiveFor identityUUIDs: some Sequence<String>) {
+        guard Self.durableRegisterURL() != nil, durableRegisterUnreadable == false else { return }
+        var changed = false
+        for identityUUID in identityUUIDs {
+            for (name, cellUUID) in personalCellReferenceDict[identityUUID] ?? [:]
+            where namedCellResolves[name]?.cellPersistancy == .persistant
+                && durablePersonalReferences[identityUUID]?[name] != cellUUID {
+                durablePersonalReferences[identityUUID, default: [:]][name] = cellUUID
+                changed = true
+            }
+        }
+        guard changed else { return }
+        do {
+            try saveDurableRegister()
+        } catch {
+            CellBase.diagnosticLog("Owner-bound cell register not written: \(error)", domain: .resolver)
+        }
+    }
+
+    // MARK: Durable shared register
+    //
+    // Which stored Cell a shared (scaffold-unique) name points at. A name with a
+    // stored Cell is never given to another Cell: a missing or unreadable Cell is
+    // an error to report, not a reason to start over with an empty one.
+
+    static let sharedRegisterFileName = "SharedCellRegister.json"
+
+    private var sharedRegisterRoot: String??
+    private var durableSharedReferences = [String: String]()
+    private var sharedRegisterUnreadable = false
+    private var sharedRegisterExists = false
+    /// When true, a missing register file is an error, never "nothing stored yet".
+    private var sharedRegisterMustExist = false
+
+    private static func sharedRegisterURL() -> URL? {
+        guard let root = CellBase.documentRootPath, root.isEmpty == false else { return nil }
+        return URL(fileURLWithPath: root).appendingPathComponent(sharedRegisterFileName)
+    }
+
+    private func ensureSharedRegisterLoaded() {
+        let root = CellBase.documentRootPath
+        if case .some(let loadedRoot) = sharedRegisterRoot, loadedRoot == root { return }
+        // Stored names from another document root do not exist under this one.
+        for (name, uuid) in durableSharedReferences
+        where namedCellsDict[name] == uuid && cellInstanceDict[uuid] == nil {
+            namedCellsDict[name] = nil
+            reversedNamedCellsDict[uuid] = nil
+        }
+        sharedRegisterRoot = .some(root)
+        durableSharedReferences = [:]
+        sharedRegisterUnreadable = false
+        sharedRegisterExists = false
+        guard let url = Self.sharedRegisterURL(),
+              FileManager.default.fileExists(atPath: url.path) else {
+            return
+        }
+        sharedRegisterExists = true
+        do {
+            durableSharedReferences = try JSONDecoder().decode(
+                [String: String].self,
+                from: Data(contentsOf: url)
+            )
+        } catch {
+            sharedRegisterUnreadable = true
+            CellBase.diagnosticLog(
+                "Shared cell register unreadable at \(url.path): \(error); refusing to create or rewrite",
+                domain: .resolver
+            )
+            return
+        }
+        applyStoredSharedNames()
+    }
+
+    private func applyStoredSharedNames() {
+        for (name, uuid) in durableSharedReferences where nameIsHeldByStoredCell(name) {
+            if let previous = namedCellsDict[name], previous != uuid {
+                // A live Cell keeps its name until it leaves memory.
+                guard cellInstanceDict[previous] == nil else { continue }
+                reversedNamedCellsDict[previous] = nil
+            }
+            namedCellsDict[name] = uuid
+            reversedNamedCellsDict[uuid] = name
+        }
+    }
+
+    private func saveSharedRegister() throws {
+        guard let url = Self.sharedRegisterURL() else { return }
+        guard sharedRegisterUnreadable == false else { throw DurableRegisterError.unreadable }
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(durableSharedReferences).write(to: url, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            sharedRegisterExists = true
+        } catch {
+            throw DurableRegisterError.writeFailed(error)
+        }
+    }
+
+    /// Only an explicitly ephemeral resolve may use a name that also has a
+    /// stored Cell; it never touches the stored mapping.
+    private func nameIsHeldByStoredCell(_ name: String) -> Bool {
+        durableSharedReferences[name] != nil
+            && namedCellResolves[name]?.cellPersistancy != .ephemeral
+    }
+
+    private func isPersistentShared(_ name: String) -> Bool {
+        guard let resolve = namedCellResolves[name] else { return false }
+        return resolve.cellScope == .scaffoldUnique && resolve.cellPersistancy == .persistant
+    }
+
+    func setSharedRegisterMustExist(_ mustExist: Bool) {
+        sharedRegisterMustExist = mustExist
+    }
+
+    /// Creates the register for a new scaffold, or adopts the names the host has
+    /// restored so far. An existing register is left as it is.
+    func provisionSharedRegister() throws {
+        ensureSharedRegisterLoaded()
+        guard sharedRegisterUnreadable == false else { throw DurableRegisterError.unreadable }
+        guard sharedRegisterExists == false else { return }
+        let previous = durableSharedReferences
+        for (name, uuid) in namedCellsDict where isPersistentShared(name) {
+            durableSharedReferences[name] = uuid
+        }
+        do {
+            try saveSharedRegister()
+        } catch {
+            durableSharedReferences = previous
+            throw error
+        }
+    }
+
+    /// True when the resolver knows which shared Cells are stored, so that an
+    /// unknown name really means "never created".
+    func sharedRegisterAllowsNewCells() -> Bool {
+        ensureSharedRegisterLoaded()
+        guard sharedRegisterUnreadable == false else { return false }
+        return sharedRegisterExists || sharedRegisterMustExist == false || Self.sharedRegisterURL() == nil
+    }
+
+    /// Records a stored shared Cell. On failure the caller must undo the live
+    /// registration. A name that already has a stored Cell is never moved.
+    func recordStoredSharedCell(uuid: String, name: String) throws {
+        ensureSharedRegisterLoaded()
+        if let existing = durableSharedReferences[name] {
+            guard existing == uuid else { throw AuditorError.nameHeldByStoredCell }
+            return
+        }
+        durableSharedReferences[name] = uuid
+        do {
+            try saveSharedRegister()
+        } catch {
+            durableSharedReferences[name] = nil
+            throw error
+        }
+    }
+
+    /// Adopts host-restored names of persistent shared Cells. Adds only.
+    private func adoptSharedNamesFromHost() {
+        guard sharedRegisterUnreadable == false,
+              sharedRegisterExists || sharedRegisterMustExist == false else { return }
+        let missing = namedCellsDict.filter { isPersistentShared($0.key) && durableSharedReferences[$0.key] == nil }
+        guard missing.isEmpty == false else { return }
+        durableSharedReferences.merge(missing) { stored, _ in stored }
+        do {
+            try saveSharedRegister()
+        } catch {
+            missing.keys.forEach { durableSharedReferences[$0] = nil }
+            CellBase.diagnosticLog("Shared cell register not written: \(error)", domain: .resolver)
+        }
+    }
+
+    /// Gives a new shared Cell its name. For a stored Cell the name is on disk
+    /// before anyone can look the Cell up. One actor call, so no other requester
+    /// can see a Cell whose name was not saved.
+    func registerNewSharedCell(_ cell: Emit, name: String, stored: Bool) throws {
+        ensureSharedRegisterLoaded()
+        if let existing = namedCellsDict[name], existing != cell.uuid,
+           stored || cellInstanceDict[existing] != nil {
+            throw AuditorError.registerAtAlreadyTakenEndpoint
+        }
+        if stored {
+            try recordStoredSharedCell(uuid: cell.uuid, name: name)
+        }
+        try registerReference(cell, endpoint: name)
+    }
+
+    /// Removes a shared name from memory and disk. The caller has authorized it.
+    func removeSharedName(_ name: String) throws {
+        ensureSharedRegisterLoaded()
+        if let stored = durableSharedReferences[name] {
+            durableSharedReferences[name] = nil
+            do {
+                try saveSharedRegister()
+            } catch {
+                durableSharedReferences[name] = stored
+                throw error
+            }
+        }
+        if let uuid = namedCellsDict[name] {
+            namedCellsDict[name] = nil
+            reversedNamedCellsDict[uuid] = nil
+            cellInstanceDict[uuid] = nil
+        }
+    }
+
+    /// The Cell's stored data was deleted on purpose (its own lifetime ran out,
+    /// or its owner asked). Its names go with it, or they would point at nothing.
+    func forgetDeletedCell(uuid: String) {
+        ensureSharedRegisterLoaded()
+        ensureDurableRegisterLoaded()
+        for (name, stored) in durableSharedReferences where stored == uuid {
+            do {
+                try removeSharedName(name)
+            } catch {
+                CellBase.diagnosticLog("Shared cell register not written after deletion: \(error)", domain: .resolver)
+            }
+        }
+        var changed = false
+        for (identityUUID, names) in personalCellReferenceDict {
+            for (name, mapped) in names where mapped == uuid {
+                personalCellReferenceDict[identityUUID]?[name] = nil
+            }
+            if personalCellReferenceDict[identityUUID]?.isEmpty == true {
+                personalCellReferenceDict[identityUUID] = nil
+            }
+        }
+        for (identityUUID, names) in durablePersonalReferences {
+            for (name, mapped) in names where mapped == uuid {
+                durablePersonalReferences[identityUUID]?[name] = nil
+                changed = true
+            }
+            if durablePersonalReferences[identityUUID]?.isEmpty == true {
+                durablePersonalReferences[identityUUID] = nil
+            }
+        }
+        guard changed else { return }
+        do {
+            try saveDurableRegister()
+        } catch {
+            CellBase.diagnosticLog("Owner-bound cell register not written after deletion: \(error)", domain: .resolver)
+        }
+    }
+
     func registerReference(_ cell: Emit, endpoint: String? = nil) throws {
+        ensureSharedRegisterLoaded()
+        if let endpoint, let stored = durableSharedReferences[endpoint],
+           stored != cell.uuid, nameIsHeldByStoredCell(endpoint) {
+            throw AuditorError.nameHeldByStoredCell
+        }
         let refCount = cellInstanceDict[cell.uuid]?.increment()
         if refCount == nil {
             cellInstanceDict[cell.uuid] = CellInstanceWrapper( emit: cell)
@@ -60,6 +418,7 @@ actor ResolverAuditor {
     /// replaces a live endpoint or an in-memory instance with an ambiguous
     /// decoded object.
     func registerPersistedNamedReference(_ cell: Emit, endpoint: String) throws {
+        ensureSharedRegisterLoaded()
         if let existingUUID = namedCellsDict[endpoint], existingUUID != cell.uuid {
             throw AuditorError.registerAtAlreadyTakenEndpoint
         }
@@ -67,11 +426,11 @@ actor ResolverAuditor {
            existingEndpoint != endpoint {
             throw AuditorError.registerAtAlreadyTakenEndpoint
         }
-        if let existing = cellInstanceDict[cell.uuid] {
-            guard existing.emit === cell else {
-                throw AuditorError.persistedInstanceAlreadyRegistered
-            }
-        } else {
+        if let existing = cellInstanceDict[cell.uuid], existing.emit !== cell {
+            throw AuditorError.persistedInstanceAlreadyRegistered
+        }
+        try recordStoredSharedCell(uuid: cell.uuid, name: endpoint)
+        if cellInstanceDict[cell.uuid] == nil {
             cellInstanceDict[cell.uuid] = CellInstanceWrapper(emit: cell)
         }
         namedCellsDict[endpoint] = cell.uuid
@@ -79,6 +438,7 @@ actor ResolverAuditor {
     }
 
     func canRegisterPersistedNamedReference(uuid: String, endpoint: String) -> Bool {
+        ensureSharedRegisterLoaded()
         if let existingUUID = namedCellsDict[endpoint], existingUUID != uuid {
             return false
         }
@@ -114,8 +474,10 @@ actor ResolverAuditor {
             let refCount = cellInstanceDict[uuid]?.decrement()
             if refCount == 0 {
                 cellInstanceDict[uuid] = nil
-                if let name = reversedNamedCellsDict[uuid] {
+                // Leaving memory is not removal: a stored Cell keeps its name.
+                if let name = reversedNamedCellsDict[uuid], nameIsHeldByStoredCell(name) == false {
                     namedCellsDict[name] = nil
+                    reversedNamedCellsDict[uuid] = nil
                 }
             }
         }
@@ -129,6 +491,7 @@ actor ResolverAuditor {
     }
     
     func unregister(name: String) {
+        guard nameIsHeldByStoredCell(name) == false else { return }
         if let uuid = namedCellsDict[name] {
             namedCellsDict[name] = nil
             reversedNamedCellsDict[uuid] = nil
@@ -158,6 +521,7 @@ actor ResolverAuditor {
     // identity.name.uuid
     
     func registerPersonalReference(_ cell: Emit, endpoint: String, identity: Identity) throws {
+        ensureDurableRegisterLoaded()
         CellBase.diagnosticLog(
             "registerPersonalReference endpoint=\(endpoint) identity=\(identity.uuid) cell=\(cell.uuid)",
             domain: .resolver
@@ -203,16 +567,18 @@ actor ResolverAuditor {
     
 
     func celluuid(for name: String) -> String? {
-        
+        ensureSharedRegisterLoaded()
         return self.namedCellsDict[ name]
     }
     
     func cellname(for uuid: String) -> String? {
+        ensureSharedRegisterLoaded()
         return self.reversedNamedCellsDict[uuid]
     }
     
     
     func loadCellInstance(forEndpoint endpoint: String) -> Emit? {
+        ensureSharedRegisterLoaded()
         if let uuid = namedCellsDict[endpoint] {
             _ = cellInstanceDict[uuid]?.increment()
             return cellInstanceDict[uuid]?.emit
@@ -220,7 +586,25 @@ actor ResolverAuditor {
         return nil
     }
     
+    /// Name an owner-bound (identity- or entity-unique) instance is registered under.
+    func personalCellName(for uuid: String) -> String? {
+        ensureDurableRegisterLoaded()
+        for names in personalCellReferenceDict.values {
+            if let name = names.first(where: { $0.value == uuid })?.key { return name }
+        }
+        return nil
+    }
+
+    /// Identities that hold an owner-bound instance under `name`, live or stored.
+    func identityUUIDs(withPersonalReferenceNamed name: String) -> [String] {
+        ensureDurableRegisterLoaded()
+        return personalCellReferenceDict.compactMap { identityUUID, names in
+            names[name] == nil ? nil : identityUUID
+        }.sorted()
+    }
+
     func loadIdentityCellInstance(uuid: String? = nil, name: String, identity: Identity) -> Emit? {
+        ensureDurableRegisterLoaded()
         guard let uuid = personalCellReferenceDict[identity.uuid]?[name] else {
             return nil
         }
@@ -229,6 +613,7 @@ actor ResolverAuditor {
     }
     
     func loadIdentityCellUuid(uuid: String? = nil, name: String, identity: Identity) -> String? {
+        ensureDurableRegisterLoaded()
         guard let uuid = personalCellReferenceDict[identity.uuid]?[name] else {
             return nil
         }
@@ -237,6 +622,7 @@ actor ResolverAuditor {
     }
     
     func unregisterIdentityReference(uuid: String? = nil, name: String, identity: Identity) {
+        ensureDurableRegisterLoaded()
         guard let registeredUUID = personalCellReferenceDict[identity.uuid]?[name],
               uuid == nil || uuid == registeredUUID else {
             return
@@ -248,6 +634,17 @@ actor ResolverAuditor {
         personalCellReferenceDict[identity.uuid]?[name] = nil
         if personalCellReferenceDict[identity.uuid]?.isEmpty == true {
             personalCellReferenceDict[identity.uuid] = nil
+        }
+        if durablePersonalReferences[identity.uuid]?[name] == registeredUUID {
+            durablePersonalReferences[identity.uuid]?[name] = nil
+            if durablePersonalReferences[identity.uuid]?.isEmpty == true {
+                durablePersonalReferences[identity.uuid] = nil
+            }
+            do {
+                try saveDurableRegister()
+            } catch {
+                CellBase.diagnosticLog("Owner-bound cell register not written after unregister: \(error)", domain: .resolver)
+            }
         }
 
         let refCount = cellInstanceDict[registeredUUID]?.decrement()
@@ -276,17 +673,13 @@ actor ResolverAuditor {
         }
         CellBase.diagnosticLog("Adding resolve: \(resolve.name)", domain: .resolver)
         namedCellResolves[resolve.name] = resolve
+        ensureSharedRegisterLoaded()
+        // The host may have restored the name before it registered the resolve.
+        if isPersistentShared(resolve.name), namedCellsDict[resolve.name] != nil {
+            adoptSharedNamesFromHost()
+        }
     }
 
-    func unregisterSharedReference(endpoint: String) {
-        guard let uuid = namedCellsDict[endpoint] else {
-            return
-        }
-        namedCellsDict[endpoint] = nil
-        reversedNamedCellsDict[uuid] = nil
-        cellInstanceDict[uuid] = nil
-    }
-    
     func loadNamedResolve(_ name: String) -> CellResolve? {
         namedCellResolves[name]
     }
@@ -306,38 +699,56 @@ actor ResolverAuditor {
     
     
     func namedCells() -> [String: String] {
+        ensureSharedRegisterLoaded()
         return namedCellsDict
     }
     
+    /// Host-restored names. A name with a stored Cell keeps that Cell whatever
+    /// the host table says, so a stale or partial table cannot orphan it.
     func setNamedCells(_ namedCells: [String: String]) {
-        // generate reversed
-        
+        ensureSharedRegisterLoaded()
         self.namedCellsDict = namedCells
         self.reversedNamedCellsDict = [String : String]()
         for (name, uuid) in namedCells {
             self.reversedNamedCellsDict[uuid] = name
         }
+        for (name, uuid) in durableSharedReferences where nameIsHeldByStoredCell(name) {
+            if let replaced = namedCellsDict[name], replaced != uuid {
+                reversedNamedCellsDict[replaced] = nil
+                CellBase.diagnosticLog(
+                    "Host table maps \(name) to \(replaced), but \(uuid) is stored under that name; keeping the stored Cell",
+                    domain: .resolver
+                )
+            }
+            namedCellsDict[name] = uuid
+            reversedNamedCellsDict[uuid] = name
+        }
+        adoptSharedNamesFromHost()
         CellBase.diagnosticLog("set named cells: \(namedCellsDict)", domain: .resolver)
         CellBase.diagnosticLog("set reversed name cells: \(reversedNamedCellsDict)", domain: .resolver)
     }
     
     func identityNamedCells() -> [String: [String: String]] {
+        ensureDurableRegisterLoaded()
         return personalCellReferenceDict
     }
     
     func setIdentityNamedCells(_ identityNamedCells: [String: [String: String]]) {
+        ensureDurableRegisterLoaded()
         self.personalCellReferenceDict = identityNamedCells
-        
-        // 
+        syncDurableRegister(fromLiveFor: identityNamedCells.keys)
     }
 
     func replaceIdentityNamedCells(_ namedCells: [String: String], for identityUUID: String) {
+        ensureDurableRegisterLoaded()
         personalCellReferenceDict[identityUUID] = namedCells
+        syncDurableRegister(fromLiveFor: [identityUUID])
     }
 
     func restoreIdentityNamedCellsFillingGaps(
         _ restored: [String: [String: String]]
     ) -> [String: [String: String]] {
+        ensureDurableRegisterLoaded()
         var merged = restored
         for (identityUUID, liveReferences) in personalCellReferenceDict {
             var references = merged[identityUUID] ?? [:]
@@ -349,6 +760,7 @@ actor ResolverAuditor {
             }
         }
         personalCellReferenceDict = merged
+        syncDurableRegister(fromLiveFor: restored.keys)
         return merged
     }
 
@@ -365,10 +777,6 @@ actor ResolverAuditor {
         }
     }
 
-    func namedResolves() -> [CellResolve] {
-        Array(namedCellResolves.values)
-    }
-
 #if DEBUG
     func resetRuntimeStateForTesting() {
         namedCellResolves.removeAll(keepingCapacity: false)
@@ -378,6 +786,15 @@ actor ResolverAuditor {
         namedCellsDict.removeAll(keepingCapacity: false)
         reversedNamedCellsDict.removeAll(keepingCapacity: false)
         personalCellReferenceDict.removeAll(keepingCapacity: false)
+        // A simulated restart reads the durable register from disk again.
+        durableRegisterRoot = nil
+        durablePersonalReferences.removeAll(keepingCapacity: false)
+        durableRegisterUnreadable = false
+        sharedRegisterRoot = nil
+        durableSharedReferences.removeAll(keepingCapacity: false)
+        sharedRegisterUnreadable = false
+        sharedRegisterExists = false
+        sharedRegisterMustExist = false
     }
 #endif
 

@@ -35,7 +35,13 @@ public struct VerifiedAdmissionSubject: Sendable {
     public let uuid: String
     public let signingKeyFingerprint: String
 
-    fileprivate init?(_ identity: Identity) {
+    let checkingInstalledContract: Bool
+
+    let renewingInstalledContract: Bool
+
+    fileprivate init?(_ identity: Identity, checkingInstalledContract: Bool, renewingInstalledContract: Bool = false) {
+        self.renewingInstalledContract = renewingInstalledContract
+        self.checkingInstalledContract = checkingInstalledContract
         guard let fingerprint = identity.signingPublicKeyFingerprint else { return nil }
         uuid = identity.uuid
         signingKeyFingerprint = fingerprint
@@ -516,7 +522,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     private let feedPublisher = PassthroughSubject<Publication, Error>()
 
     private func sendAdmission(_ element: FlowElement, for identity: Identity?) {
-        guard let identity, let subject = VerifiedAdmissionSubject(identity) else { return }
+        guard let identity, let subject = VerifiedAdmissionSubject(identity, checkingInstalledContract: false) else { return }
         feedPublisher.send(.admission(element, subject))
     }
 
@@ -554,11 +560,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             pendingFlowObserverLock.unlock()
         }
     }
-    private var persistedContracts = [Contract]()
-    private var persistedMembers = [Identity]()
-    private var persistedAuthorizationRevision = 0
-    private var persistedFactCutoffs: [AdmissionFactScope: TimeInterval] = [:]
-    private var persistedRevokedBefore: [String: TimeInterval] = [:]
+    private var persistedAuthorization = GeneralAuditor.AuthorizationSnapshot()
     private let persistedAuthorizationLock = NSLock()
     private let runtimeReadinessCoordinator = CellRuntimeReadinessCoordinator()
     
@@ -706,6 +708,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         case members
         case revokedBefore
         case factCutoffs
+        case groupInvitations
     }
     
     public required init(from decoder: Decoder) throws {
@@ -731,11 +734,12 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         identityDomain = try values.decode(String.self, forKey: .identityDomain)
         self.cellScopeInternal = try values.decode(CellUsageScope.self, forKey: .cellScope)
         self.persistancy = try values.decode(Persistancy.self, forKey: .persistancy)
-        self.persistedContracts = (try? values.decodeIfPresent([Contract].self, forKey: .contracts)) ?? []
-        self.persistedMembers = (try? values.decodeIfPresent([Identity].self, forKey: .members)) ?? []
+        persistedAuthorization.contracts = (try? values.decodeIfPresent([Contract].self, forKey: .contracts)) ?? []
+        // Legacy members is output-only. Never trust a second source of membership.
+        persistedAuthorization.group = try values.decodeIfPresent(GeneralAuditor.GroupState.self, forKey: .groupInvitations)
         
-        persistedFactCutoffs = try values.decodeIfPresent([AdmissionFactScope: TimeInterval].self, forKey: .factCutoffs) ?? [:]
-        persistedRevokedBefore = try values.decodeIfPresent([String: TimeInterval].self, forKey: .revokedBefore) ?? [:]
+        persistedAuthorization.factCutoffs = try values.decodeIfPresent([AdmissionFactScope: TimeInterval].self, forKey: .factCutoffs) ?? [:]
+        persistedAuthorization.revokedBefore = try values.decodeIfPresent([String: TimeInterval].self, forKey: .revokedBefore) ?? [:]
         if let tmpName = try values.decodeIfPresent(String.self, forKey: .name) {
             name = tmpName
         } else {
@@ -757,7 +761,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         try container.encode(persistancy, forKey: .persistancy)
         let authorization = persistedAuthorizationSnapshot()
         try container.encode(authorization.contracts, forKey: .contracts)
-        try container.encode(authorization.members, forKey: .members)
+        // Legacy output-only storage index, ignored on restore.
+        try container.encode(GeneralAuditor.AuthorizationSnapshot.subjects(of: authorization.contracts), forKey: .members)
+        try container.encodeIfPresent(authorization.group, forKey: .groupInvitations)
         if !authorization.factCutoffs.isEmpty {
             try container.encode(authorization.factCutoffs, forKey: .factCutoffs)
         }
@@ -1507,6 +1513,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     open func flow(requester: Identity) async throws  -> AnyPublisher<FlowElement, Error> {
         try await rejectForeignOwnerKeyBeforeReadiness(requester, keypath: "feed", requestedAccess: "r---")
         try await ensureRuntimeReady()
+        // A new agreement must not revive an old publisher while removal is
+        // awaiting its Flow revalidation. Capture only this key's boundaries.
+        let boundary = groupFeedBoundary(for: requester)
         if await validateAccess("r---", at: "feed", for: requester) {
             CellBase.defaultCellResolver?.logAction(context: ConnectContext(source: nil, target: self, identity: requester), action: "feed", param: "nil")
             // A public feed grant alone cannot establish a private recipient.
@@ -1534,7 +1543,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                     // A publisher carrying private events must not.
                     guard proven else { return true }
                     guard self.identitiesReferenceSame(principal, requester) else { return false }
-                    return await self.proveSigningIdentity(requester, against: principal)
+                    guard await self.proveSigningIdentity(requester, against: principal) else { return false }
+                    return boundary == self.groupFeedBoundary(for: principal)
                 }
             )
         }
@@ -1618,6 +1628,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         }
         let context = ConnectContext(source: nil, target: self, identity: identity)
         let principal = identity.publicIdentitySnapshot()
+        let initial = persistedAuthorizationSnapshot()
         let hasFacts = agreement.conditions.contains { admissionFactName($0) != nil }
         let proven = hasFacts ? await proveSigningIdentity(identity, against: principal)
                               : await checkIdentityOrigin(identity, against: principal)
@@ -1636,7 +1647,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         guard let (contractAgreement, version) = agreementDerivedFromTemplate(
             request: agreement,
             subject: principal
-        ), hasFacts || !contractAgreement.conditions.contains(where: { admissionFactName($0) != nil }) else {
+        ), admissionUnchanged(version, for: principal, since: initial),
+           hasFacts || !contractAgreement.conditions.contains(where: { admissionFactName($0) != nil }) else {
             await recordContractRejected(
                 identity: identity,
                 reasonCode: "contract_request_outside_template",
@@ -1658,8 +1670,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             return .rejected
         }
 
+        let renewal = await renewalEvidence(for: principal, in: initial)
         let result = await evaluateAuthorizationConditions(
-            contractAgreement.conditions, context: context, provenIdentity: principal, version: version
+            contractAgreement.conditions, context: context, provenIdentity: principal, version: version, renewing: renewal != nil
         )
         if result == .met {
             do {
@@ -1670,14 +1683,14 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                 contractAgreement.owner = localContractIdentityDescriptor(signingOwner)
                 let memberDescriptor = localContractIdentityDescriptor(identity)
                 contractAgreement.signatories = [contractAgreement.owner, memberDescriptor]
-                let beforeSigning = await currentAuthorizationSnapshot()
+                let beforeSigning = await installedAuthorizationSnapshot()
                 let clock = authorizationClock().timeIntervalSince1970
                 // A fresh local owner signature can re-admit after removal even
                 // when the injected clock has not advanced. Old signatures still
                 // fail the cutoff, including at the final actor transaction.
                 let cutoff = AdmissionFactScope.scopes(contractAgreement, for: principal)
                     .compactMap { beforeSigning.factCutoffs[$0] }.max()
-                let issuedAt = max(clock, beforeSigning.revokedBefore[identity.uuid]?.nextUp ?? -.infinity,
+                let issuedAt = max(clock, beforeSigning.cutoff(for: principal).nextUp,
                                    cutoff?.nextUp ?? -.infinity)
                 // Moving issuedAt beyond a revocation cutoff must not move the
                 // requested expiration deadline as well. Agreement durations are
@@ -1697,7 +1710,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                     issuer: signingOwner,
                     subject: memberDescriptor,
                     domain: identityDomain,
-                    issuedAt: Date(timeIntervalSince1970: issuedAt)
+                    issuedAt: Date(timeIntervalSince1970: issuedAt),
+                    targetCellUUID: beforeSigning.group == nil ? nil : uuid
                 )
                 if contractAgreement.conditions.contains(where: { admissionFactName($0) != nil }),
                    !contract.subject.referencesSameSigningIdentity(as: principal) {
@@ -1705,13 +1719,12 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                 }
                 contract.issuer = localContractIdentityDescriptor(contract.issuer)
                 guard let authorization = await installIfCurrent(
-                    contract, member: memberDescriptor, version: version, on: auditor
+                    contract, member: memberDescriptor, version: version, renewal: renewal, on: auditor
                 ) else {
                     await recordContractRejected(identity: identity, reasonCode: "contract_template_changed",
                         message: "The admission template changed during evaluation.")
                     return .rejected
                 }
-                applyPersistedAuthorizationSnapshot(authorization)
                 guard authorization.contracts.contains(where: { $0.uuid == contract.uuid }) else {
                     await recordContractRejected(identity: identity,
                         reasonCode: "contract_installation_revoked", message: "Admission was revoked while signing.")
@@ -1757,8 +1770,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             await recordContractRejected(identity: principal, reasonCode: "external_runtime_unavailable", message: "External owner-signed admission was rejected.")
             return .rejected
         }
+        let initial = persistedAuthorizationSnapshot()
         guard await proveSigningIdentity(identity, against: principal),
-              contract.issuedAt > (persistedAuthorizationSnapshot().revokedBefore[contract.subject.uuid] ?? -.infinity),
+              persistedAuthorizationSnapshot().permits(contract),
               contract.signaturePurpose == "haven.contract.admission.v2",
               contract.issuedAt <= authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
               contract.targetCellUUID == uuid,
@@ -1777,33 +1791,34 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             return .rejected
         }
         request.state = .template
-        guard let (_, version) = agreementDerivedFromTemplate(request: request, subject: principal) else {
+        guard let (_, version) = agreementDerivedFromTemplate(request: request, subject: principal),
+              admissionUnchanged(version, for: principal, since: initial) else {
             await recordContractRejected(identity: principal, reasonCode: "external_template_mismatch", message: "External owner-signed admission was rejected.")
             return .rejected
         }
         // The live presenter proved control against the signed subject above.
         // Keep the public snapshot in the context, without attaching a vault.
+        let renewal = await renewalEvidence(for: principal, in: initial)
         let result = await evaluateAuthorizationConditions(
             contract.agreement.conditions,
             context: ConnectContext(source: nil, target: self, identity: principal),
-            provenIdentity: contract.subject, version: version
+            provenIdentity: contract.subject, version: version, renewing: renewal != nil
         )
         guard contract.targetCellUUID == uuid,
               contract.issuedAt <= authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
-              contract.issuedAt > (persistedAuthorizationSnapshot().revokedBefore[contract.subject.uuid] ?? -.infinity),
+              persistedAuthorizationSnapshot().permits(contract),
               result == .met,
               contract.temporalStatus(now: authorizationClock()) == .active else {
             await recordContractRejected(identity: principal, reasonCode: "external_conditions_expiry_or_revocation", message: "External owner-signed admission was rejected.")
             return .rejected
         }
         guard let authorization = await installIfCurrent(
-            contract, member: contract.subject.publicIdentitySnapshot(), version: version, on: auditor
+            contract, member: contract.subject.publicIdentitySnapshot(), version: version, renewal: renewal, on: auditor
         ) else {
             await recordContractRejected(identity: principal, reasonCode: "external_template_mismatch",
                 message: "The admission template changed during evaluation.")
             return .rejected
         }
-        applyPersistedAuthorizationSnapshot(authorization)
         guard authorization.contracts.contains(where: { $0.uuid == contract.uuid }) else {
             await recordContractRejected(identity: principal, reasonCode: "external_install_rejected", message: "External admission lost to revocation or a newer contract.")
             return .rejected
@@ -1819,7 +1834,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
               revocation.cellUUID == uuid, revocation.domain == identityDomain,
               revocation.issuedAt <= authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
               revocation.verify(owner: owner) else { return false }
-        let current = await currentAuthorizationSnapshot()
+        let current = await installedAuthorizationSnapshot()
         guard revocation.issuedAt > (current.revokedBefore[revocation.subjectUUID] ?? -.infinity),
               current.contracts.contains(where: {
                   $0.uuid == revocation.contractUUID && $0.agreement.uuid == revocation.agreementUUID &&
@@ -1828,7 +1843,12 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         guard let snapshot = await auditor.applyRevocation(revocation,
             cutoff: authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
             restoring: persistedAuthorizationSnapshot()) else { return false }
-        applyPersistedAuthorizationSnapshot(snapshot)
+        admissionTemplateLock.withLock {
+            applyPersistedAuthorizationSnapshot(snapshot)
+            if snapshot.group != nil, persistedAuthorizationSnapshot().revision == snapshot.revision {
+                didWithdrawGroupAccess(uuid: revocation.subjectUUID, fingerprint: nil, invitationID: nil)
+            }
+        }
         await feedAuthorizations.revalidate(subjectUUID: revocation.subjectUUID)
         return true
     }
@@ -1844,7 +1864,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     open var agreementAdmissionOpenGrants: [String: String] { [:] }
 
     // Legacy Chat kept Agreement's initial grant until the owner explicitly
-    // selected conditions, including an empty list. Other cells keep their grant.
+    // selected conditions, including an empty list. Invitation groups also replace this default.
     var replacesDefaultGrantOnAdmissionSelection: Bool { false }
 
     private func admissionPolicyAllows(
@@ -1893,6 +1913,16 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         let template: UInt64
         let policy: AgreementAdmissionPolicy
         let lapses: [AdmissionFactScope: UInt64]
+        let invitationID: String?
+        let cutoff: TimeInterval
+    }
+
+    // Capture the snapshot before the proof but consult its invitation only
+    // after proof. Removal plus reinvitation cannot rescue a suspended request.
+    private func admissionUnchanged(_ version: AdmissionVersion, for subject: Identity,
+                                    since initial: GeneralAuditor.AuthorizationSnapshot) -> Bool {
+        initial.group == nil || (version.invitationID == groupInvitation(for: subject, in: initial)?.id &&
+                                 version.cutoff == initial.cutoff(for: subject))
     }
 
     // Both locks are synchronous and always acquired in the same order.
@@ -1903,14 +1933,18 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                 let lapses = scopes.reduce(into: [AdmissionFactScope: UInt64]()) {
                     $0[$1] = lapseRevisions[$1] ?? 0
                 }
+                let snapshot = persistedAuthorizationSnapshot()
                 return body(AdmissionVersion(selection: admissionSelectionRevision, template: revision,
-                                             policy: storedAdmissionPolicy, lapses: lapses))
+                                             policy: storedAdmissionPolicy, lapses: lapses,
+                                             invitationID: groupInvitation(for: subject, in: snapshot)?.id,
+                                             cutoff: snapshot.cutoff(for: subject)))
             }
         }
     }
 
     private func matchesAdmissionTemplate(_ agreement: Agreement) -> Bool {
-        agreement.duration > 0 &&
+        (persistedAuthorizationSnapshot().group == nil || !agreement.conditions.isEmpty) &&
+            agreement.duration > 0 &&
             agreement.duration <= agreementTemplate.duration &&
             TimeInterval(agreement.duration) <= Contract.maximumDuration &&
             !agreement.grants.isEmpty &&
@@ -1944,16 +1978,51 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         }
     }
 
+    // History can waive only the entry deadline. It never authorizes access
+    // or replaces the new template, presenter proof or owner signature.
+    private func renewalEvidence(for subject: Identity, in snapshot: GeneralAuditor.AuthorizationSnapshot) async -> Data? {
+        guard groupInvitation(for: subject, in: snapshot) != nil else { return nil }
+        for prior in snapshot.contracts where prior.targetCellUUID == uuid &&
+            prior.subject.referencesSameSigningIdentity(as: subject) && snapshot.permits(prior) {
+            guard prior.temporalStatus(now: authorizationClock()) != .notYetValid,
+                  await prior.verifyHistoricalBinding(expectedIssuer: owner, expectedSubject: subject,
+                                                      expectedDomain: identityDomain) else { continue }
+            return try? prior.signedContentDigest()
+        }
+        return nil
+    }
+
     // Hop to the auditor before taking the lock. No suspension between comparing
     // the evaluated template and installation, even if selection changed back.
     private func installIfCurrent(
-        _ contract: Contract, member: Identity, version: AdmissionVersion, on auditor: isolated GeneralAuditor
+        _ contract: Contract, member: Identity, version: AdmissionVersion, renewal: Data?,
+        on auditor: isolated GeneralAuditor
     ) -> GeneralAuditor.AuthorizationSnapshot? {
         withAdmissionVersion(for: contract.subject) { current in
             guard version == current, matchesAdmissionTemplate(contract.agreement) else { return nil }
-            return auditor.installAuthorization(
-                contract: contract, member: member, restoring: persistedAuthorizationSnapshot()
+            let installed = persistedAuthorizationSnapshot()
+            var superseded: Data?
+            if installed.group != nil,
+               contract.agreement.conditions.contains(where: { condition in
+                   isGroupInvitationCondition(condition) ||
+                       (condition as? LookupCondition).map { legacyInvitationPaths.contains($0.keypath) } == true
+               }) {
+                guard let invitation = groupInvitation(for: contract.subject, in: installed) else { return nil }
+                if let renewal {
+                    guard let prior = installed.contracts.first(where: {
+                        $0.targetCellUUID == uuid && $0.subject.referencesSameSigningIdentity(as: contract.subject) &&
+                            installed.permits($0) && (try? $0.signedContentDigest()) == renewal
+                    }) else { return nil }
+                    if !matchesAdmissionTemplate(prior.agreement) { superseded = renewal }
+                } else if !invitation.permitsAdmission(at: authorizationClock()) {
+                    return nil
+                }
+            }
+            let snapshot = auditor.installAuthorization(
+                contract: contract, member: member, restoring: installed, supersededByTemplateChange: superseded
             )
+            applyPersistedAuthorizationSnapshot(snapshot)
+            return snapshot
         }
     }
 
@@ -2147,14 +2216,32 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
 
     private func evaluateAuthorizationConditions(
         _ conditions: [any Condition], context: ConnectContext, provenIdentity: Identity,
-        version: AdmissionVersion, observed: Contract? = nil
+        version: AdmissionVersion, renewing: Bool = false, observed: Contract? = nil
     ) async -> AuthorizationConditionsResult {
         await Self.$isEvaluatingAuthorizationConditions.withValue(true) {
             var result = AuthorizationConditionsResult.met
-            for condition in conditions {
+            for original in conditions {
+                // A membership lookup cannot bootstrap its own contract.
+                // For the legacy wire spelling only, evaluate the group invitation
+                // on first signing. Do not rewrite the template or signed bytes.
+                let condition: any Condition
+                if observed == nil, let path = legacyMembershipPath,
+                   let lookup = original as? LookupCondition, lookup.keypath == path,
+                   case .bool(true) = lookup.expectedValue {
+                    condition = Self.groupInvitationCondition
+                } else {
+                    condition = original
+                }
+                // A missing binding must never turn this private condition into
+                // an ordinary target GET (including traversal to a child cell).
+                if isGroupInvitationCondition(condition),
+                   admissionPaths["invited"] != Self.invitationPath || persistedAuthorizationSnapshot().group == nil {
+                    return .denied
+                }
                 if let name = admissionFactName(condition), let path = admissionPaths[name] {
                     guard !CellBase.debugValidateAccessForEverything,
-                          let subject = VerifiedAdmissionSubject(provenIdentity),
+                          let subject = VerifiedAdmissionSubject(provenIdentity, checkingInstalledContract: observed != nil,
+                                                                 renewingInstalledContract: renewing),
                           let scope = AdmissionFactScope(provenIdentity, path: "target.\(path)") else { return .denied }
                     // A negative readmission may end only an already observed
                     // contract. Never select a replacement after the async read.
@@ -2411,8 +2498,11 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             var foundKey = false
             switch contextKey {
             case "removeMember":
-                await self.removeMember(uuid: childKeypath, requester: requester)
-//                setValuePublisher.send(completion: .finished)
+                if persistedAuthorizationSnapshot().group != nil {
+                    try await removeMember(uuid: childKeypath, signingKeyFingerprint: nil, requester: requester)
+                } else {
+                    await removeMember(uuid: childKeypath, requester: requester)
+                }
                 foundKey = true
                 
             case "members":
@@ -2425,7 +2515,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             }
             
             if !foundKey {
-                if let connectedCell = await self.getEmitterWithLabel(contextKey, requester: requester),
+                // A connected emitter named "group" must not receive owner commands.
+                if !(Self.groupCommands.contains(keypath) && persistedAuthorizationSnapshot().group != nil),
+                   let connectedCell = await self.getEmitterWithLabel(contextKey, requester: requester),
                 let keypathLookup =  connectedCell as? Meddle {
                     response = try await keypathLookup.set(keypath: childKeypath, value: value, requester: requester)
                     
@@ -2571,8 +2663,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         guard await validateAccess("r---", at: "isMember", for: requester) else {
             return false
         }
-        guard let subject = await authorizationContracts(for: identity).first?.subject else { return false }
-        return await authorizationMembers().contains { identitiesReferenceSame($0, subject) }
+        return await hasVerifiedAuthorizationContract(for: identity)
     }
     
     public func isMember(uuid: String, requester: Identity) async -> Bool {
@@ -2582,42 +2673,47 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         guard requester.uuid == uuid else {
             return false
         }
-        return await contractsForIdentity(requester).isEmpty == false
+        return await hasVerifiedAuthorizationContract(for: requester)
     }
     
     func didChangeAuthorizationMembership() async {}
 
+    // A persisted contract can predate a restriction on a management operation.
+    // Preserve the signature, but never use such a grant at dispatch.
+    func requiresOwnerProof(at keypath: String, access: String) -> Bool { false }
+
+    // Old wire names for an invitation prerequisite, scoped to this cell type.
+    var legacyInvitationPaths: [String] { [] }
+    var legacyMembershipPath: String? { nil }
+
+    // Notification only. The auditor has already made the decision. A cell
+    // can discard delivery material here, never install or retain a contract.
+    func didWithdrawGroupAccess(uuid: String, fingerprint: String?, invitationID: String?) {}
+
+    final var localGroupInvitations: [GroupInvitation] {
+        persistedAuthorizationSnapshot().group?.invitations.filter { $0.cellUUID == uuid } ?? []
+    }
+
+    final func hasStoredAgreement(for identity: Identity) -> Bool {
+        let snapshot = persistedAuthorizationSnapshot()
+        return snapshot.contracts.contains { snapshot.permits($0) && $0.subject.referencesSameSigningIdentity(as: identity) }
+    }
+
     public func removeMember(member: Identity, requester: Identity) async {
-        if await validateAccess("-w--", at: "members", for: requester) {
-            await self.auditor.removeMember(member)
-            let authorization = await self.auditor.removeAuthorization(
-                subjectUUID: member.uuid,
-                revokedAt: authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
-                restoring: persistedAuthorizationSnapshot()
-            )
-            applyPersistedAuthorizationSnapshot(authorization)
-            await didChangeAuthorizationMembership()
-            await feedAuthorizations.revalidate(subjectUUID: member.uuid)
-        } else {
-        }
+        await removeMember(uuid: member.uuid, requester: requester)
     }
 
     public func removeMember(uuid: String, requester: Identity) async {
-        if await validateAccess("-w--", at: "members", for: requester) {
-            await self.auditor.removeMember(uuid)
-            let authorization = await self.auditor.removeAuthorization(
-                subjectUUID: uuid,
-                revokedAt: authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
-                restoring: persistedAuthorizationSnapshot()
-            )
-            applyPersistedAuthorizationSnapshot(authorization)
-            await didChangeAuthorizationMembership()
-            await feedAuthorizations.revalidate(subjectUUID: uuid)
-        } else {
+        do { try await ensureRuntimeReady() } catch { return }
+        if persistedAuthorizationSnapshot().group != nil {
+            try? await removeMember(uuid: uuid, signingKeyFingerprint: nil, requester: requester)
+            return
         }
+        guard await validateAccess("-w--", at: "members", for: requester) else { return }
+        await removeAuthorization(uuid: uuid, fingerprint: nil, on: auditor)
+        await finishRemoval(uuid: uuid, fingerprint: nil)
     }
-    
-    // Utility methods
+
     open func validateAccess(_ requestedAccess: String, at keypath: String, for identity: Identity) async -> Bool {
         await authorizationDecision(
             requestedAccess: requestedAccess,
@@ -2653,7 +2749,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             for: identity,
             evidence: evidence
         )
-        if exactDecision.allowed || exactKeypath == fallbackKeypath {
+        if exactDecision.allowed || exactKeypath == fallbackKeypath ||
+            requiresOwnerProof(at: exactKeypath, access: requestedAccess) {
             await recordSecurityEvent(for: exactDecision)
             return exactDecision
         }
@@ -2687,6 +2784,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         var ownerProofValid: Bool
         var contracts: [Contract]
         var linkedIdentityLinkID: String? = nil
+        var bindingFailed = false
     }
 
     /// Closed implementation: neither an overridden validateAccess nor a
@@ -2709,7 +2807,17 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         if ownerReferenceMatches && !ownerProofValid {
             print("General \(String(reflecting: type(of: self))). Got owner identity but it failed to prove ownership!")
         }
-        if !ownerReferenceMatches,
+        // A legacy snapshot may lack the group field. Bind before even a
+        // failed presenter can be considered for a cell-specific exception.
+        if !ownerReferenceMatches, persistedAuthorizationSnapshot().group == nil,
+           Self.runtimeBindingInstallationToken?.authorizes(self) != true,
+           agreementTemplate.conditions.isEmpty || !legacyInvitationPaths.isEmpty || agreementTemplate.conditions.contains(where: isGroupInvitationCondition) {
+            do { try await ensureRuntimeReady() } catch {
+                return AuthorizationEvidence(ownerReferenceMatches: false, ownerProofValid: false,
+                                             contracts: [], bindingFailed: true)
+            }
+        }
+        if !ownerReferenceMatches, persistedAuthorizationSnapshot().group == nil,
            let link = await verifiedSameEntityLink(for: identity) {
             return AuthorizationEvidence(
                 ownerReferenceMatches: true,
@@ -2738,14 +2846,15 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             requestedAccess: requestedAccess,
             requester: identity
         )
-        let cellSpecificAllowed = evidence.ownerReferenceMatches
+        let cellSpecificAllowed = evidence.ownerReferenceMatches || evidence.bindingFailed || persistedAuthorizationSnapshot().group != nil
             ? false
             : await validateCellSpecificAccess(requestedAccess, at: keypath, for: identity)
 
         // Origin proofs and conditions may suspend. Do not use a contract that
         // expired while those checks were in flight to issue a new decision.
         let evaluatedAt = authorizationClock()
-        let activeContracts = evidence.contracts.filter { $0.temporalStatus(now: evaluatedAt) == .active }
+        let activeContracts = requiresOwnerProof(at: keypath, access: requestedAccess)
+            ? [] : evidence.contracts.filter { $0.temporalStatus(now: evaluatedAt) == .active }
         var decision = CellAuthorizationPolicy.decide(
             request: request,
             ownerReferenceMatches: evidence.ownerReferenceMatches,
@@ -2785,49 +2894,64 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     }
 
     private func authorizationContracts() async -> [Contract] {
-        (await currentAuthorizationSnapshot()).contracts
+        (await installedAuthorizationSnapshot()).contracts
     }
 
-    func currentAuthorizationSnapshot() async -> GeneralAuditor.AuthorizationSnapshot {
-        let runtime = await auditor.authorizationSnapshot()
-        if runtime.contracts.isEmpty && runtime.members.isEmpty {
-            let persisted = persistedAuthorizationSnapshot()
-            if persisted.contracts.isEmpty == false || persisted.members.isEmpty == false || !persisted.revokedBefore.isEmpty || !persisted.factCutoffs.isEmpty {
-                let restored = await auditor.replaceAuthorization(
-                    contracts: persisted.contracts,
-                    members: persisted.members,
-                    revision: persisted.revision,
-                    revokedBefore: persisted.revokedBefore, factCutoffs: persisted.factCutoffs
-                )
-                applyPersistedAuthorizationSnapshot(restored)
-                return restored
-            }
-        }
-        return runtime
+    private func installedAuthorizationSnapshot() async -> GeneralAuditor.AuthorizationSnapshot {
+        await auditor.authorizationSnapshot(restoring: persistedAuthorizationSnapshot())
     }
 
     private func persistedAuthorizationSnapshot() -> GeneralAuditor.AuthorizationSnapshot {
-        persistedAuthorizationLock.lock()
-        defer { persistedAuthorizationLock.unlock() }
-        return (persistedAuthorizationRevision, persistedContracts, persistedMembers, persistedRevokedBefore, persistedFactCutoffs)
+        persistedAuthorizationLock.withLock { persistedAuthorization }
     }
 
     private func applyPersistedAuthorizationSnapshot(_ snapshot: GeneralAuditor.AuthorizationSnapshot) {
-        persistedAuthorizationLock.lock()
-        defer { persistedAuthorizationLock.unlock() }
-        guard snapshot.revision >= persistedAuthorizationRevision else {
-            return
+        persistedAuthorizationLock.withLock {
+            if snapshot.revision >= persistedAuthorization.revision { persistedAuthorization = snapshot }
         }
-        persistedAuthorizationRevision = snapshot.revision
-        persistedContracts = snapshot.contracts
-        persistedMembers = snapshot.members
-        persistedRevokedBefore = snapshot.revokedBefore
-        persistedFactCutoffs = snapshot.factCutoffs
     }
 
     func withCurrentAuthorizationSnapshot<T>(_ effect: (GeneralAuditor.AuthorizationSnapshot) -> T) async -> T {
-        _ = await currentAuthorizationSnapshot()
+        _ = await installedAuthorizationSnapshot()
         return await auditor.withAuthorizationSnapshot(effect)
+    }
+
+    private func verifiesBinding(_ contract: Contract, for principal: Identity) async -> Bool {
+        guard persistedAuthorizationSnapshot().permits(contract),
+              contract.targetCellUUID == uuid ||
+                (contract.targetCellUUID == nil && !contract.agreement.conditions.contains(where: isGroupInvitationCondition))
+        else { return false }
+        return await contract.verifyAuthorizationBinding(
+            expectedIssuer: owner, expectedSubject: principal, expectedDomain: identityDomain, now: authorizationClock()
+        )
+    }
+
+    func currentAuthorizationSnapshot() async -> GeneralAuditor.AuthorizationSnapshot {
+        var snapshot = await installedAuthorizationSnapshot()
+        var verified = [Contract]()
+        for contract in snapshot.contracts {
+            if await verifiesBinding(contract, for: contract.subject) { verified.append(contract) }
+        }
+        // Recheck time and policy after the last suspension. A list read must
+        // never impersonate the subject to invoke a private admission reader.
+        guard !verified.isEmpty else { return snapshot }
+        snapshot.members = admissionTemplateLock.withLock {
+            storedTemplate.withRevision { _ in
+                let current = persistedAuthorizationSnapshot()
+                let now = authorizationClock()
+                let active = verified.filter { contract in
+                    guard current.permits(contract), contract.temporalStatus(now: now) == .active,
+                          matchesAdmissionTemplate(contract.agreement) else { return false }
+                    if contract.agreement.conditions.contains(where: isGroupInvitationCondition) {
+                        // Expiry only closes the entry window, not the contract.
+                        return groupInvitation(for: contract.subject, in: current) != nil
+                    }
+                    return true
+                }
+                return GeneralAuditor.AuthorizationSnapshot.subjects(of: active)
+            }
+        }
+        return snapshot
     }
 
     func authorizationMembers() async -> [Identity] {
@@ -2843,20 +2967,15 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         let principal = identity.publicIdentitySnapshot()
         guard await proveSigningIdentity(identity, against: principal),
               identitiesReferenceSame(principal, identity) else { return [] }
+        // A restored legacy image may predate the group field. Bind before
+        // testing an empty template even on direct authorization queries.
+        if agreementTemplate.conditions.isEmpty, persistedAuthorizationSnapshot().group == nil,
+           Self.runtimeBindingInstallationToken?.authorizes(self) != true {
+            do { try await ensureRuntimeReady() } catch { return [] }
+        }
         var relevantContracts = [(Contract, AdmissionVersion)]()
         for currentContract in await authorizationContracts() {
-            guard currentContract.issuedAt > (persistedAuthorizationSnapshot().revokedBefore[currentContract.subject.uuid] ?? -.infinity) else { continue }
-            guard currentContract.targetCellUUID == nil || currentContract.targetCellUUID == uuid else {
-                continue
-            }
-            guard await currentContract.verifyAuthorizationBinding(
-                expectedIssuer: owner,
-                expectedSubject: principal,
-                expectedDomain: identityDomain,
-                now: authorizationClock()
-            ) else {
-                continue
-            }
+            guard await verifiesBinding(currentContract, for: principal) else { continue }
             let version: AdmissionVersion? = withAdmissionVersion(for: currentContract.subject) {
                 matchesAdmissionTemplate(currentContract.agreement) ? $0 : nil
             }
@@ -2881,7 +3000,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         guard identitiesReferenceSame(principal, identity) else { return [] }
         return withAdmissionVersion(for: principal) { current in
             relevantContracts.compactMap { contract, version in
-                guard current == version, installed.contracts.contains(where: {
+                guard current == version, contract.temporalStatus(now: authorizationClock()) == .active,
+                      installed.permits(contract), installed.contracts.contains(where: {
                     $0.uuid == contract.uuid && $0.issuedAt == contract.issuedAt &&
                         $0.subject.referencesSameSigningIdentity(as: contract.subject)
                 }) else { return nil }
@@ -2906,13 +3026,9 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         // Contract evidence already proves the presenter before any lookup.
         let evidence = await authorizationEvidence(for: identity)
         if evidence.ownerReferenceMatches { return evidence.ownerProofValid ? .owner : .other }
-        guard let subject = evidence.contracts.first?.subject,
-              identitiesReferenceSame(subject, identity),
-              await authorizationMembers().contains(where: { identitiesReferenceSame($0, subject) })
-        else { return .other }
-        return .member
+        return evidence.contracts.isEmpty ? .other : .member
     }
-    
+
     func checkIdentityOrigin(_ identity: Identity) async -> Bool {
         await checkIdentityOrigin(identity, against: identity)
     }
@@ -3471,7 +3587,7 @@ extension GeneralCell {
             return LookupCondition(keypath: "target.\(path)", expectedValue: .bool(true))
         }
         var conditions = agreementTemplate.conditions
-        if replacesDefaultGrantOnAdmissionSelection,
+        if replacesDefaultGrantOnAdmissionSelection || persistedAuthorizationSnapshot().group != nil,
            conditions.count == 1, conditions.first is GrantCondition,
            conditionsMatchTemplate(conditions, [GrantCondition()]) {
             conditions.removeAll()
@@ -3489,5 +3605,229 @@ extension GeneralCell {
             }
         }
         return unique
+    }
+}
+
+// MARK: - Cell-local group invitations
+
+extension GeneralCell: InvitableGroupProtocol {
+    private static let groupCommands = ["group.invite", "group.revokeInvitation", "group.removeMember"]
+    private static let invitationPath = "group.admission.invited"
+
+    public static var groupInvitationCondition: LookupCondition {
+        LookupCondition(keypath: "target.\(invitationPath)", expectedValue: .bool(true))
+    }
+
+    private func isGroupInvitationCondition(_ condition: any Condition) -> Bool {
+        guard let lookup = condition as? LookupCondition, case .bool(true) = lookup.expectedValue else { return false }
+        return lookup.keypath == "target.\(Self.invitationPath)"
+    }
+
+    private func groupInvitation(for identity: Identity, in snapshot: GeneralAuditor.AuthorizationSnapshot) -> GroupInvitation? {
+        guard let fingerprint = identity.signingPublicKeyFingerprint else { return nil }
+        return snapshot.group?.invitation(cell: uuid, uuid: identity.uuid, fingerprint: fingerprint)
+    }
+
+    /// Install during binding on both new and decoded cells. Selection belongs
+    /// to the template. Binding never changes the owner's saved conditions.
+    public final func enableGroupInvitations() async throws {
+        for path in Self.groupCommands { try await requireAvailableAdmissionPath(path) }
+        try await registerAdmissionFact(name: "invited", keypath: Self.invitationPath) { [weak self] subject in
+            guard let self,
+                  let invitation = self.persistedAuthorizationSnapshot().group?.invitation(
+                    cell: self.uuid, uuid: subject.uuid, fingerprint: subject.signingKeyFingerprint
+                  ) else { return false }
+            // Expiry closes first entry only. Do not report a lapse.
+            if !subject.checkingInstalledContract, !subject.renewingInstalledContract,
+               !invitation.permitsAdmission(at: self.authorizationClock()) { throw FlowError.denied }
+            return true
+        }
+        await registerGroupCommands()
+        admissionSelectionPaths.formUnion(Self.groupCommands)
+        if persistedAuthorizationSnapshot().group == nil {
+            await updateGroup(on: auditor) { _ in }
+        }
+    }
+
+    private func requireGroupOwner(_ requester: Identity) async throws {
+        try await requireAdmissionOwner(requester)
+        guard admissionPaths["invited"] == Self.invitationPath, persistedAuthorizationSnapshot().group != nil else {
+            throw AdmissionFactError.invalidRegistration
+        }
+    }
+
+    private func updateGroup(on auditor: isolated GeneralAuditor, _ change: (inout GeneralAuditor.GroupState) -> Void) {
+        admissionTemplateLock.withLock {
+            applyPersistedAuthorizationSnapshot(auditor.changeGroup(restoring: persistedAuthorizationSnapshot(), change))
+        }
+    }
+
+    // Commit a signed delivery and its deadline together. Compare the exact
+    // decision observed before signing so a late result cannot renew a removal.
+    final func commitInvitationDelivery(_ invitation: GroupInvitation, expiresAt: Date, requester: Identity,
+                                        _ change: (AdmissionFactLapseReporter) -> Bool) async throws {
+        try await requireGroupOwner(requester)
+        let (_, affected) = await applyInvitationDelivery(invitation, expiresAt: expiresAt, change, on: auditor)
+        if !affected.isEmpty {
+            await didChangeAuthorizationMembership()
+            await feedAuthorizations.revalidate(lapsedSubjects: affected)
+        }
+    }
+
+    private func applyInvitationDelivery(
+        _ invitation: GroupInvitation, expiresAt: Date, _ change: (AdmissionFactLapseReporter) -> Bool,
+        on auditor: isolated GeneralAuditor
+    ) -> (Bool, Set<FeedAuthorizationRegistry.Subject>) {
+        admissionTemplateLock.withLock {
+            guard localGroupInvitations.contains(invitation) else { return (false, []) }
+            let result = applyFactChanges(change, on: auditor)
+            if result.0 {
+                updateGroup(on: auditor) { state in
+                    guard let index = state.invitations.firstIndex(of: invitation) else { return }
+                    state.invitations[index] = GroupInvitation(
+                        id: invitation.id, cellUUID: invitation.cellUUID, subjectUUID: invitation.subjectUUID,
+                        signingKeyFingerprint: invitation.signingKeyFingerprint, expiresAt: expiresAt
+                    )
+                }
+            }
+            return result
+        }
+    }
+
+    @discardableResult
+    public final func invite(_ subject: Identity, expiresAt: Date?, requester: Identity) async throws -> GroupInvitation {
+        let principal = subject.publicIdentitySnapshot()
+        guard let key = principal.signingPublicKeyFingerprint else { throw FlowError.denied }
+        return try await issueInvitation(uuid: principal.uuid, fingerprint: key, expiresAt: expiresAt, requester: requester)
+    }
+
+    private func issueInvitation(uuid subjectUUID: String, fingerprint key: String,
+                                 expiresAt: Date?, requester: Identity) async throws -> GroupInvitation {
+        try await requireGroupOwner(requester)
+        guard !subjectUUID.isEmpty, !key.isEmpty, subjectUUID != owner.uuid,
+              expiresAt?.timeIntervalSince1970.isFinite != false else { throw FlowError.denied }
+        let invitation = GroupInvitation(id: UUID().uuidString, cellUUID: uuid, subjectUUID: subjectUUID,
+                                         signingKeyFingerprint: key, expiresAt: expiresAt)
+        await updateGroup(on: auditor) { state in
+            state.invitations.removeAll { $0.subjectUUID == subjectUUID && $0.signingKeyFingerprint == key }
+            state.invitations.append(invitation)
+        }
+        return invitation
+    }
+
+    public final func revokeInvitation(id: String, requester: Identity) async throws {
+        try await requireGroupOwner(requester)
+        let invitation = try await revokeCurrentInvitation(id: id, on: auditor)
+        await finishRemoval(uuid: invitation.subjectUUID, fingerprint: invitation.signingKeyFingerprint)
+    }
+
+    private func revokeCurrentInvitation(id: String, on auditor: isolated GeneralAuditor) throws -> GroupInvitation {
+        try admissionTemplateLock.withLock {
+            guard let invitation = persistedAuthorizationSnapshot().group?.invitations.first(where: {
+                $0.id == id && $0.cellUUID == uuid
+            }) else { throw FlowError.denied }
+            // Withdrawal ends only agreements that require this fact. A stale
+            // invitation ID cannot revoke a later invitation to the same key.
+            let snapshot = auditor.revokeInvitation(invitation, paths: ["target.\(Self.invitationPath)"] + legacyInvitationPaths,
+                revokedAt: authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
+                restoring: persistedAuthorizationSnapshot())
+            applyPersistedAuthorizationSnapshot(snapshot)
+            didWithdrawGroupAccess(uuid: invitation.subjectUUID, fingerprint: invitation.signingKeyFingerprint,
+                                   invitationID: invitation.id)
+            return invitation
+        }
+    }
+
+    public final func removeMember(uuid: String, signingKeyFingerprint: String?, requester: Identity) async throws {
+        try await requireGroupOwner(requester)
+        guard !uuid.isEmpty, signingKeyFingerprint?.isEmpty != true else { throw FlowError.denied }
+        await removeAuthorization(uuid: uuid, fingerprint: signingKeyFingerprint, on: auditor)
+        await finishRemoval(uuid: uuid, fingerprint: signingKeyFingerprint)
+    }
+
+    private func removeAuthorization(uuid: String, fingerprint: String?, on auditor: isolated GeneralAuditor) {
+        admissionTemplateLock.withLock {
+            let snapshot = auditor.removeAuthorization(subjectUUID: uuid, fingerprint: fingerprint,
+                revokedAt: authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
+                restoring: persistedAuthorizationSnapshot())
+            applyPersistedAuthorizationSnapshot(snapshot)
+            if snapshot.group != nil {
+                didWithdrawGroupAccess(uuid: uuid, fingerprint: fingerprint, invitationID: nil)
+            }
+        }
+    }
+
+    private struct GroupFeedBoundary: Equatable {
+        let uuidCutoff: TimeInterval?
+        let keyCutoff: TimeInterval?
+        let factCutoff: TimeInterval?
+    }
+
+    private func groupFeedBoundary(for identity: Identity) -> GroupFeedBoundary? {
+        let snapshot = persistedAuthorizationSnapshot()
+        guard let group = snapshot.group, identity.uuid != owner.uuid,
+              let scope = AdmissionFactScope(identity, path: "target.\(Self.invitationPath)") else { return nil }
+        return GroupFeedBoundary(uuidCutoff: snapshot.revokedBefore[scope.uuid],
+                                 keyCutoff: group.revokedKeys[scope.uuid]?[scope.fingerprint],
+                                 factCutoff: snapshot.factCutoffs[scope])
+    }
+
+    private func finishRemoval(uuid: String, fingerprint: String?) async {
+        await didChangeAuthorizationMembership()
+        if let fingerprint {
+            await feedAuthorizations.revalidate(lapsedSubjects: [.init(uuid: uuid, signingKeyFingerprint: fingerprint)])
+        } else {
+            await feedAuthorizations.revalidate(subjectUUID: uuid)
+        }
+    }
+
+    private func registerGroupCommands() async {
+        let string = ExploreContract.schema(type: "string")
+        let bool = ExploreContract.schema(type: "bool")
+        let input = ExploreContract.objectSchema(properties: [
+            "subjectUUID": string, "signingKeyFingerprint": string,
+            "expiresAt": ExploreContract.schema(type: "string", description: "ISO 8601")
+        ], requiredKeys: ["subjectUUID", "signingKeyFingerprint"])
+        let receipt = ExploreContract.objectSchema(properties: [
+            "id": string, "cellUUID": string, "subjectUUID": string, "signingKeyFingerprint": string, "expiresAt": string
+        ], requiredKeys: ["id", "cellUUID", "subjectUUID", "signingKeyFingerprint"])
+        await registerSet(key: "group.invite", owner: owner, input: input, returns: receipt, permissions: ["-w--"],
+                          description: .string("Owner only. Invite one public signing identity.")) { [weak self] requester, value in
+            guard let self, case let .object(fields) = value,
+                  case let .string(subject)? = fields["subjectUUID"],
+                  case let .string(key)? = fields["signingKeyFingerprint"],
+                  fields.keys.allSatisfy({ ["subjectUUID", "signingKeyFingerprint", "expiresAt"].contains($0) })
+            else { throw FlowError.denied }
+            let expiry: Date?
+            if let raw = fields["expiresAt"] {
+                guard case let .string(date) = raw, let parsed = ISO8601DateFormatter().date(from: date) else {
+                    throw FlowError.denied
+                }
+                expiry = parsed
+            } else { expiry = nil }
+            let invitation = try await self.issueInvitation(uuid: subject, fingerprint: key,
+                                                            expiresAt: expiry, requester: requester)
+            var result: Object = ["id": .string(invitation.id), "cellUUID": .string(invitation.cellUUID),
+                "subjectUUID": .string(invitation.subjectUUID), "signingKeyFingerprint": .string(invitation.signingKeyFingerprint)]
+            if let expiry { result["expiresAt"] = .string(ISO8601DateFormatter().string(from: expiry)) }
+            return .object(result)
+        }
+        await registerSet(key: "group.revokeInvitation", owner: owner, input: string, returns: bool, permissions: ["-w--"],
+                          description: .string("Owner only. Withdraw an invitation by ID.")) { [weak self] requester, value in
+            guard let self, case let .string(id) = value else { throw FlowError.denied }
+            try await self.revokeInvitation(id: id, requester: requester)
+            return .bool(true)
+        }
+        let removal = ExploreContract.objectSchema(properties: ["uuid": string, "signingKeyFingerprint": string],
+                                                   requiredKeys: ["uuid"])
+        await registerSet(key: "group.removeMember", owner: owner, input: removal, returns: bool, permissions: ["-w--"],
+                          description: .string("Owner only. Omit fingerprint to remove every key.")) { [weak self] requester, value in
+            guard let self, case let .object(fields) = value, case let .string(uuid)? = fields["uuid"],
+                  fields.keys.allSatisfy({ $0 == "uuid" || $0 == "signingKeyFingerprint" }) else { throw FlowError.denied }
+            let key = ExploreContract.string(from: fields["signingKeyFingerprint"])
+            guard fields["signingKeyFingerprint"] == nil || key != nil else { throw FlowError.denied }
+            try await self.removeMember(uuid: uuid, signingKeyFingerprint: key, requester: requester)
+            return .bool(true)
+        }
     }
 }

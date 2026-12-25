@@ -18,6 +18,24 @@ import Crypto
 final class ChatCellTests: XCTestCase {
     private var cancellables = Set<AnyCancellable>()
 
+    func testDemoEmitsTwoMessagesFromOneStartUntilStopped() async throws {
+        let vault = ChatCellTestIdentityVault()
+        let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
+        let cell = await ChatCell(owner: owner)
+        let publisher = try await cell.flow(requester: owner)
+        let messages = expectation(description: "Two demo messages without a second start")
+        messages.expectedFulfillmentCount = 2
+        let subscription = publisher.sink(receiveCompletion: { _ in }, receiveValue: { event in
+            if event.topic == "chat.message" { messages.fulfill() }
+        })
+        defer { subscription.cancel() }
+        let started = try await cell.set(keypath: "start", value: .bool(true), requester: owner)
+        XCTAssertEqual(started, .string("ok"))
+        await fulfillment(of: [messages], timeout: 45)
+        _ = try await cell.set(keypath: "stop", value: .null, requester: owner)
+        XCTAssertFalse(cell.runtimeEmitterIsActive)
+    }
+
     func testDecodedRunningChatRequiresExplicitResumeAction() async throws {
         let previousDebugFlag = CellBase.debugValidateAccessForEverything
         let previousExploreMode = CellBase.exploreContractEnforcementMode
@@ -386,7 +404,9 @@ final class ChatCellTests: XCTestCase {
         let outsider = await vault.identity(for: "outsider", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
+        try await cell.invite(member, expiresAt: nil, requester: owner)
         let agreement = Agreement(owner: owner)
+        agreement.conditions = cell.agreementTemplate.conditions
         agreement.addGrant("-w--", for: "sendMessage")
         agreement.signatories.append(member)
         let agreementStatus = await cell.addAgreement(agreement, for: member, authorizedBy: owner)
@@ -443,13 +463,17 @@ final class ChatCellTests: XCTestCase {
         let writer = await vault.identity(for: "writer", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
+        try await cell.invite(reader, expiresAt: nil, requester: owner)
         let readAgreement = Agreement(owner: owner)
+        readAgreement.conditions = cell.agreementTemplate.conditions
         readAgreement.addGrant("r---", for: "compose.body")
         readAgreement.signatories.append(reader)
         let readAgreementStatus = await cell.addAgreement(readAgreement, for: reader, authorizedBy: owner)
         XCTAssertEqual(readAgreementStatus, .signed)
 
+        try await cell.invite(writer, expiresAt: nil, requester: owner)
         let writeAgreement = Agreement(owner: owner)
+        writeAgreement.conditions = cell.agreementTemplate.conditions
         writeAgreement.addGrant("-w--", for: "compose.body")
         writeAgreement.signatories.append(writer)
         let writeAgreementStatus = await cell.addAgreement(writeAgreement, for: writer, authorizedBy: owner)
@@ -489,7 +513,9 @@ final class ChatCellTests: XCTestCase {
         let member = await vault.identity(for: "member", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
+        try await cell.invite(member, expiresAt: nil, requester: owner)
         let agreement = Agreement(owner: owner)
+        agreement.conditions = cell.agreementTemplate.conditions
         agreement.addGrant("-w--", for: "start")
         agreement.addGrant("-w--", for: "stop")
         agreement.signatories.append(member)
@@ -548,7 +574,11 @@ final class ChatCellTests: XCTestCase {
         let member = await vault.identity(for: "member", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
+        let other = await vault.identity(for: "other", makeNewIfNotFound: true)!
+        _ = try await cell.set(keypath: "audience.inviteIdentities",
+                               value: .list([.identity(member), .identity(other)]), requester: owner)
         let agreement = Agreement(owner: owner)
+        agreement.conditions = cell.agreementTemplate.conditions
         agreement.addGrant("-w--", for: "audience.inspectInvitationArtifact")
         agreement.signatories.append(member)
         let agreementStatus = await cell.addAgreement(agreement, for: member, authorizedBy: owner)
@@ -564,6 +594,25 @@ final class ChatCellTests: XCTestCase {
         }
         XCTAssertTrue(message.hasPrefix("error:"))
         XCTAssertNotEqual(message, "denied")
+
+        func issue(_ recipient: Identity) async throws -> ValueType {
+            let issued = try await cell.set(keypath: "audience.generateInvitationArtifacts",
+                                            value: .list([.string(recipient.uuid)]), requester: owner)
+            let list = try XCTUnwrap(ExploreContract.list(from: issued))
+            XCTAssertEqual(list.count, 1)
+            return try XCTUnwrap(list.first)
+        }
+        let own = try await issue(member)
+        let inspected = try await cell.set(keypath: "audience.inspectInvitationArtifact", value: own, requester: member)
+        let details = try XCTUnwrap(ExploreContract.object(from: inspected))
+        XCTAssertEqual(details["state"], .string("issued"))
+        XCTAssertEqual(details["recordStatus"], .string("pending"))
+        XCTAssertEqual(details["invitedIdentityUUID"], .string(member.uuid))
+        let foreign = try await issue(other)
+        do {
+            _ = try await cell.set(keypath: "audience.inspectInvitationArtifact", value: foreign, requester: member)
+            XCTFail("An exact write grant must not disclose another invitee's record")
+        } catch FlowError.denied { }
     }
 
     func testChatPublishesAllMethodSpecificContractsWithoutChangingLegacyWinner() async throws {
@@ -573,9 +622,12 @@ final class ChatCellTests: XCTestCase {
         let cell = await ChatCell(owner: owner)
 
         let operations = try await cell.operationContracts(requester: owner)
-        XCTAssertEqual(operations.count, 60)
+        XCTAssertEqual(operations.count, 64)
         let keys = try await cell.keys(requester: owner)
-        XCTAssertEqual(keys.count, 53)
+        XCTAssertEqual(keys.count, 57)
+        for path in ["group.admission.invited", "group.invite", "group.revokeInvitation", "group.removeMember"] {
+            XCTAssertTrue(keys.contains(path), path)
+        }
         for key in ["audience.mode", "crypto.persistenceMode", "compose.body", "compose.contentType", "start", "stop"] {
             _ = try await cell.contract(for: key, method: .get, requester: owner)
             _ = try await cell.contract(for: key, method: .set, requester: owner)
@@ -596,15 +648,15 @@ final class ChatCellTests: XCTestCase {
         XCTAssertEqual(persistencePermissions, [.string("-w--")])
 
         let catalog = try await cell.exploreContractCatalog(requester: owner)
-        XCTAssertEqual(catalog.records.count, 60)
-        XCTAssertEqual(Set(catalog.records.map(\.key)).count, 53)
+        XCTAssertEqual(catalog.records.count, 64)
+        XCTAssertEqual(Set(catalog.records.map(\.key)).count, 57)
         XCTAssertEqual(catalog.records.filter { $0.key == "compose.body" }.map(\.method).sorted(), ["get", "set"])
         XCTAssertTrue(catalog.records.contains { $0.id == "ChatCell#compose.body" && $0.method == "set" })
         XCTAssertTrue(catalog.records.contains { $0.id == "ChatCell#compose.body#get" && $0.method == "get" })
 
         let restored = try await roundTrip(cell)
         let restoredOperations = try await restored.operationContracts(requester: owner)
-        XCTAssertEqual(restoredOperations.count, 60)
+        XCTAssertEqual(restoredOperations.count, 64)
         func operationSnapshot(_ contracts: [ValueType]) -> [String: ValueType] {
             Dictionary(uniqueKeysWithValues: contracts.compactMap { contract in
                 guard let object = ExploreContract.object(from: contract),
@@ -628,7 +680,7 @@ final class ChatCellTests: XCTestCase {
             )
         }
         let restoredCatalog = try await restored.exploreContractCatalog(requester: owner)
-        XCTAssertEqual(restoredCatalog.records.count, 60)
+        XCTAssertEqual(restoredCatalog.records.count, 64)
         let catalogIdentity = catalog.records.map { "\($0.id)|\($0.key)|\($0.method)" }.sorted()
         let restoredCatalogIdentity = restoredCatalog.records.map { "\($0.id)|\($0.key)|\($0.method)" }.sorted()
         XCTAssertEqual(restoredCatalogIdentity, catalogIdentity)
@@ -940,10 +992,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testRekeyCheckpointSurvivesRoundTripAndLaterMembershipMutation() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -998,17 +1046,13 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testPrepareDraftEnvelopeReturnsRecipientsHeaderAndCiphertext() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
         let guest = await vault.identity(for: "guest", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
-        _ = try await cell.flow(requester: guest)
+        try await joinContext(cell, owner: owner, participant: guest)
         _ = try await cell.set(keypath: "compose.body", value: .string("Fortrolig agenda"), requester: owner)
         _ = try await cell.set(keypath: "compose.contentType", value: .string("markdown"), requester: owner)
 
@@ -1129,17 +1173,13 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testDraftAndSentArchiveModePersistsEncryptedCompanionForComposedMessages() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
         let guest = await vault.identity(for: "guest", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
-        _ = try await cell.flow(requester: guest)
+        try await joinContext(cell, owner: owner, participant: guest)
 
         let defaultArchive = try await cell.get(keypath: "crypto.encryptedMessages", requester: owner)
         guard case let .list(defaultArchiveEntries) = defaultArchive else {
@@ -1198,17 +1238,13 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testOpenEnvelopeDecryptsPayloadAndVerifiesSender() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
         let guest = await vault.identity(for: "guest", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
-        _ = try await cell.flow(requester: guest)
+        try await joinContext(cell, owner: owner, participant: guest, allowOpenEnvelope: true)
         _ = try await cell.set(keypath: "compose.body", value: .string("Fortrolig agenda"), requester: owner)
         _ = try await cell.set(keypath: "compose.contentType", value: .string("markdown"), requester: owner)
 
@@ -1247,16 +1283,12 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testOpenEnvelopeCannotDecryptForAnotherRecipient() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
         let guest = await vault.identity(for: "guest", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
-        _ = try await cell.flow(requester: guest)
+        try await joinContext(cell, owner: owner, participant: guest, allowOpenEnvelope: true)
 
         let prepared = try await cell.set(
             keypath: "crypto.prepareDraftEnvelope",
@@ -1293,17 +1325,13 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testOpenEnvelopeRequiresExactGrantAndLiveRecipientProofWithoutDebugBypass() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
         let guest = await vault.identity(for: "guest", makeNewIfNotFound: true)!
         let outsider = await vault.identity(for: "outsider", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
-        _ = try await cell.flow(requester: guest)
+        try await joinContext(cell, owner: owner, participant: guest)
 
         let prepared = try await cell.set(
             keypath: "crypto.prepareDraftEnvelope",
@@ -1318,11 +1346,11 @@ final class ChatCellTests: XCTestCase {
         payload["recipientIdentityUUID"] = .string(guest.uuid)
 
         let agreement = Agreement(owner: owner)
+        agreement.conditions = cell.agreementTemplate.conditions
         agreement.addGrant("-w--", for: "crypto.openEnvelope")
         agreement.signatories.append(guest)
         let agreementStatus = await cell.addAgreement(agreement, for: guest, authorizedBy: owner)
         XCTAssertEqual(agreementStatus, .signed)
-        CellBase.debugValidateAccessForEverything = false
         let guestCanOpen = await cell.validateAccess(
             "-w--",
             at: "crypto.openEnvelope",
@@ -1408,17 +1436,13 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testOpeningArchivedEncryptedCompanionUpdatesMessageCryptoMetadata() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
         let guest = await vault.identity(for: "guest", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
-        _ = try await cell.flow(requester: guest)
+        try await joinContext(cell, owner: owner, participant: guest, allowOpenEnvelope: true)
         _ = try await cell.set(keypath: "crypto.persistenceMode", value: .string("draftAndSentArchive"), requester: owner)
         _ = try await cell.set(keypath: "compose.body", value: .string("Fortrolig agenda"), requester: owner)
         _ = try await cell.set(keypath: "compose.contentType", value: .string("markdown"), requester: owner)
@@ -1576,10 +1600,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testAudienceModeRequiresAcceptedInvitesBeforeRecipientsResolve() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -1587,7 +1607,7 @@ final class ChatCellTests: XCTestCase {
         let invitee = await vault.identity(for: "invitee", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
-        _ = try await cell.flow(requester: guest)
+        try await joinContext(cell, owner: owner, participant: guest)
         _ = try await cell.set(
             keypath: "audience.inviteIdentities",
             value: .list([.identity(invitee)]),
@@ -1605,7 +1625,7 @@ final class ChatCellTests: XCTestCase {
             XCTFail("Expected pendingInviteCount")
             return
         }
-        XCTAssertEqual(pendingInviteCount, 1)
+        XCTAssertEqual(pendingInviteCount, 2)
         guard case let .integer(invitedCountBeforeAccept)? = pendingAudienceObject["invitedCount"] else {
             XCTFail("Expected invitedCount")
             return
@@ -1613,11 +1633,13 @@ final class ChatCellTests: XCTestCase {
         XCTAssertEqual(invitedCountBeforeAccept, 0)
 
         guard case let .list(invitationObjects)? = pendingAudienceObject["invitations"],
-              invitationObjects.count == 1,
-              case let .object(invitationObject) = invitationObjects[0] else {
-            XCTFail("Expected exactly one invitation record")
+              invitationObjects.count == 2,
+              case let .object(invitationObject) = invitationObjects[0],
+              case let .object(contextInvitation) = invitationObjects[1] else {
+            XCTFail("Expected one chat delivery and the context guest's group invitation")
             return
         }
+        XCTAssertEqual(contextInvitation["identityUUID"], .string(guest.uuid))
         XCTAssertEqual(invitationObject["identityUUID"], .string(invitee.uuid))
         XCTAssertEqual(invitationObject["status"], .string("pending"))
 
@@ -1681,10 +1703,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testInvalidBulkAudienceTargetsFailClosedWithoutMutation() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -1696,7 +1714,7 @@ final class ChatCellTests: XCTestCase {
             value: .list([.identity(invitee)]),
             requester: owner
         )
-        _ = try await cell.flow(requester: contextMember)
+        try await joinContext(cell, owner: owner, participant: contextMember)
         let before = try deterministicSnapshot(cell)
 
         for key in ["audience.acceptInvites", "audience.declineInvites", "audience.revokeInvites", "audience.removeContextMembers"] {
@@ -1761,10 +1779,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testRemoveContextMembersForcesFreshRekeyAndExcludesRemovedRecipients() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -1772,8 +1786,8 @@ final class ChatCellTests: XCTestCase {
         let observer = await vault.identity(for: "observer", makeNewIfNotFound: true)!
         let cell = await ChatCell(owner: owner)
 
-        _ = try await cell.flow(requester: guest)
-        _ = try await cell.flow(requester: observer)
+        try await joinContext(cell, owner: owner, participant: guest)
+        try await joinContext(cell, owner: owner, participant: observer)
         _ = try await cell.set(keypath: "crypto.requestRekey", value: .string("initialAudience"), requester: owner)
 
         let removalResponse = try await cell.set(
@@ -1838,10 +1852,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testInvitationArtifactAcceptanceFlowMarksInvitationAccepted() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2215,10 +2225,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testInvitationAcceptanceRejectsWrongRequester() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2263,10 +2269,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testInvitationArtifactAcceptanceRetryIsIdempotent() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2347,10 +2349,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testInvitationArtifactRejectsSecondAcceptanceAfterConsumption() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2421,10 +2419,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testGenerateInvitationArtifactsReusesIssuedArtifact() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2483,10 +2477,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testInspectInvitationArtifactReportsSupersededAfterReissue() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2557,10 +2547,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testAcceptInvitationArtifactRejectsDeclinedArtifact() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2613,10 +2599,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testInvitationArtifactsListOnlyShowsIssuedArtifacts() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2669,10 +2651,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testInvitationArtifactInspectionSurvivesRoundTripAfterConsumption() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2742,10 +2720,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testSupersededInvitationArtifactInspectionSurvivesRoundTrip() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2821,10 +2795,6 @@ final class ChatCellTests: XCTestCase {
     }
 
     func testClearInvitesRetainsRevokedArtifactInspectionLedger() async throws {
-        let previousDebugFlag = CellBase.debugValidateAccessForEverything
-        CellBase.debugValidateAccessForEverything = true
-        defer { CellBase.debugValidateAccessForEverything = previousDebugFlag }
-
         let vault = ChatCellTestIdentityVault()
         CellBase.defaultIdentityVault = vault
         let owner = await vault.identity(for: "private", makeNewIfNotFound: true)!
@@ -2929,6 +2899,19 @@ final class ChatCellTests: XCTestCase {
         )
         result.proof?.signature = signature
         return result
+    }
+
+    private func joinContext(_ cell: ChatCell, owner: Identity, participant: Identity,
+                             allowOpenEnvelope: Bool = false) async throws {
+        try await cell.invite(participant, expiresAt: nil, requester: owner)
+        let request = Agreement(owner: owner)
+        request.conditions = cell.agreementTemplate.conditions
+        request.duration = 600
+        request.grants = [Grant(keypath: "feed", permission: "r---")]
+        if allowOpenEnvelope { request.addGrant("-w--", for: "crypto.openEnvelope") }
+        let result = await cell.addAgreement(request, for: participant)
+        XCTAssertEqual(result, .signed)
+        _ = try await cell.flow(requester: participant)
     }
 
     private func deterministicSnapshot(_ cell: ChatCell) throws -> Data {

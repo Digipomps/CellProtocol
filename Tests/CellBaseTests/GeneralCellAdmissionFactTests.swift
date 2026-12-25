@@ -1233,17 +1233,24 @@ extension GeneralCellAdmissionFactTests {
         await f.cell.withAdmissionFactChanges { report in report("friend", f.member, friend) }
         let kept = await f.cell.currentAuthorizationSnapshot()
         XCTAssertEqual(kept.contracts.count, 2)
-        XCTAssertEqual(kept.members.count, 2)
+        // Both keys remain installed, but only the colleague grant matches the current template.
+        XCTAssertTrue(kept.contracts.contains { $0.subject.referencesSameSigningIdentity(as: second) })
+        XCTAssertTrue(kept.contracts.contains { $0.subject.referencesSameSigningIdentity(as: f.member) })
+        XCTAssertEqual(kept.members.count, 1)
+        XCTAssertTrue(kept.members.first?.referencesSameSigningIdentity(as: f.member) == true)
         let value = try await f.cell.get(keypath: "text", requester: f.member)
         XCTAssertEqual(ExploreContract.string(from: value), "initial")
         let colleague = try XCTUnwrap(f.cell.colleague)
         await f.cell.withAdmissionFactChanges { report in report("colleague", f.member, colleague) }
         let last = await f.cell.currentAuthorizationSnapshot()
         XCTAssertEqual(last.contracts.count, 1)
-        XCTAssertEqual(last.members.count, 1)
-        XCTAssertTrue(last.members.first?.referencesSameSigningIdentity(as: second) == true)
+        XCTAssertTrue(last.contracts.first?.subject.referencesSameSigningIdentity(as: second) == true)
+        XCTAssertTrue(last.members.isEmpty)
         try await f.cell.setAdmissionFacts(["friend"], requester: f.owner)
         await f.cell.facts.update(second)
+        let reactivated = await f.cell.currentAuthorizationSnapshot()
+        XCTAssertEqual(reactivated.members.count, 1)
+        XCTAssertTrue(reactivated.members.first?.referencesSameSigningIdentity(as: second) == true)
         let otherValue = try await f.cell.get(keypath: "text", requester: second)
         XCTAssertEqual(ExploreContract.string(from: otherValue), "initial")
     }

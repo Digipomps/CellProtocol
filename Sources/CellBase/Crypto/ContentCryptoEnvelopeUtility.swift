@@ -71,14 +71,32 @@ public enum ContentCryptoEnvelopeUtility {
         envelopeGeneration: Int? = nil,
         includeRecipientIdentityMetadata: Bool = true
     ) async throws -> EncryptedContentEnvelope {
+        try await sealForRecipients(
+            plaintext: plaintext, sender: sender, recipients: deduplicateRecipients(recipients, including: sender),
+            provider: provider, suite: suite, associatedDataContext: associatedDataContext,
+            envelopeGeneration: envelopeGeneration, includeRecipientIdentityMetadata: includeRecipientIdentityMetadata
+        )
+    }
+
+    // The caller has already included the sender and selected the exact keys.
+    // Chat membership can include multiple verified signing keys under one UUID.
+    static func sealForRecipients(
+        plaintext: Data,
+        sender: Identity,
+        recipients: [Identity],
+        provider: IdentityKeyRoleProviderProtocol,
+        suite: ContentCryptoSuite,
+        associatedDataContext: String?,
+        envelopeGeneration: Int?,
+        includeRecipientIdentityMetadata: Bool = true
+    ) async throws -> EncryptedContentEnvelope {
         guard suite.keyAgreementAlgorithm == .x25519HKDFSHA256,
               suite.keyWrappingAlgorithm == .x25519SharedSecret,
               suite.contentAlgorithm == .chachaPoly else {
             throw ContentCryptoEnvelopeError.unsupportedSuite
         }
 
-        let normalizedRecipients = deduplicateRecipients(recipients, including: sender)
-        guard normalizedRecipients.isEmpty == false else {
+        guard recipients.isEmpty == false else {
             throw ContentCryptoEnvelopeError.noRecipients
         }
 
@@ -96,7 +114,7 @@ public enum ContentCryptoEnvelopeUtility {
         let contentKeyData = contentKey.withUnsafeBytes { Data($0) }
 
         var wrappedRecipients: [WrappedContentKeyDescriptor] = []
-        for recipient in normalizedRecipients {
+        for recipient in recipients {
             guard let recipientKey = try await provider.publicSecureKey(for: recipient, role: .keyAgreement) else {
                 throw ContentCryptoEnvelopeError.missingRecipientKeyAgreementKey(recipient.uuid)
             }
