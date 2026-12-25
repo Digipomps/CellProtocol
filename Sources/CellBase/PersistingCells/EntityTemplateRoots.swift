@@ -41,11 +41,55 @@ public enum EntityTemplateRoots {
         return templates.flatMap(\.roots).filter { seen.insert($0).inserted }
     }
 
+    /// Roots every entity has for itself, outside `person`.
+    ///
+    /// `memory` holds what the owner has told an assistant (where the owner is, where
+    /// things are). It is not under `person`, because an Agreement on `person` reads
+    /// everything below it. Three rules differ from a template root:
+    /// - the root is not in `agreementTemplate`, so no agreement made from it opens the root;
+    /// - direct `set` is refused, because it publishes the value on the entity's flow;
+    ///   the owner writes with batchPersist, which leaves a trace without the value;
+    /// - a batch with a signed commit is refused, because the authority journal keeps
+    ///   every committed value and cannot forget one.
+    ///
+    /// PDD chat-opplysninger-til-entitet 2026-12-24 (Kjetil approved G2 2026-12-25).
+    public static let ownerPrivateRoots: [String] = ["memory"]
+
+    /// True when the first segment of `keypath` is an owner-private root, however the
+    /// rest is written (`memory`, `memory.chat`, `memory[0]`).
+    public static func isOwnerPrivate(_ keypath: String) -> Bool {
+        let trimmed = keypath.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "." })
+        let first = trimmed.prefix(while: { $0 != "." && $0 != "[" })
+        return ownerPrivateRoots.contains(first.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Fails when a signed commit would put an owner-private value in the journal.
+    public static func rejectJournaledOwnerPrivateData(_ envelope: EntityBatchPersistEnvelope) throws {
+        guard envelope.commitRequest != nil else { return }
+        if let mutation = envelope.mutations.first(where: { isOwnerPrivate($0.keypath) }) {
+            throw EntityOwnerPrivateRootError.journalCannotForget(mutation.keypath)
+        }
+    }
+
     /// Roots the anchors already handle themselves. A template must not reopen them.
     public static let anchorOwnedRoots: Set<String> = [
         "person", "purposes", "relations", "proofs", "agreements", "signedAgreementEntity",
         "entityRepresentation", "dataInventory", "chronicle", "trace", "identityLinks",
         "entityAuthority", "entityContactSchema", "entityRelationSchema", "reloadStorage",
-        "bindings", "scaffoldPresence",
+        "bindings", "scaffoldPresence", "memory",
     ]
+}
+
+public enum EntityOwnerPrivateRootError: Error, Equatable, LocalizedError {
+    case directWriteNotAllowed(String)
+    case journalCannotForget(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .directWriteNotAllowed(let keypath):
+            return "owner_private_direct_write_not_allowed: \(keypath) is only written through batchPersist"
+        case .journalCannotForget(let keypath):
+            return "owner_private_not_in_journal: \(keypath) must be written without a signed commit, so that it can be deleted"
+        }
+    }
 }
