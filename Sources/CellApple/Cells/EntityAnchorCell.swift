@@ -128,6 +128,23 @@ public class EntityAnchorCell: GeneralCell {
                 return nil
             })
         }
+        // Owner-private roots: read here, written only through batchPersist.
+        for root in EntityTemplateRoots.ownerPrivateRoots {
+            await addInterceptForGet(requester: owner, key: root, getValueIntercept: { [weak self] keypath, requester in
+                guard let self else { throw KeypathStorageErrors.denied }
+                guard await self.validateAccess("r---", at: root, for: requester) else {
+                    throw KeypathStorageErrors.denied
+                }
+                return try self.storage.get(keypath: keypath)
+            })
+            await addInterceptForSet(requester: owner, key: root, setValueIntercept: { [weak self] keypath, _, requester in
+                guard let self else { throw KeypathStorageErrors.denied }
+                guard await self.validateAccess("-w--", at: root, for: requester) else {
+                    throw KeypathStorageErrors.denied
+                }
+                throw EntityOwnerPrivateRootError.directWriteNotAllowed(keypath)
+            })
+        }
     }
 
     private func setupKeys(owner: Identity) async  {
@@ -552,6 +569,9 @@ public class EntityAnchorCell: GeneralCell {
             await registerExploreContract(requester: requester, key: root, method: .set, input: storedValue, returns: .null, permissions: ["-w--"], required: false, description: .string("Stores owner entity data under a root opened by an entity template (EntityTemplateRoots)."))
             await registerExploreContract(requester: requester, key: root, method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads owner entity data under a root opened by an entity template (EntityTemplateRoots)."))
         }
+        for root in EntityTemplateRoots.ownerPrivateRoots {
+            await registerExploreContract(requester: requester, key: root, method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads what the owner has told an assistant. Not covered by an Agreement on person. Written only through batchPersist without a signed commit."))
+        }
         await registerExploreContract(requester: requester, key: "proofs", method: .set, input: storedValue, returns: .null, permissions: [], required: false, description: .string("Stores owner-only proof data."))
         await registerExploreContract(requester: requester, key: "proofs", method: .get, input: .null, returns: storedValue, permissions: [], required: false, description: .string("Reads owner-only proof data."))
         await registerExploreContract(requester: requester, key: "relations", method: .set, input: storedValue, returns: .null, permissions: ["-w--"], required: false, description: .string("Stores owner entity relation data."))
@@ -921,6 +941,7 @@ public class EntityAnchorCell: GeneralCell {
         try EntityValidatedContactRecordV1.rejectDirectMutation(to: keypath)
         try EntityRelationRecordV1.rejectDirectMutation(to: keypath, value: value)
         try EntityAnchorLinkGuard.rejectEntityDataMutation(to: keypath)
+        if EntityTemplateRoots.isOwnerPrivate(keypath) { throw EntityOwnerPrivateRootError.directWriteNotAllowed(keypath) }
 
         // write to storage
         var updated = self.storage
@@ -1019,6 +1040,7 @@ public class EntityAnchorCell: GeneralCell {
             }
             // purpose://prompt.unknown fails closed (lesson.purpose-never-grants-rights).
             try EntityChangeTrace.requireKnownPurpose(envelope)
+            try EntityTemplateRoots.rejectJournaledOwnerPrivateData(envelope)
             try EntityValidatedContactRecordV1.validatePersistenceEnvelope(envelope)
             let relationPolicy = EntityRelationRecordV1.interactionPolicy(
                 from: try? storage.get(keypath: EntityRelationRecordV1.interactionPolicyKeypath)

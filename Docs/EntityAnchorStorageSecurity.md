@@ -27,3 +27,20 @@ Legacy readers cannot read these encrypted side files. Upgrade readers together
 with writers; keep the durable master key available across restarts. An explicit
 `ColdStorageCondition(encryptedAtRestRequired: false)` still permits plaintext;
 this is trusted host policy, not an implicit downgrade when encryption fails.
+
+## Owner-private root `memory`
+
+Last verified against code: 2026-12-25.
+
+`memory` holds what the owner has told an assistant, for example where the owner
+is now. It is its own root (`EntityTemplateRoots.ownerPrivateRoots`) because an
+Agreement on `person` reads everything below `person`. The root is not in
+`agreementTemplate`. The owner reads it with `get`; another identity needs an
+Agreement that names `memory`.
+
+It is written only with batchPersist without a signed commit. Direct `set` and a
+direct flow write are refused, because both publish the value on the flow. A
+signed commit is refused, because the authority journal keeps every committed
+value. The change trace records keypaths, purpose and model, never the value, so
+keypaths below `memory` must not contain owner data. Backups and old disk blocks
+remain a host responsibility, as above.
