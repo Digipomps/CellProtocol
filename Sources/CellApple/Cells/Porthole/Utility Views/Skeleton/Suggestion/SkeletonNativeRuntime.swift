@@ -355,6 +355,8 @@ extension SkeletonElement {
         case .Grid(let value): return value.modifiers
         case .Toggle(let value): return value.modifiers
         case .Picker(let value): return value.modifiers
+        case .TimeInput(let value): return value.modifiers
+        case .DateInput(let value): return value.modifiers
         case .Visualization(let value): return value.modifiers
         case .Audio(let value): return value.modifiers
         case .AudioQueue(let value): return value.modifiers
@@ -388,6 +390,8 @@ extension SkeletonElement {
         case .Grid(var value): value.modifiers = modifiers; return .Grid(value)
         case .Toggle(var value): value.modifiers = modifiers; return .Toggle(value)
         case .Picker(var value): value.modifiers = modifiers; return .Picker(value)
+        case .TimeInput(var value): value.modifiers = modifiers; return .TimeInput(value)
+        case .DateInput(var value): value.modifiers = modifiers; return .DateInput(value)
         case .Visualization(var value): value.modifiers = modifiers; return .Visualization(value)
         case .Audio(var value): value.modifiers = modifiers; return .Audio(value)
         case .AudioQueue(var value): value.modifiers = modifiers; return .AudioQueue(value)

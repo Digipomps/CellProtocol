@@ -1,0 +1,1254 @@
+{
+  "format": "skeleton-conformance/1",
+  "spec": "skeleton-spec/1.1-utkast",
+  "section": "TimeInput",
+  "description": "Lokalt klokkeslett HH:mm med eksplisitt bekreftelse.",
+  "cases": [
+    {
+      "name": "minimal-standardverdier",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start"
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "label": null,
+          "keypath": "sleep.start",
+          "actionKeypath": null,
+          "confirmTarget": "sleep.start",
+          "min": null,
+          "max": null,
+          "allowsEmpty": false,
+          "minuteStep": 1
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "alle-felt",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "confirmTarget": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "ugyldig-min-format",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "6:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidMin"
+        ]
+      }
+    },
+    {
+      "name": "ugyldig-max-verdi",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "24:00",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidMax"
+        ]
+      }
+    },
+    {
+      "name": "min-etter-max-er-konfigurasjonsfeil-ikke-over-midnatt",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "22:00",
+          "max": "06:00",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "minGreaterThanMax"
+        ]
+      }
+    },
+    {
+      "name": "minuteStep-7-gaar-ikke-opp-i-60",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 7
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidMinuteStep"
+        ]
+      }
+    },
+    {
+      "name": "minuteStep-0",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 0
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidMinuteStep"
+        ]
+      }
+    },
+    {
+      "name": "minuteStep-60-er-gyldig",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": false,
+          "minuteStep": 60
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "bekreft-gyldig-sender-til-actionKeypath",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "07:30"
+      }
+    },
+    {
+      "name": "bekreft-min-er-inklusiv",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "06:00",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "06:00"
+      }
+    },
+    {
+      "name": "bekreft-max-er-inklusiv",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "23:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "23:30"
+      }
+    },
+    {
+      "name": "uten-actionKeypath-sendes-til-keypath",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.start",
+        "payload": "07:30"
+      }
+    },
+    {
+      "name": "utenfor-steg-avvises-ikke-avrundes",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:31",
+      "expect": {
+        "accepted": false,
+        "error": "offStep"
+      }
+    },
+    {
+      "name": "steg-forankret-paa-hel-time",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": false,
+          "minuteStep": 20
+        }
+      },
+      "candidate": "07:40",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "07:40"
+      }
+    },
+    {
+      "name": "under-min",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "05:45",
+      "expect": {
+        "accepted": false,
+        "error": "belowMin"
+      }
+    },
+    {
+      "name": "over-max",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "23:45",
+      "expect": {
+        "accepted": false,
+        "error": "aboveMax"
+      }
+    },
+    {
+      "name": "en-siffer-time-er-ugyldig-format",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "7:30",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "24-00-er-ugyldig",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "24:00",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "sekunder-er-ugyldig",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:30:00",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "tom-streng-er-ugyldig-ikke-null",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": true,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "",
+      "expect": {
+        "accepted": false,
+        "error": "invalidFormat"
+      }
+    },
+    {
+      "name": "toemming-avvises-uten-allowsEmpty",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": null,
+      "expect": {
+        "accepted": false,
+        "error": "emptyNotAllowed"
+      }
+    },
+    {
+      "name": "toemming-sender-json-null",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": true,
+          "minuteStep": 15
+        }
+      },
+      "candidate": null,
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": null
+      }
+    },
+    {
+      "name": "konfigurasjonsfeil-sperrer-bekreftelse",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "22:00",
+          "max": "06:00",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:30",
+      "expect": {
+        "accepted": false,
+        "error": "configuration"
+      }
+    },
+    {
+      "name": "kilde-mangler-er-ikke-lastet",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "state": "notLoaded"
+      }
+    },
+    {
+      "name": "kilde-null-er-tom",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": null,
+      "expect": {
+        "state": "empty"
+      }
+    },
+    {
+      "name": "kilde-gyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": "07:30",
+      "expect": {
+        "state": "valid",
+        "value": "07:30",
+        "local": "07:30"
+      }
+    },
+    {
+      "name": "kilde-utenfor-steg-vises-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": "07:31",
+      "expect": {
+        "state": "invalid",
+        "reason": "offStep"
+      }
+    },
+    {
+      "name": "kilde-feil-format",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": "25:00",
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      }
+    },
+    {
+      "name": "kilde-tall-er-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "label": "Leggetid",
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "allowsEmpty": false,
+          "minuteStep": 15
+        }
+      },
+      "source": 730,
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      }
+    },
+    {
+      "name": "1.1-alle-nye-felt",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "max": "23:30",
+          "minKeypath": "sleep.earliest",
+          "maxKeypath": "sleep.latest",
+          "timeZone": "user",
+          "minuteStep": 15
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "minKeypath": "sleep.earliest",
+          "maxKeypath": "sleep.latest",
+          "timeZone": "user",
+          "minuteStep": 15
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "1.1-timeZone-standard-er-floating",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart"
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "fields": {
+          "minKeypath": null,
+          "maxKeypath": null,
+          "timeZone": null,
+          "timeZoneMode": "floating"
+        },
+        "configurationErrors": []
+      }
+    },
+    {
+      "name": "1.1-ukjent-timeZone-er-konfigurasjonsfeil",
+      "kind": "decode",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "utc"
+        }
+      },
+      "expect": {
+        "element": "TimeInput",
+        "configurationErrors": [
+          "invalidTimeZone"
+        ]
+      }
+    },
+    {
+      "name": "1.1-minKeypath-vinner-over-literal",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "candidate": "06:30",
+      "expect": {
+        "accepted": false,
+        "error": "belowMin"
+      },
+      "context": {
+        "values": {
+          "sleep.earliest": "07:00"
+        }
+      }
+    },
+    {
+      "name": "1.1-minKeypath-grensen-er-inklusiv",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "candidate": "07:00",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "07:00"
+      },
+      "context": {
+        "values": {
+          "sleep.earliest": "07:00"
+        }
+      }
+    },
+    {
+      "name": "1.1-minKeypath-ikke-lastet-sperrer",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "candidate": "08:00",
+      "expect": {
+        "accepted": false,
+        "error": "boundsNotLoaded"
+      },
+      "context": {
+        "values": {}
+      }
+    },
+    {
+      "name": "1.1-minKeypath-ikke-lastet-sperrer-ogsaa-toemming",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "allowsEmpty": true,
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "candidate": null,
+      "expect": {
+        "accepted": false,
+        "error": "boundsNotLoaded"
+      },
+      "context": {
+        "values": {}
+      }
+    },
+    {
+      "name": "1.1-minKeypath-null-faller-tilbake-til-literal",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "candidate": "06:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "06:30"
+      },
+      "context": {
+        "values": {
+          "sleep.earliest": null
+        }
+      }
+    },
+    {
+      "name": "1.1-minKeypath-null-literal-gjelder-fortsatt",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "candidate": "05:30",
+      "expect": {
+        "accepted": false,
+        "error": "belowMin"
+      },
+      "context": {
+        "values": {
+          "sleep.earliest": null
+        }
+      }
+    },
+    {
+      "name": "1.1-minKeypath-feil-format-er-konfigurasjonsfeil",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "candidate": "08:00",
+      "expect": {
+        "accepted": false,
+        "error": "configuration",
+        "configurationErrors": [
+          "invalidMinKeypathValue"
+        ]
+      },
+      "context": {
+        "values": {
+          "sleep.earliest": "7:00"
+        }
+      }
+    },
+    {
+      "name": "1.1-minKeypath-tall-er-konfigurasjonsfeil",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "candidate": "08:00",
+      "expect": {
+        "accepted": false,
+        "error": "configuration",
+        "configurationErrors": [
+          "invalidMinKeypathValue"
+        ]
+      },
+      "context": {
+        "values": {
+          "sleep.earliest": 7
+        }
+      }
+    },
+    {
+      "name": "1.1-maxKeypath-foer-min-er-konfigurasjonsfeil",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "maxKeypath": "sleep.latest"
+        }
+      },
+      "candidate": "06:00",
+      "expect": {
+        "accepted": false,
+        "error": "configuration",
+        "configurationErrors": [
+          "minGreaterThanMax"
+        ]
+      },
+      "context": {
+        "values": {
+          "sleep.latest": "05:00"
+        }
+      }
+    },
+    {
+      "name": "1.1-maxKeypath-vinner-over-literal",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "max": "23:00",
+          "maxKeypath": "sleep.latest"
+        }
+      },
+      "candidate": "22:30",
+      "expect": {
+        "accepted": false,
+        "error": "aboveMax"
+      },
+      "context": {
+        "values": {
+          "sleep.latest": "22:00"
+        }
+      }
+    },
+    {
+      "name": "1.1-kilde-sjekkes-mot-minKeypath",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "min": "06:00",
+          "minKeypath": "sleep.earliest"
+        }
+      },
+      "source": "06:30",
+      "expect": {
+        "state": "invalid",
+        "reason": "belowMin"
+      },
+      "context": {
+        "values": {
+          "sleep.earliest": "07:00"
+        }
+      }
+    },
+    {
+      "name": "1.1-user-new-york-sendes-i-utc",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "07:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "2026-12-04T12:30:00Z"
+      },
+      "context": {
+        "userTimeZone": "America/New_York",
+        "referenceDate": "2026-12-04"
+      }
+    },
+    {
+      "name": "1.1-user-oslo-vinter",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "07:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "2026-12-04T06:30:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo",
+        "referenceDate": "2026-12-04"
+      }
+    },
+    {
+      "name": "1.1-user-oslo-foer-sommertid",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "01:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "2026-03-29T00:30:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo",
+        "referenceDate": "2026-03-29"
+      }
+    },
+    {
+      "name": "1.1-user-oslo-sommertid-hull-finnes-ikke",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "02:30",
+      "expect": {
+        "accepted": false,
+        "error": "nonexistentLocalTime"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo",
+        "referenceDate": "2026-03-29"
+      }
+    },
+    {
+      "name": "1.1-user-oslo-etter-sommertid",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "03:00",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "2026-03-29T01:00:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo",
+        "referenceDate": "2026-03-29"
+      }
+    },
+    {
+      "name": "1.1-user-oslo-tvetydig-gir-tidligste",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "02:30",
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": "2026-10-25T00:30:00Z"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo",
+        "referenceDate": "2026-10-25"
+      }
+    },
+    {
+      "name": "1.1-user-new-york-sommertid-hull",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "candidate": "02:30",
+      "expect": {
+        "accepted": false,
+        "error": "nonexistentLocalTime"
+      },
+      "context": {
+        "userTimeZone": "America/New_York",
+        "referenceDate": "2026-03-08"
+      }
+    },
+    {
+      "name": "1.1-user-grenser-gjelder-lokal-tid",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user",
+          "min": "06:00"
+        }
+      },
+      "candidate": "05:30",
+      "expect": {
+        "accepted": false,
+        "error": "belowMin"
+      },
+      "context": {
+        "userTimeZone": "America/New_York",
+        "referenceDate": "2026-12-04"
+      }
+    },
+    {
+      "name": "1.1-user-steg-gjelder-lokal-tid",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user",
+          "minuteStep": 15
+        }
+      },
+      "candidate": "07:10",
+      "expect": {
+        "accepted": false,
+        "error": "offStep"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo",
+        "referenceDate": "2026-12-04"
+      }
+    },
+    {
+      "name": "1.1-user-toemming-sender-null",
+      "kind": "confirm",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user",
+          "allowsEmpty": true
+        }
+      },
+      "candidate": null,
+      "expect": {
+        "accepted": true,
+        "target": "sleep.setStart",
+        "payload": null
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo",
+        "referenceDate": "2026-12-04"
+      }
+    },
+    {
+      "name": "1.1-user-kilde-utc-vises-i-new-york",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "source": "2026-12-04T12:30:00Z",
+      "expect": {
+        "state": "valid",
+        "value": "2026-12-04T12:30:00Z",
+        "local": "07:30"
+      },
+      "context": {
+        "userTimeZone": "America/New_York"
+      }
+    },
+    {
+      "name": "1.1-user-kilde-utc-vises-i-oslo",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "source": "2026-12-04T12:30:00Z",
+      "expect": {
+        "state": "valid",
+        "value": "2026-12-04T12:30:00Z",
+        "local": "13:30"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-kilde-med-offset-normaliseres",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "source": "2026-12-04T13:30:00+01:00",
+      "expect": {
+        "state": "valid",
+        "value": "2026-12-04T12:30:00Z",
+        "local": "13:30"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-kilde-uten-offset-er-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "source": "2026-12-04T12:30:00",
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-user-kilde-HH-mm-er-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "source": "07:30",
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    },
+    {
+      "name": "1.1-floating-kilde-tidsstempel-er-ugyldig",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart"
+        }
+      },
+      "source": "2026-12-04T12:30:00Z",
+      "expect": {
+        "state": "invalid",
+        "reason": "invalidFormat"
+      }
+    },
+    {
+      "name": "1.1-user-kilde-null-er-tom",
+      "kind": "source",
+      "skeleton": {
+        "TimeInput": {
+          "keypath": "sleep.start",
+          "actionKeypath": "sleep.setStart",
+          "timeZone": "user"
+        }
+      },
+      "source": null,
+      "expect": {
+        "state": "empty"
+      },
+      "context": {
+        "userTimeZone": "Europe/Oslo"
+      }
+    }
+  ]
+}

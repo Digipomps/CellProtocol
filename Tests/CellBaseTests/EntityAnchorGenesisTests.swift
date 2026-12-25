@@ -110,6 +110,29 @@ final class EntityAnchorGenesisTests: XCTestCase {
 
     // MARK: no-refounding
 
+    /// Parallel genesis calls must seal exactly once. Before the genesis gate they raced
+    /// on the anchor's storage (ThreadSanitizer 2026-12-04, CellScaffold GuidedOnboarding
+    /// parallel test) and could corrupt the heap; on Linux that crashed in flow delivery.
+    func testParallelGenesisSealsExactlyOnce() async throws {
+        let (_, owner, anchor) = try await makeOwnerAndAnchor()
+        let statuses = await withTaskGroup(of: String.self, returning: [String].self) { group in
+            for _ in 0..<16 {
+                group.addTask {
+                    let result = try? await anchor.set(keypath: "identityLinks.genesis", value: .string("onboarding"), requester: owner)
+                    guard case let .object(object)? = result, case let .string(status)? = object["status"] else { return "none" }
+                    return status
+                }
+            }
+            var collected: [String] = []
+            for await status in group { collected.append(status) }
+            return collected
+        }
+        XCTAssertEqual(statuses.filter { $0 == "sealed" }.count, 1, "statuses: \(statuses)")
+        XCTAssertEqual(statuses.filter { $0 == "error" }.count, 15, "statuses: \(statuses)")
+        let sealed = try await state(anchor, requester: owner)
+        XCTAssertEqual(sealed["sealed"], .bool(true))
+    }
+
     func testSecondGenesisIsRefused() async throws {
         let (_, owner, anchor) = try await makeOwnerAndAnchor()
         _ = try await anchor.set(keypath: "identityLinks.genesis", value: .string("onboarding"), requester: owner)

@@ -1517,7 +1517,7 @@ struct SkeletonModifiersFields: Codable {
     public var styleVariables: [String: String]?
     public var styleVariablesKeypath: String?
     // Metadata for tests and audits, not for rendering: the purpose node the
-    // element serves. Must be a non-blank `purpose://` reference when present.
+    // element serves. Must pass `PurposeRefNotation.checkSyntax` when present.
     public var purposeRef: String?
 
     public init() {}
@@ -1656,8 +1656,11 @@ struct SkeletonModifiersFields: Codable {
         self.purposeRef = try container.skeletonValue(String.self, forKey: .purposeRef)
         if let purposeRef {
             try skeletonNonempty(purposeRef, field: "purposeRef")
-            guard purposeRef.hasPrefix("purpose://") else {
-                throw SkeletonFormatError(field: "purposeRef", reason: "must start with purpose://")
+            // The purpose notation's form, not just its prefix. The legacy
+            // `purpose://candidate.<x>` form is rejected here too: a skeleton
+            // is authored, so it must use the current form.
+            if let error = PurposeRefNotation.checkSyntax(purposeRef) {
+                throw SkeletonFormatError(field: "purposeRef", reason: "not a valid purpose ref (\(error.code.rawValue))")
             }
         }
         for (name, color) in (styleVariables ?? [:]).sorted(by: { $0.key < $1.key }) {
@@ -4322,6 +4325,8 @@ public indirect enum SkeletonElement : Codable, Identifiable {
     case Grid(SkeletonGrid)
     case Toggle(SkeletonToggle)
     case Picker(SkeletonPicker)
+    case TimeInput(SkeletonTimeInput)
+    case DateInput(SkeletonDateInput)
     case Visualization(SkeletonVisualization)
     case Audio(SkeletonAudio)
     case AudioQueue(SkeletonAudioQueue)
@@ -4395,6 +4400,10 @@ public indirect enum SkeletonElement : Codable, Identifiable {
             return value.id
 
         case .Picker(let value):
+            return value.id
+        case .TimeInput(let value):
+            return value.id
+        case .DateInput(let value):
             return value.id
         case .Visualization(let value):
             return value.id
@@ -4496,7 +4505,27 @@ public indirect enum SkeletonElement : Codable, Identifiable {
         case "Toggle":
             return decode(SkeletonToggle.self, wrap: SkeletonElement.Toggle)
         case "Picker":
-            return decode(SkeletonPicker.self, wrap: SkeletonElement.Picker)
+            // skeleton-spec/1.1: Picker with `kind` "time"/"date" is the canonical
+            // TimeInput/DateInput. Without `kind` it keeps its list behaviour.
+            let probe = try? decoder.singleValueContainer().decode(SkeletonPickerKind.Probe.self)
+            switch probe?.kind {
+            case nil, .null?:
+                return decode(SkeletonPicker.self, wrap: SkeletonElement.Picker)
+            case .string("time")?:
+                return decode(SkeletonTimeInput.self, wrap: SkeletonElement.TimeInput)
+            case .string("date")?:
+                return decode(SkeletonDateInput.self, wrap: SkeletonElement.DateInput)
+            case let other?:
+                return unsupported(
+                    elementType: "Picker",
+                    reason: "Unknown Picker kind \((try? other.jsonString()) ?? "?")",
+                    decoder: decoder
+                )
+            }
+        case "TimeInput":
+            return decode(SkeletonTimeInput.self, wrap: SkeletonElement.TimeInput)
+        case "DateInput":
+            return decode(SkeletonDateInput.self, wrap: SkeletonElement.DateInput)
         case "Visualization":
             return decode(SkeletonVisualization.self, wrap: SkeletonElement.Visualization)
         case "Audio":
@@ -4639,6 +4668,10 @@ public indirect enum SkeletonElement : Codable, Identifiable {
         case let .Toggle(value):
             try container.encode(value)
         case let .Picker(value):
+            try container.encode(value)
+        case let .TimeInput(value):
+            try container.encode(value)
+        case let .DateInput(value):
             try container.encode(value)
         case let .Visualization(value):
             try container.encode(value)

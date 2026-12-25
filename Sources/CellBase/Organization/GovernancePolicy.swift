@@ -33,6 +33,9 @@ public struct OrganizationRole: RawRepresentable, Codable, Hashable, Sendable {
     public static let boardMember = OrganizationRole(rawValue: "boardMember")
     public static let ceo = OrganizationRole(rawValue: "ceo")
     public static let procurist = OrganizationRole(rawValue: "procurist")
+    /// May admit and revoke members of a group, nothing else
+    /// (purpose://candidate.medlemsbevis-gruppe.moderator-admits).
+    public static let moderator = OrganizationRole(rawValue: "moderator")
 }
 
 public struct OrganizationMember: Codable, Equatable, Sendable {

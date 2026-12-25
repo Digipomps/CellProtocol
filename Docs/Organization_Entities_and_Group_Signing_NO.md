@@ -306,6 +306,33 @@ ikke kan signere. Kostnaden er DKG-seremoni, reshare ved bytte av
 andelsinnehavere, og to rundtrips per signatur. Dette bør avgjøres når C er i
 bruk og vi vet hvor ofte styret byttes.
 
+## Medlemsbevis og moderator (bygd 2026-11-30)
+
+Sist kontrollert mot koden: 2026-11-30 (branch `claude/medlemsbevis-gruppe`). Formål og plan:
+`CellProtocolDocuments/Deliverables/PDD_medlemsbevis-gruppe_2026-11-24/`.
+
+- **Medlemsbevis.** Et rollebevis med rollen `member` og feltet `admittedVia` (`moderator` eller
+  `national-id:NO`) i `credentialSubject`. Bare medlemsbevis har `admittedVia`, så et Agreement-vilkår på
+  `credentialSubject.admittedVia == national-id:NO` kan bare oppfylles av et medlem som kom inn med eID.
+  Beviset har aldri pseudonym eller nummer i seg.
+- **Moderator.** `OrganizationRole.moderator` og handlingsklassene `membership.admit` og
+  `membership.revoke`. En policy laget med `ownerGroup(…, moderators:)` eller `admitsMembers: true` får
+  regelen `medlemskap`: én moderator, eller eierne etter rolleregelen. En moderator kan ikke gi andre roller
+  eller endre policyen. Ingen kan godkjenne sitt eget medlemskap (`approverIsSubject`). En policy uten
+  medlemskap har de samme reglene og samme hash som før.
+- **Hvelvet.** `proposeMembership` / `admitMember`, `proposeMembershipRevocation` / `revokeMembership`.
+  `issueRole` nekter rollen `member`. Gjenoppretting regner `membership.*` med og krever at hvert
+  medlemsbevis er signert under `membership.admit`.
+- **Én gang per nummer.** `GroupNationalIDPseudonym` er en HMAC-SHA256 under gruppas egen nøkkel.
+  `GroupMembershipRegister` holder ett medlemskap per pseudonym, flytter det til en ny identitet med samme
+  medlemskaps-ID, og sletter pseudonymet når medlemmet melder seg ut. Den som har gruppas nøkkel, kan regne ut
+  pseudonymet for et hvilket som helst nummer. Dobbelt statsborgerskap, D-nummer som blir fødselsnummer og
+  nytt nummer ved endret juridisk kjønn gir ulike pseudonymer. Dette er ikke sybil-motstand i generell
+  forstand.
+- **Fixtures.** `fixtures/interop/v1/org.policy.moderated`, `org.membership.*`,
+  `org.bundle.membership-admit.moderator`, `org.bundle.role-issue.moderator`, `org.status.membership-revoked`,
+  `org.membership.access-matrix.json` og `org.membership.pseudonym-vectors.json`.
+
 ## Bevis overfor andre: fullmakts-VC
 
 Når en person handler på vegne av selskapet, presenterer hen en VP med to

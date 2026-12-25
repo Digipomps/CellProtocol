@@ -98,6 +98,93 @@ final class FeedAuthorizationRegistryTests: XCTestCase {
         XCTAssertTrue(values.snapshot.isEmpty)
     }
 
+    /// Regression: on Linux this crashed with signal 11 when the authorization
+    /// check resolved on one thread while its result was being subscribed to on
+    /// another. Each check below is as short as possible to keep that window hot.
+    /// A crash, not an assertion, is the failure mode.
+    func testRapidAuthorizationUnderLoadKeepsOrderForEverySubscriber() async throws {
+        for _ in 0..<200 {
+            let registry = FeedAuthorizationRegistry()
+            let source = PassthroughSubject<FlowElement, Error>()
+            let completed = expectation(description: "all subscribers complete")
+            completed.expectedFulfillmentCount = 3
+            let received = (0..<3).map { _ in Values() }
+            let subscriptions = received.map { values in
+                registry.publisher(upstream: source.eraseToAnyPublisher(), subjectUUID: "reader") { true }
+                    .sink(receiveCompletion: { _ in completed.fulfill() }, receiveValue: { values.receive($0) })
+            }
+            for index in 0..<40 { source.send(element(index)) }
+            source.send(completion: .finished)
+            await fulfillment(of: [completed], timeout: 10)
+            for values in received { XCTAssertEqual(values.snapshot, (0..<40).map(String.init)) }
+            subscriptions.forEach { $0.cancel() }
+        }
+    }
+
+    /// Regression: cancelling while checks were completing and more values were
+    /// being sent from several threads also crashed with signal 11.
+    func testCancellationRacingDeliveryFromConcurrentSendersDoesNotCrash() async {
+        for _ in 0..<300 {
+            let registry = FeedAuthorizationRegistry()
+            let source = PassthroughSubject<FlowElement, Error>()
+            let subscriptions = (0..<3).map { _ in
+                registry.publisher(upstream: source.eraseToAnyPublisher(), subjectUUID: "reader") { true }
+                    .sink(receiveCompletion: { _ in }, receiveValue: { _ in })
+            }
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<4 {
+                    group.addTask { for index in 0..<40 { source.send(self.element(index)) } }
+                }
+                group.addTask {
+                    for subscription in subscriptions {
+                        for _ in 0..<Int.random(in: 0...50) { await Task.yield() }
+                        subscription.cancel()
+                    }
+                }
+            }
+        }
+    }
+
+    func testRevocationDuringStalledCheckDeniesAndReleasesTheSender() async throws {
+        let registry = FeedAuthorizationRegistry()
+        let source = PassthroughSubject<FlowElement, Error>()
+        let gate = Gate()
+        let values = Values()
+        let allowed = Flag()
+        let denied = expectation(description: "revoked subscription is denied")
+        let released = expectation(description: "sender no longer waits for the dropped value")
+        let subscription = registry.publisher(upstream: source.eraseToAnyPublisher(), subjectUUID: "reader") {
+            guard allowed.value else { return false }
+            await gate.wait()
+            return true
+        }.sink(receiveCompletion: { completion in
+            guard case .failure(let error) = completion, case StreamState.denied = error else {
+                return XCTFail("Expected denial")
+            }
+            denied.fulfill()
+        }, receiveValue: { values.receive($0) })
+        let delivery = FlowDeliveryFlight(valid: { true })
+        FlowDeliveryFlight.$current.withValue(delivery) { source.send(element(0)) }
+        delivery.finishScheduling()
+        await gate.waitForArrival()
+        allowed.value = false
+        await registry.revalidate(subjectUUID: "reader")
+        Task { await delivery.wait(); released.fulfill() }
+        await fulfillment(of: [denied, released], timeout: 2)
+        await gate.release()
+        XCTAssertTrue(values.snapshot.isEmpty)
+        subscription.cancel()
+    }
+
+    private final class Flag {
+        private let lock = NSLock()
+        private var stored = true
+        var value: Bool {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
+    }
+
     private func element(_ index: Int) -> FlowElement {
         FlowElement(title: String(index), content: .number(index), properties: nil)
     }

@@ -27,7 +27,7 @@
       "kind": "purpose",
       "relations": [{"kind": "narrower", "target": "purpose.net-positive-contribution"}],
       "deprecated": false,
-      "mappings": {"principle": "root"}
+      "mappings": {"purposeRef": "purpose://root", "principle": "root"}
     },
     {
       "term_id": "purpose.net-positive-contribution",
@@ -36,7 +36,7 @@
       "kind": "purpose",
       "relations": [{"kind": "broader", "target": "purpose.human-equal-worth"}],
       "deprecated": false,
-      "mappings": {"principle": "incentive"}
+      "mappings": {"purposeRef": "purpose://value-and-commons", "principle": "incentive"}
     },
     {
       "term_id": "purpose.learn",
@@ -48,7 +48,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://learn"}
     },
     {
       "term_id": "purpose.network",
@@ -60,7 +60,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://contact.communication"}
     },
     {
       "term_id": "purpose.collaborate",
@@ -72,7 +72,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://digital-work.coordinate"}
     },
     {
       "term_id": "purpose.sell",
@@ -84,7 +84,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://sell"}
     },
     {
       "term_id": "purpose.buy",
@@ -96,7 +96,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://buy"}
     },
     {
       "term_id": "purpose.hire",
@@ -108,7 +108,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://hire"}
     },
     {
       "term_id": "purpose.invest",
@@ -120,7 +120,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://invest"}
     },
     {
       "term_id": "purpose.present",
@@ -130,7 +130,7 @@
       "relations": [{"kind": "related", "target": "purpose.share"}],
       "deprecated": true,
       "replaced_by": "purpose.share",
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://event.participation"}
     },
     {
       "term_id": "purpose.share",
@@ -142,7 +142,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://digital-work.coordinate"}
     },
     {
       "term_id": "purpose.discuss",
@@ -154,7 +154,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://contact.communication"}
     },
     {
       "term_id": "purpose.research",
@@ -166,7 +166,7 @@
         {"kind": "broader", "target": "purpose.net-positive-contribution"}
       ],
       "deprecated": false,
-      "mappings": {}
+      "mappings": {"purposeRef": "purpose://research"}
     },
     {
       "term_id": "goal.reduce-emissions",

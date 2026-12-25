@@ -513,6 +513,63 @@ private func setValueType(_ value: ValueType, at keypath: String, requester: Ide
     return true
 }
 
+/// Like `setValueType`, but keeps the cell's answer (`{status, current}` for
+/// a document change) and throws when the cell cannot be reached, so the
+/// document session keeps the change and retries.
+private func setValueTypeReturning(_ value: ValueType, at keypath: String, requester: Identity?) async throws -> ValueType? {
+    guard let requester, let (url, child) = resolveCellTarget(for: keypath) else { throw URLError(.userAuthenticationRequired) }
+    guard let target = try await CellResolver.sharedInstance.emitCellAtEndpoint(
+        endpointUrl: url, endpoint: url.absoluteString, requester: requester) as? Meddle else { throw URLError(.cannotFindHost) }
+    return try await target.set(keypath: child, value: value, requester: requester)
+}
+
+private func getValueTypeThrowing(at keypath: String, requester: Identity?) async throws -> ValueType? {
+    guard let requester, let (url, child) = resolveCellTarget(for: keypath) else { throw URLError(.userAuthenticationRequired) }
+    guard let target = try await CellResolver.sharedInstance.emitCellAtEndpoint(
+        endpointUrl: url, endpoint: url.absoluteString, requester: requester) as? Meddle else { throw URLError(.cannotFindHost) }
+    return try await target.get(keypath: child, requester: requester)
+}
+
+/// Hosts the native document editor for the `richDocument` visualization and
+/// the two legacy kinds (`documentHelp`, `documentChat`). The keypath is read
+/// as `document.current`, the action keypath written as `document.change`.
+private struct RichDocumentHostView: View {
+    let skeletonVisualization: SkeletonVisualization
+    @EnvironmentObject var viewModel: PortholeViewModel
+
+    static func handles(_ kind: String) -> Bool {
+        ["richdocument", "documenthelp", "documentchat"].contains(kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    private var kind: String { skeletonVisualization.kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    var body: some View {
+        #if os(iOS) || os(macOS)
+        let make = { @MainActor () -> RichDocumentEditorModel in
+            let viewModel = self.viewModel
+            let readKeypath = skeletonVisualization.keypath ?? "document.current"
+            let writeKeypath = skeletonVisualization.actionKeypath ?? "document.change"
+            let transport = RichDocumentClosureTransport(
+                current: { try await getValueTypeThrowing(at: readKeypath, requester: await viewModel.executionRequesterIdentity()) },
+                send: { try await setValueTypeReturning($0, at: writeKeypath, requester: await viewModel.executionRequesterIdentity()) })
+            let directory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory).appendingPathComponent("HAVEN/DocumentDrafts", isDirectory: true)
+            let session = RichDocumentSession(transport: transport, drafts: RichDocumentFileDraftStore(directory: directory))
+            let model = RichDocumentEditorModel(session: session)
+            model.start(flow: viewModel.$flowElements.compactMap(\.first).setFailureType(to: Error.self).eraseToAnyPublisher())
+            return model
+        }
+        switch kind {
+        case "documenthelp": RichDocumentConversationView(model: make(), help: true)
+        case "documentchat": RichDocumentConversationView(model: make(), help: false)
+        default: RichDocumentEditorView(model: make())
+        }
+        #else
+        Text("Dokumentet kan leses på web.").font(.callout)
+        #endif
+    }
+}
+
 #if canImport(UniformTypeIdentifiers)
 private func attachmentUTTypes(from identifiers: [String]?) -> [UTType] {
     let identifiers = (identifiers ?? []).filter { $0.isEmpty == false }
@@ -750,6 +807,7 @@ public struct SkeletonView: View {
     @Environment(\.skeletonNativeActionScope) private var actionScope
     @Environment(\.skeletonNativeDragContext) private var inheritedDrag
     @Environment(\.skeletonNativeElementID) private var elementPath
+    @Environment(\.skeletonAudioQueuePlayer) private var audioQueuePlayer
 
     private var dataContext: SkeletonRenderDataContext {
         if let explicitData { return explicitData }
@@ -766,10 +824,17 @@ public struct SkeletonView: View {
     }
     
     public var body: some View {
-        render(element)
+        let content = render(element)
             .environment(\.skeletonRenderData, dataContext)
             .environment(\.skeletonNativeDragContext, inheritedDrag ?? viewModel.skeletonDragContext)
             .applySkeletonKeyboardToolbar(enabled: showsKeyboardToolbar)
+        // H: the outermost SkeletonView owns the surface's queue player, so the
+        // AudioQueue element and queue buttons anywhere below share it.
+        if audioQueuePlayer == nil {
+            content.modifier(SkeletonAudioQueueSurfaceHost())
+        } else {
+            content
+        }
     }
 
     /// D: an element-wide link (`modifiers.linkURL`/`linkURLKeypath`) makes the
@@ -905,6 +970,13 @@ public struct SkeletonView: View {
                 userInfoValue: userInfoValue,
                 transform: buttonResolutionTransform
             )
+            if resolvedButton.startsAudioQueue {
+                // H: a queue button starts the surface's player and sends nothing.
+                return AnyView(
+                    SkeletonAudioQueueButtonView(button: resolvedButton, data: dataContext, player: audioQueuePlayer)
+                        .environmentObject(viewModel)
+                )
+            }
             return AnyView(
                 CellActionButtonView(skeletonButton: resolvedButton, userInfoValue: userInfoValue)
                     .environmentObject(viewModel)
@@ -975,6 +1047,16 @@ public struct SkeletonView: View {
                 SkeletonNativeToggle(toggle: tog, data: dataContext)
                     .applySkeletonModifiers(tog.modifiers, userInfoValue: userInfoValue)
             )
+        case .TimeInput(let input):
+            return AnyView(
+                SkeletonNativeTemporalInput(element: .time(input), data: dataContext)
+                    .applySkeletonModifiers(input.modifiers, userInfoValue: userInfoValue)
+            )
+        case .DateInput(let input):
+            return AnyView(
+                SkeletonNativeTemporalInput(element: .date(input), data: dataContext)
+                    .applySkeletonModifiers(input.modifiers, userInfoValue: userInfoValue)
+            )
         case .Picker(let picker):
             return AnyView(
                 CellPickerView(skeletonPicker: picker, userInfoValue: userInfoValue)
@@ -989,6 +1071,12 @@ public struct SkeletonView: View {
             )
         case .NavigationBar(let navigationBar):
             return renderNavigationBar(navigationBar)
+        case .Visualization(let visualization) where RichDocumentHostView.handles(visualization.kind):
+            return AnyView(
+                RichDocumentHostView(skeletonVisualization: visualization)
+                    .applySkeletonModifiers(visualization.modifiers, userInfoValue: userInfoValue)
+                    .environmentObject(viewModel)
+            )
         case .Visualization(let visualization):
             return AnyView(
                 CellVisualizationView(skeletonVisualization: visualization, userInfoValue: userInfoValue)
@@ -1000,10 +1088,14 @@ public struct SkeletonView: View {
                 CellAudioView(skeletonAudio: audio, userInfoValue: userInfoValue)
                     .applySkeletonModifiers(audio.modifiers, userInfoValue: userInfoValue)
             )
-        case .AudioQueue:
-            // H/I: the queue player is web-only for now. Native shows nothing
-            // rather than a player that cannot reach the surface's root data.
-            return AnyView(EmptyView())
+        case .AudioQueue(let queue):
+            // H/I: the surface's queue player bar. Modifiers go on the visible
+            // bar inside the view, so a hidden bar leaves no padding behind.
+            guard let audioQueuePlayer else { return AnyView(EmptyView()) }
+            return AnyView(
+                SkeletonAudioQueueBarView(spec: queue, data: dataContext, player: audioQueuePlayer)
+                    .environmentObject(viewModel)
+            )
         case .TextField(let tf):
             return AnyView(
                 CellTextFieldView(skeletonTextField: tf, userInfoValue: userInfoValue)
@@ -2583,6 +2675,10 @@ private struct CellVisualizationView: View {
                         visualizationKind: normalizedKind,
                         style: visualizationChartStyle(from: currentSpec),
                         points: points,
+                        axis: SkeletonChartAxis.resolve(
+                            spec: currentSpec,
+                            values: points.filter { !$0.suppressed }.map(\.value)
+                        ),
                         selection: selectionState,
                         activatePoint: actionHandler(for: "point")
                     )
@@ -2814,15 +2910,29 @@ private struct VisualizationChartView: View {
     let visualizationKind: String
     let style: String
     let points: [VisualizationChartPoint]
+    /// Resolved from spec.yMin / spec.yMax in CellBase. `.automatic` keeps the
+    /// pre-existing scaling below unchanged.
+    var axis: SkeletonChartAxis = SkeletonChartAxis.resolve(spec: nil, values: [])
     let selection: VisualizationSelectionState
     let activatePoint: ((ValueType, Int, String?, String?) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if style == "line" && points.count > 1 {
+            if axis.isFixed {
+                if style == "line" && points.count > 1 {
+                    VisualizationFixedAxisLineChart(axis: axis, points: points, selection: selection, activatePoint: activatePoint)
+                } else {
+                    VisualizationFixedAxisBarChart(axis: axis, points: points, selection: selection, activatePoint: activatePoint)
+                }
+            } else if style == "line" && points.count > 1 {
                 lineChart
             } else {
                 barChart
+            }
+            ForEach(Array(axis.diagnostics.enumerated()), id: \.offset) { _, diagnostic in
+                Text(diagnostic.message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }

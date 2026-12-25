@@ -757,13 +757,13 @@ final class SkeletonTests: XCTestCase {
 
     func testModifiersEncodeAndDecodePurposeRef() throws {
         var modifiers = SkeletonModifiers()
-        modifiers.purposeRef = "purpose://candidate.game-workshop.project.create"
+        modifiers.purposeRef = "purpose://game-workshop.project.create"
         let data = try JSONEncoder().encode(modifiers)
         let json = decodeJSONObject(data)
-        XCTAssertEqual(json["purposeRef"] as? String, "purpose://candidate.game-workshop.project.create")
+        XCTAssertEqual(json["purposeRef"] as? String, "purpose://game-workshop.project.create")
 
         let decoded = try JSONDecoder().decode(SkeletonModifiers.self, from: data)
-        XCTAssertEqual(decoded.purposeRef, "purpose://candidate.game-workshop.project.create")
+        XCTAssertEqual(decoded.purposeRef, "purpose://game-workshop.project.create")
 
         // A Button carrying the purpose round-trips through the element enum too.
         var button = SkeletonButton(keypath: "gameHelper.ask", label: "Lag spill")
@@ -774,7 +774,7 @@ final class SkeletonTests: XCTestCase {
         guard case .Button(let decodedButton) = decodedElement else {
             return XCTFail("expected Button, got \(decodedElement)")
         }
-        XCTAssertEqual(decodedButton.modifiers?.purposeRef, "purpose://candidate.game-workshop.project.create")
+        XCTAssertEqual(decodedButton.modifiers?.purposeRef, "purpose://game-workshop.project.create")
     }
 
     func testModifiersWithoutPurposeRefStayUnchanged() throws {
@@ -792,6 +792,31 @@ final class SkeletonTests: XCTestCase {
     func testModifiersRejectBlankOrForeignPurposeRef() {
         for invalid in ["{\"purposeRef\":\"\"}", "{\"purposeRef\":\"   \"}", "{\"purposeRef\":\"game-workshop.project.create\"}"] {
             XCTAssertThrowsError(try JSONDecoder().decode(SkeletonModifiers.self, from: Data(invalid.utf8)), invalid)
+        }
+    }
+
+    /// purposeRef: purpose://purpose-refs.read-and-required (A6). A prefix is not
+    /// enough: the ref must have the notation's form. Every case here starts with
+    /// `purpose://` and was accepted before.
+    func testModifiersRejectPurposeRefWithWrongForm() {
+        let tooLong = "purpose://" + String(repeating: "a", count: 119)
+        let cases = [
+            "purpose://Game-Workshop.create",
+            "purpose://game_workshop.create",
+            "purpose://game-workshop/create",
+            "purpose://game-workshop.",
+            "purpose://game--workshop",
+            "purpose://candidate.game-workshop.project.create",
+            "purpose://draft.game-workshop",
+            tooLong
+        ]
+        for ref in cases {
+            let json = "{\"purposeRef\":\"\(ref)\"}"
+            XCTAssertThrowsError(try JSONDecoder().decode(SkeletonModifiers.self, from: Data(json.utf8)), ref)
+        }
+        for ref in ["purpose://root", "purpose://prompt.unknown", "purpose://a." + String(repeating: "b", count: 116)] {
+            let json = "{\"purposeRef\":\"\(ref)\"}"
+            XCTAssertNoThrow(try JSONDecoder().decode(SkeletonModifiers.self, from: Data(json.utf8)), ref)
         }
     }
 

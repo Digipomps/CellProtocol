@@ -40,18 +40,27 @@ private actor SignedAgreementCommitGate {
 public class EntityAnchorCell: GeneralCell {
     static let storageFilename = "keypathstorage.json"
     static let authorityJournalFilename = "entity-authority-journal.json"
-    private var storage: Entity
+    /// Every read and write of the entity goes through one lock. Genesis, batch persist and
+    /// keypath writes run under different gates and used to touch the dictionary at the same
+    /// time (ThreadSanitizer 2026-12-04); on Linux that corrupted the heap.
+    private let storageBox: LockedEntityStorage
+    private var storage: Entity {
+        get { storageBox.read() }
+        set { storageBox.write(newValue) }
+    }
     private let signedAgreementCommitGate = SignedAgreementCommitGate()
     private let flowPlacementGate = SignedAgreementCommitGate()
     private var authorityJournal = EntityAuthorityJournalDocument()
     private var persistenceFailureReason: String?
     private var legacySideFiles = Set<String>()
     private let authorityCommitGate = EntityAuthorityCommitGate()
+    /// Serialises genesis: parallel first writes must not both seal or mutate storage at once.
+    private let genesisGate = EntityAuthorityCommitGate()
    
     // Should  support set/get keypath and persistance of json
     
     required init(owner: Identity) async {
-        self.storage = Entity() // hmmm...
+        self.storageBox = LockedEntityStorage(Entity())
         await super.init(owner: owner)
         await initialLoading()
         
@@ -69,6 +78,9 @@ public class EntityAnchorCell: GeneralCell {
     
     private func setupPermissions(owner: Identity) async  {
         self.agreementTemplate.ensureGrant("rw--", for: "person")
+        for root in EntityTemplateRoots.openedRoots {
+            self.agreementTemplate.ensureGrant("rw--", for: root)
+        }
         self.agreementTemplate.ensureGrant("rw--", for: "purposes") // I think this is the one that should hold realations and Interests too?
         self.agreementTemplate.ensureGrant("rw--", for: "relations")
         self.agreementTemplate.ensureGrant("rw--", for: "proofs")
@@ -79,7 +91,9 @@ public class EntityAnchorCell: GeneralCell {
         self.agreementTemplate.ensureGrant("r--s", for: "dataInventory")
         self.agreementTemplate.ensureGrant("rw--", for: "chronicle")
         self.agreementTemplate.ensureGrant("r---", for: "trace")
-        self.agreementTemplate.ensureGrant("rw--", for: "identityLinks")
+        // identityLinks is deliberately not in the template: a record there makes
+        // another key act as the entity. Only the owner and whole same-entity
+        // links reach it (EntityAnchorLinkGuard).
         self.agreementTemplate.ensureGrant("r---", for: "entityAuthority")
         self.agreementTemplate.ensureGrant("r---", for: "entityContactSchema")
         self.agreementTemplate.ensureGrant("r---", for: "entityRelationSchema")
@@ -88,6 +102,34 @@ public class EntityAnchorCell: GeneralCell {
         
     }
     
+    /// Opens the roots declared by entity templates (EntityTemplateRoots). Unlike the
+    /// `person` intercept, a refused write throws instead of answering nil.
+    private func registerTemplateRootIntercepts(owner: Identity) async {
+        for root in EntityTemplateRoots.openedRoots {
+            await addInterceptForGet(requester: owner, key: root, getValueIntercept: { [weak self] keypath, requester in
+                guard let self else { throw KeypathStorageErrors.denied }
+                guard await self.validateAccess("r---", at: root, for: requester) else {
+                    throw KeypathStorageErrors.denied
+                }
+                return try self.storage.get(keypath: keypath)
+            })
+            await addInterceptForSet(requester: owner, key: root, setValueIntercept: { [weak self] keypath, value, requester in
+                guard let self else { throw KeypathStorageErrors.denied }
+                guard await self.validateAccess("-w--", at: root, for: requester) else {
+                    throw KeypathStorageErrors.denied
+                }
+                try await self.storage.set(keypath: keypath, setValue: value)
+                try await self.saveKeypathStorage(entity: self.storage)
+                let payloadObject: Object = ["keypath": .string(keypath), "data": value]
+                var flowElement = FlowElement(title: "PDS update", content: .object(payloadObject), properties: FlowElement.Properties(type: .content, contentType: .object))
+                flowElement.origin = self.uuid
+                flowElement.topic = "entity"
+                self.pushFlowElement(flowElement, requester: requester)
+                return nil
+            })
+        }
+    }
+
     private func setupKeys(owner: Identity) async  {
         await registerContracts(requester: owner)
         
@@ -95,6 +137,8 @@ public class EntityAnchorCell: GeneralCell {
 //                print("Incoming flowElement to Keypath storage (PDS)")
             return nil
         })
+
+    await registerTemplateRootIntercepts(owner: owner)
 
     await addInterceptForGet(requester: owner, key: "person", getValueIntercept: {
         keypath, requester in
@@ -476,6 +520,10 @@ public class EntityAnchorCell: GeneralCell {
 
         await registerExploreContract(requester: requester, key: "person", method: .set, input: storedValue, returns: .null, permissions: ["-w--"], required: false, description: .string("Stores owner entity person data."))
         await registerExploreContract(requester: requester, key: "person", method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads owner entity person data."))
+        for root in EntityTemplateRoots.openedRoots {
+            await registerExploreContract(requester: requester, key: root, method: .set, input: storedValue, returns: .null, permissions: ["-w--"], required: false, description: .string("Stores owner entity data under a root opened by an entity template (EntityTemplateRoots)."))
+            await registerExploreContract(requester: requester, key: root, method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads owner entity data under a root opened by an entity template (EntityTemplateRoots)."))
+        }
         await registerExploreContract(requester: requester, key: "proofs", method: .set, input: storedValue, returns: .null, permissions: ["-w--"], required: false, description: .string("Stores proof data under the configured Agreement policy."))
         await registerExploreContract(requester: requester, key: "proofs", method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads proof data under the configured Agreement policy."))
         await registerExploreContract(requester: requester, key: "relations", method: .set, input: storedValue, returns: .null, permissions: ["-w--"], required: false, description: .string("Stores owner entity relation data."))
@@ -513,6 +561,8 @@ public class EntityAnchorCell: GeneralCell {
         await registerExploreContract(requester: requester, key: FlowPlacementLedger.sourcesRemove, method: .set, input: ExploreContract.objectSchema(properties: ["sourceID": ExploreContract.schema(type: "string")], requiredKeys: ["sourceID"]), returns: flowPlacementResult, permissions: ["-w--"], required: false, flowEffects: [flowPlacementEffect], description: .string("Removes a Flow source."))
         await registerExploreContract(requester: requester, key: FlowPlacementLedger.venuesReport, method: .set, input: ExploreContract.schema(type: "object", description: "A FlowVenue; expires within 24 hours unless reported again."), returns: flowPlacementResult, permissions: ["-w--"], required: false, flowEffects: [flowPlacementEffect], description: .string("A runtime of the entity reports itself as a place to consume Flow."))
         await registerExploreContract(requester: requester, key: FlowPlacementLedger.venuesWithdraw, method: .set, input: ExploreContract.objectSchema(properties: ["venueID": ExploreContract.schema(type: "string")], requiredKeys: ["venueID"]), returns: flowPlacementResult, permissions: ["-w--"], required: false, flowEffects: [flowPlacementEffect], description: .string("A runtime withdraws itself as a place to consume Flow."))
+        await registerExploreContract(requester: requester, key: FlowPlacementLedger.subscriptionsAdd, method: .set, input: ExploreContract.objectSchema(properties: ["sourceID": ExploreContract.schema(type: "string"), "venueID": ExploreContract.schema(type: "string"), "purposes": ExploreContract.schema(type: "list")], requiredKeys: ["sourceID", "venueID", "purposes"]), returns: flowPlacementResult, permissions: ["-w--"], required: false, flowEffects: [flowPlacementEffect], description: .string("Sets up that one more of the entity's runtimes follows a source, beside the default placement. Grants no access."))
+        await registerExploreContract(requester: requester, key: FlowPlacementLedger.subscriptionsRemove, method: .set, input: ExploreContract.objectSchema(properties: ["sourceID": ExploreContract.schema(type: "string"), "venueID": ExploreContract.schema(type: "string")], requiredKeys: ["sourceID", "venueID"]), returns: flowPlacementResult, permissions: ["-w--"], required: false, flowEffects: [flowPlacementEffect], description: .string("Stops a runtime from following a source."))
     }
 
     private static func storedValueSchema() -> ValueType {
@@ -725,11 +775,7 @@ public class EntityAnchorCell: GeneralCell {
     required init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let tempStorage = try container.decodeIfPresent(Entity.self, forKey: .storage)
-        if let tmpStorage = tempStorage {
-            self.storage = tmpStorage
-        } else {
-            self.storage = Entity()
-        }
+        self.storageBox = LockedEntityStorage(tempStorage ?? Entity())
         try super.init(from: decoder)
         
     }
@@ -846,6 +892,7 @@ public class EntityAnchorCell: GeneralCell {
         // Check if it is a change
         try EntityValidatedContactRecordV1.rejectDirectMutation(to: keypath)
         try EntityRelationRecordV1.rejectDirectMutation(to: keypath, value: value)
+        try EntityAnchorLinkGuard.rejectEntityDataMutation(to: keypath)
 
         // write to storage
         var updated = self.storage
@@ -870,7 +917,11 @@ public class EntityAnchorCell: GeneralCell {
         // saveKeypathStorage, which takes the gate itself. Only a proven owner
         // seals; anyone else falls through to the ownership guard below.
         if loadGenesisSeal() == nil, await requesterProvesOwnership(requester) {
-            _ = try await performGenesis(requester: requester, trigger: .firstPersist, ownershipAlreadyProven: true)
+            do {
+                _ = try await performGenesis(requester: requester, trigger: .firstPersist, ownershipAlreadyProven: true)
+            } catch EntityGenesisError.alreadySealed {
+                // A parallel first write sealed it while this one waited. Sealed is what was needed.
+            }
         }
         await authorityCommitGate.acquire()
         do {
@@ -889,6 +940,8 @@ public class EntityAnchorCell: GeneralCell {
                 from: try? await storage.get(keypath: EntityRelationRecordV1.interactionPolicyKeypath)
             )
             try EntityRelationRecordV1.validatePersistenceEnvelope(envelope, interactionPolicy: relationPolicy)
+            // A batch carries entity data. Links have their own ceremony.
+            try EntityAnchorLinkGuard.rejectEntityDataMutations(to: envelope.mutations.map(\.keypath))
             var relationEvents: [String: ValueType] = [:]
             for mutation in envelope.mutations where EntityRelationRecordV1.isRelationChronicleKeypath(mutation.keypath) {
                 let stored: ValueType?
@@ -1020,6 +1073,13 @@ public class EntityAnchorCell: GeneralCell {
                    keypath == EntityGenesisService.recordKeypath(linkID: seal.linkID) {
                     throw EntityGenesisError.genesisKeypathIsImmutable(keypath)
                 }
+                let provesOwnership = await requesterProvesOwnership(requester)
+                let freshAuthenticationRequired = await IdentityLinkRuntimePolicy.shared.requireFreshAuthEvidence
+                try EntityAnchorLinkGuard.rejectRawLinkWrite(
+                    to: keypath,
+                    requesterProvesOwnership: provesOwnership,
+                    freshAuthenticationRequired: freshAuthenticationRequired
+                )
                 try storage.set(keypath: keypath, setValue: value)
                 try await saveKeypathStorage(entity: storage)
                 await restoreIdentityLinkRegistry()
@@ -1037,6 +1097,8 @@ public class EntityAnchorCell: GeneralCell {
 
     private func approveIdentityEnrollment(value: ValueType, requester: Identity) async throws -> ValueType {
         let envelope = try decodeValue(value, as: IdentityLinkApprovalEnvelope.self)
+        try await EntityAnchorLinkGuard.requireApprover(
+            requester, owner: storedOwnerIdentity, identityDomain: identityDomain)
         let package = try await IdentityLinkProtocolService.approveEnrollment(
             envelope,
             issuerIdentity: requester
@@ -1056,7 +1118,13 @@ public class EntityAnchorCell: GeneralCell {
 
     private func completeIdentityEnrollment(value: ValueType, requester: Identity) async throws -> ValueType {
         var envelope = try decodeValue(value, as: IdentityLinkCompletionEnvelope.self)
+        // The approval and the credential are signed by `issuerIdentity`. Unless
+        // that key already is this entity, anyone could approve their own link.
         let policyRequiresEvidence = await IdentityLinkRuntimePolicy.shared.requireFreshAuthEvidence
+        let provesOwnership = await requesterProvesOwnership(requester)
+        try await EntityAnchorLinkGuard.requireIssuer(
+            envelope.issuerIdentity, owner: storedOwnerIdentity, identityDomain: identityDomain,
+            requesterProvesOwnership: provesOwnership, freshAuthenticationRequired: policyRequiresEvidence)
         let policyVerifier = await IdentityLinkRuntimePolicy.shared.freshAuthVerifier
         if policyRequiresEvidence {
             envelope.requireFreshAuthEvidence = true
@@ -1174,6 +1242,26 @@ public class EntityAnchorCell: GeneralCell {
     /// Must be called OUTSIDE `authorityCommitGate`: it writes through
     /// `saveKeypathStorage`, which takes that gate itself.
     private func performGenesis(
+        requester: Identity,
+        trigger: EntityGenesisTrigger,
+        ownershipAlreadyProven: Bool
+    ) async throws -> EntityGenesisResult {
+        // Check-then-seal and the storage writes run one at a time. Without this,
+        // parallel first writes raced on `storage` (ThreadSanitizer, 2026-12-04) and
+        // could corrupt the heap; on Linux that crashed in flow delivery.
+        await genesisGate.acquire()
+        do {
+            let result = try await performGenesisExclusive(
+                requester: requester, trigger: trigger, ownershipAlreadyProven: ownershipAlreadyProven)
+            await genesisGate.release()
+            return result
+        } catch {
+            await genesisGate.release()
+            throw error
+        }
+    }
+
+    private func performGenesisExclusive(
         requester: Identity,
         trigger: EntityGenesisTrigger,
         ownershipAlreadyProven: Bool
@@ -1372,4 +1460,14 @@ private actor EntityAuthorityCommitGate {
             waiters.removeFirst().resume()
         }
     }
+}
+
+private final class LockedEntityStorage: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Entity
+
+    init(_ value: Entity) { self.value = value }
+
+    func read() -> Entity { lock.withLock { value } }
+    func write(_ newValue: Entity) { lock.withLock { value = newValue } }
 }

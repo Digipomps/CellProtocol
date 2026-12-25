@@ -208,7 +208,7 @@ final class SerializationTests: XCTestCase {
             purpose: "Domenespesifikk RAG-utforskning",
             purposeDescription: "Case-aware RAG for sporsmal, sitater, corpus-utforskning og dokumentlenker.",
             interests: ["rag", "documentation", "prompts"],
-            purposeRefs: ["purpose.research"],
+            purposeRefs: ["purpose://research"],
             interestRefs: ["interest.ai", "interest.documentation"],
             menuSlots: ["upperLeft", "upperMid"],
             localizedText: [
@@ -227,7 +227,7 @@ final class SerializationTests: XCTestCase {
         XCTAssertEqual(decoded.discovery?.sourceCellName, "RAGGatewayCell")
         XCTAssertEqual(decoded.discovery?.purpose, "Domenespesifikk RAG-utforskning")
         XCTAssertEqual(decoded.discovery?.interests, ["rag", "documentation", "prompts"])
-        XCTAssertEqual(decoded.discovery?.purposeRefs, ["purpose.research"])
+        XCTAssertEqual(decoded.discovery?.purposeRefs, ["purpose://research"])
         XCTAssertEqual(decoded.discovery?.interestRefs, ["interest.ai", "interest.documentation"])
         XCTAssertEqual(decoded.discovery?.menuSlots, ["upperLeft", "upperMid"])
         XCTAssertEqual(decoded.discovery?.localizedText["en-US"]?.purpose, "Domain-specific RAG exploration")

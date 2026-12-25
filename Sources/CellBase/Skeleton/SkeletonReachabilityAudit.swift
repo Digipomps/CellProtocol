@@ -406,6 +406,8 @@ public enum SkeletonReachabilityAudit {
         case .TextArea(let value): actions += valid([value.targetKeypath, value.submitActionKeypath])
         case .Toggle(let value): actions += valid([value.keypath])
         case .Picker(let value): actions += valid([value.selectionActionKeypath])
+        case .TimeInput(let value): actions += valid([value.confirmTargetKeypath])
+        case .DateInput(let value): actions += valid([value.confirmTargetKeypath])
         case .FileUpload(let value): actions += valid([value.actionKeypath])
         case .Visualization(let value): actions += valid([value.actionKeypath])
         case .AudioQueue(let value): actions += valid([value.endedActionKeypath])
@@ -443,6 +445,8 @@ public enum SkeletonReachabilityAudit {
         case .Grid: return "Grid"
         case .Toggle: return "Toggle"
         case .Picker: return "Picker"
+        case .TimeInput: return "TimeInput"
+        case .DateInput: return "DateInput"
         case .Visualization: return "Visualization"
         case .Audio: return "Audio"
         case .AudioQueue: return "AudioQueue"
@@ -451,7 +455,8 @@ public enum SkeletonReachabilityAudit {
         }
     }
 
-    private static func modifiers(of element: SkeletonElement) -> SkeletonModifiers? {
+    /// Shared with SkeletonEditing (purpose per element without a JSON round trip).
+    static func modifiers(of element: SkeletonElement) -> SkeletonModifiers? {
         switch element {
         case .List(let value): return value.modifiers
         case .Tree(let value): return value.modifiers
@@ -477,6 +482,8 @@ public enum SkeletonReachabilityAudit {
         case .Grid(let value): return value.modifiers
         case .Toggle(let value): return value.modifiers
         case .Picker(let value): return value.modifiers
+        case .TimeInput(let value): return value.modifiers
+        case .DateInput(let value): return value.modifiers
         case .Visualization(let value): return value.modifiers
         case .Audio(let value): return value.modifiers
         case .AudioQueue(let value): return value.modifiers

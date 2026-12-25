@@ -47,6 +47,9 @@ public struct ConfigurationCatalogEntryContract: Codable {
     public var categoryPath: [String]
     public var tags: [String]
     public var purposeRefs: [String]
+    /// Refs read from data that do not have the form `PurposeRefNotation` requires.
+    /// Kept out of `purposeRefs` and never encoded; see `CellConfigurationDiscovery`.
+    public var invalidPurposeRefs: [String] = []
     public var interestRefs: [String]
     public var supportedInsertionModes: [ConfigurationCatalogInsertionMode]
     public var supportedTargetKinds: [String]
@@ -113,6 +116,47 @@ public struct ConfigurationCatalogEntryContract: Codable {
         self.goal = goal
         self.configuration = configuration
         self.updatedAtEpochMs = updatedAtEpochMs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, sourceCellEndpoint, sourceCellName, purpose, purposeDescription, interests, menuSlots
+        case displayName, summary, categoryPath, tags, purposeRefs, interestRefs, supportedInsertionModes
+        case supportedTargetKinds, ioSignature, authRequired, policyHints, flowDriven, editable
+        case recommendedContexts, localizedDisplay, goal, configuration, updatedAtEpochMs
+    }
+
+    /// Same keys and the same strictness as the synthesized decoder, except that
+    /// `purposeRefs` is split: the legacy candidate form is rewritten and refs
+    /// without a valid form go to `invalidPurposeRefs`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        sourceCellEndpoint = try c.decode(String.self, forKey: .sourceCellEndpoint)
+        sourceCellName = try c.decode(String.self, forKey: .sourceCellName)
+        purpose = try c.decode(String.self, forKey: .purpose)
+        purposeDescription = try c.decodeIfPresent(String.self, forKey: .purposeDescription)
+        interests = try c.decode([String].self, forKey: .interests)
+        menuSlots = try c.decode([String].self, forKey: .menuSlots)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        categoryPath = try c.decode([String].self, forKey: .categoryPath)
+        tags = try c.decode([String].self, forKey: .tags)
+        let partitioned = PurposeRefNotation.partition(try c.decode([String].self, forKey: .purposeRefs))
+        purposeRefs = partitioned.valid
+        invalidPurposeRefs = partitioned.invalid
+        interestRefs = try c.decode([String].self, forKey: .interestRefs)
+        supportedInsertionModes = try c.decode([ConfigurationCatalogInsertionMode].self, forKey: .supportedInsertionModes)
+        supportedTargetKinds = try c.decode([String].self, forKey: .supportedTargetKinds)
+        ioSignature = try c.decodeIfPresent(ConfigurationCatalogIOSignature.self, forKey: .ioSignature)
+        authRequired = try c.decode(Bool.self, forKey: .authRequired)
+        policyHints = try c.decode([String].self, forKey: .policyHints)
+        flowDriven = try c.decode(Bool.self, forKey: .flowDriven)
+        editable = try c.decode(Bool.self, forKey: .editable)
+        recommendedContexts = try c.decode([String].self, forKey: .recommendedContexts)
+        localizedDisplay = try c.decodeIfPresent(ConfigurationCatalogLocalizedDisplay.self, forKey: .localizedDisplay)
+        goal = try c.decodeIfPresent(CellConfiguration.self, forKey: .goal)
+        configuration = try c.decodeIfPresent(CellConfiguration.self, forKey: .configuration)
+        updatedAtEpochMs = try c.decodeIfPresent(Double.self, forKey: .updatedAtEpochMs)
     }
 
     private static func uniqueSorted(_ values: [String]) -> [String] {

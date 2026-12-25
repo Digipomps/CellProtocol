@@ -9,7 +9,7 @@ extension PerspectiveCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Perspective Cell",
             summary: "Maintains active purposes, purpose matching, and purpose-linked helper/goal structures for the local entity.",
-            purposeRefs: ["purpose.perspective-management"],
+            purposeRefs: ["purpose://perspective-management"],
             dependencyRefs: [],
             requiredCredentialClasses: [],
             capabilityHints: [
@@ -30,7 +30,7 @@ extension RelationalLearningCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Relational Learning Cell",
             summary: "Learns weighted relationships between purposes, interests, entities, and context blocks from explicit lifecycle signals.",
-            purposeRefs: ["purpose.relational-learning"],
+            purposeRefs: ["purpose://relational-learning"],
             dependencyRefs: ["Perspective"],
             requiredCredentialClasses: [],
             capabilityHints: [
@@ -54,7 +54,7 @@ extension AppleIntelligenceCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Apple Intelligence Cell",
             summary: "Orchestrates local assistant prompting, configuration discovery, and purpose-aware ranking over available cells.",
-            purposeRefs: ["purpose.assistant-orchestration"],
+            purposeRefs: ["purpose://assistant-orchestration"],
             dependencyRefs: ["Perspective", "RelationalLearning"],
             requiredCredentialClasses: [],
             capabilityHints: [
@@ -75,7 +75,7 @@ extension EntityScannerCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Entity Scanner Cell",
             summary: "Discovers nearby entities, exchanges contact payloads, and exports encounter summaries for human review.",
-            purposeRefs: ["purpose.entity-contact-discovery"],
+            purposeRefs: ["purpose://entity-contact-discovery"],
             dependencyRefs: [],
             requiredCredentialClasses: [],
             capabilityHints: [

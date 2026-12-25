@@ -175,6 +175,30 @@ Denne inndelingen er bare dokumentasjonsmessig, men den gjør det tydeligere hva
 som bør kunne brukes til henholdsvis discovery, ranking, rendering og
 instansiering.
 
+### Formen på `purposeRefs`
+
+Fra PDD `purposeref-paakrevd` (2026-12-04) er `purposeRefs` bare formålsreferanser
+med formen fra formålsnotasjonen (`CellProtocolDocuments/Book/haven_purpose_notation_v1.json`).
+`PurposeRefNotation.checkSyntax` i CellBase sjekker formen:
+
+- `purpose://` fulgt av segmenter med små bokstaver, sifre og enkle bindestreker,
+  skilt med `.`, og høyst 128 Unicode-skalarer (`ref.maxLengthUnit` i regelfila)
+- første segment er ikke et statusord (`candidate`, `draft` og så videre).
+  Unntakene er `purpose://root` og `purpose://prompt.unknown`.
+
+Når `CellConfigurationDiscovery` og `ConfigurationCatalogEntryContract` dekodes,
+brukes `PurposeRefNotation.partition`. Den trimmer som `normalize` (mellomrom og
+avsluttende `.,;:)`) og skriver den gamle formen `purpose://candidate.<x>` om til `purpose://<x>`. Andre
+verdier uten gyldig form, som fritekst eller korte term-id-er, flyttes til
+`invalidPurposeRefs`. Det feltet kodes aldri, men en katalog kan telle og
+rapportere verdiene i det. Dekoding feiler ikke på gamle konfigurasjoner.
+
+`partition` og `normalizeLegacy` bruker ikke registeret (Book 23). Om en ref finnes,
+avgjør `PurposeRefNotation(nodes:commonsMap:).normalize` når verten har lest registeret. Det er
+host-ansvar: verten må kunne lese registeret fra disk og avvise det ukjente.
+Fritekst i `purpose` er aldri en ref. Der matching trenger en ref og ingen finnes,
+brukes `purpose://prompt.unknown`.
+
 ### Hva som ikke standardiseres ennå
 
 Dette dokumentet gjør ikke `ConfigurationCatalogCell` i `Binding` eller

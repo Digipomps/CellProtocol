@@ -259,7 +259,7 @@ final class RealCellContractTests: XCTestCase {
         XCTAssertEqual(manifest.cellType, "CommonsTaxonomyCell")
         XCTAssertEqual(manifest.cellUUID, cell.uuid)
         XCTAssertEqual(manifest.identityDomain, "private")
-        XCTAssertEqual(manifest.intent.purposeRefs, ["purpose.commons-taxonomy-governance"])
+        XCTAssertEqual(manifest.intent.purposeRefs, ["purpose://commons-taxonomy-governance"])
         XCTAssertTrue(manifest.intent.capabilityHints.contains("taxonomy.resolve.term"))
         XCTAssertTrue(manifest.intent.capabilityHints.contains("taxonomy.validate.purposeTree"))
 
@@ -268,7 +268,7 @@ final class RealCellContractTests: XCTestCase {
         XCTAssertEqual(operation.permissions, ["-w--"])
         XCTAssertEqual(operation.inputType, "oneOf")
         XCTAssertEqual(operation.returnType, "oneOf")
-        XCTAssertTrue(manifest.markdown.contains("Declared purposes: `purpose.commons-taxonomy-governance`"))
+        XCTAssertTrue(manifest.markdown.contains("Declared purposes: `purpose://commons-taxonomy-governance`"))
         XCTAssertTrue(manifest.markdown.contains("## `taxonomy.validate.purposeTree`"))
 
         let advertised = try await cell.advertise(for: owner)
@@ -278,7 +278,7 @@ final class RealCellContractTests: XCTestCase {
 
         let encoded = try JSONEncoder().encode(advertised)
         let decoded = try JSONDecoder().decode(AnyCell.self, from: encoded)
-        XCTAssertEqual(decoded.exploreManifest?.intent.purposeRefs, ["purpose.commons-taxonomy-governance"])
+        XCTAssertEqual(decoded.exploreManifest?.intent.purposeRefs, ["purpose://commons-taxonomy-governance"])
     }
 
     func testEntityAtlasInspectorContractsAdvertiseCoverageAndExportKeys() async throws {
@@ -307,7 +307,7 @@ final class RealCellContractTests: XCTestCase {
         try await CellContractHarness.assertSetDenied(
             on: cell,
             key: "atlas.query.coverage",
-            input: .string("purpose.local-graph-index"),
+            input: .string("purpose://local-graph-index"),
             requester: outsider
         )
         try await CellContractHarness.assertSetReportsError(

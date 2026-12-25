@@ -229,6 +229,29 @@ final class TaxonomyResolverTests: XCTestCase {
         XCTAssertEqual(goal?.term.mappings["pilot_domain"], "institutional-accountability")
     }
 
+    /// Every commons purpose term points to one node in the Book 23 purpose
+    /// registry (CellProtocolDocuments/Book/haven_purpose_knowledge_base_v0.json),
+    /// so commons and Book 23 share one root: purpose.human-equal-worth -> purpose://root.
+    /// Existence of the target node is checked in CellProtocolDocuments by
+    /// Tools/PurposeKnowledge/check_commons_mapping.mjs.
+    func testEveryCommonsPurposeTermMapsToBook23PurposeRef() throws {
+        let registry = try TaxonomyRegistry.load(from: CommonsPaths.taxonomiesURL(root: commonsRoot))
+        let pattern = try NSRegularExpression(pattern: "^purpose://[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)*$")
+        var checked = 0
+        for package in registry.packages.values {
+            for term in package.terms where term.kind == .purpose {
+                let ref = try XCTUnwrap(term.mappings["purposeRef"], "\(term.termId) mangler mappings.purposeRef")
+                let range = NSRange(ref.startIndex..<ref.endIndex, in: ref)
+                XCTAssertNotNil(pattern.firstMatch(in: ref, range: range), "\(term.termId): ugyldig purposeRef \(ref)")
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 0)
+
+        let root = try XCTUnwrap(registry.lookupTerm(termID: "purpose.human-equal-worth", namespace: "haven.core"))
+        XCTAssertEqual(root.term.mappings["purposeRef"], "purpose://root")
+    }
+
     func testPurposeTreeValidationForCoreNamespacePasses() throws {
         let resolver = try makeResolver()
         let result = try resolver.validatePurposeTree(namespace: "haven.core")

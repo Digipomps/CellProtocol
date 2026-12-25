@@ -8,7 +8,7 @@ extension VaultCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Vault Cell",
             summary: "Stores typed and human-readable local notes plus explicit links between them.",
-            purposeRefs: ["purpose.local-document-storage"],
+            purposeRefs: ["purpose://local-document-storage"],
             dependencyRefs: [],
             requiredCredentialClasses: [],
             capabilityHints: [
@@ -30,7 +30,7 @@ extension GraphIndexCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Graph Index Cell",
             summary: "Builds a deterministic local graph index over note documents and their explicit links.",
-            purposeRefs: ["purpose.local-graph-index"],
+            purposeRefs: ["purpose://local-graph-index"],
             dependencyRefs: ["Vault"],
             requiredCredentialClasses: [],
             capabilityHints: [
@@ -49,7 +49,7 @@ extension CommonsResolverCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Commons Resolver Cell",
             summary: "Resolves registered HAVEN Commons keypaths and validates keypath routing against the local commons registry.",
-            purposeRefs: ["purpose.commons-keypath-resolution"],
+            purposeRefs: ["purpose://commons-keypath-resolution"],
             dependencyRefs: [],
             requiredCredentialClasses: [],
             capabilityHints: [
@@ -68,7 +68,7 @@ extension CommonsTaxonomyCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Commons Taxonomy Cell",
             summary: "Resolves taxonomy terms, guidance, and purpose-tree governance for the local commons registry.",
-            purposeRefs: ["purpose.commons-taxonomy-governance"],
+            purposeRefs: ["purpose://commons-taxonomy-governance"],
             dependencyRefs: [],
             requiredCredentialClasses: [],
             capabilityHints: [
@@ -87,7 +87,7 @@ extension EntityAtlasInspectorCell: EntityAtlasDescribing {
         EntityAtlasCellDescriptor(
             title: "Entity Atlas Inspector",
             summary: "Builds a queryable, redacted projection of owned, attached, and scaffold-available cells.",
-            purposeRefs: ["purpose.net-positive-contribution"],
+            purposeRefs: ["purpose://net-positive-contribution"],
             dependencyRefs: ["Vault"],
             requiredCredentialClasses: [],
             capabilityHints: [
