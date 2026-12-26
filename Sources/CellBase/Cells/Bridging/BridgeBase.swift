@@ -1051,6 +1051,44 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
     }
     
     
+    /// Same contract as a local `GeneralCell`: the remote cell verifies the
+    /// owner signature, binding and template, and proves the subject's key
+    /// through this bridge's signing channel before installing it.
+    public func acceptExternallySignedAgreement(_ contract: Contract, for identity: Identity) async throws -> AgreementState {
+        let reply = try await externallySignedRequest(.contract, payload: try JSONEncoder().encode(contract), identity: identity)
+        guard case let .contractState(state) = reply else { throw ValueTypeError.unexpectedValueType }
+        return state
+    }
+
+    public func acceptExternallySignedRevocation(_ revocation: ContractRevocation, requester: Identity) async throws -> Bool {
+        let reply = try await externallySignedRequest(.revocation, payload: try JSONEncoder().encode(revocation), identity: requester)
+        guard case let .bool(accepted) = reply else { throw ValueTypeError.unexpectedValueType }
+        return accepted
+    }
+
+    /// The signed document travels as its JSON text in `&string`: every
+    /// runtime decodes that losslessly in both wire codecs, which `data` is not.
+    private func externallySignedRequest(_ command: Command, payload: Data, identity: Identity) async throws -> ValueType {
+        guard let json = String(data: payload, encoding: .utf8) else { throw ValueTypeError.unexpectedValueType }
+        let commandID = auditor.getNewCommandId()
+        var registered = false
+        let result = SynchronizedFuture<ValueType> { promise in
+            self.withCallbackStateLock {
+                guard self.canStoreCallback(bytes: 0) else { return }
+                self.valuePromises[commandID] = promise
+                registered = true
+            }
+        }
+        guard registered else { throw BridgeError.transportUnavailable }
+        defer {
+            _ = takeValuePromise(for: commandID)
+            auditor.removeBridgeCommand(for: commandID)
+            identityProofAuthorization.complete(commandID)
+        }
+        try await sendCommandChecked(command: command, identity: identity, payload: .string(json), commandId: commandID)
+        return try await result.getOneWithTimeout(rpcReplyTimeoutSeconds)
+    }
+
     public func advertise(for requester: Identity) async throws -> AnyCell {
         _ = requester
         let description = withDescriptionStateLock { descriptionState }
@@ -1643,6 +1681,35 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         try session.checkOutbound(identity: identity, requiresIdentity: true)
     }
 
+    /// Consumes an owner-signed Contract or revocation exactly as a local call
+    /// on the resolved cell would. Every outcome is answered, so a peer never
+    /// waits for a timeout; a refusal carries no reason beyond the result.
+    private func processExternallySignedCommand(_ command: BridgeCommand, using transport: BridgeTransportProtocol?) async {
+        let isContract = command.command == .contract
+        var reply: ValueType = isContract ? .contractState(.rejected) : .bool(false)
+        if let identity = command.identity, case let .string(json) = command.payload {
+            let bytes = Data(json.utf8)
+            do {
+                let publisher = try await resolvedEmitCell(for: identity)
+                if isContract {
+                    let contract = try JSONDecoder().decode(Contract.self, from: bytes)
+                    reply = .contractState(try await publisher.acceptExternallySignedAgreement(contract, for: identity))
+                } else {
+                    let revocation = try JSONDecoder().decode(ContractRevocation.self, from: bytes)
+                    reply = .bool(try await publisher.acceptExternallySignedRevocation(revocation, requester: identity))
+                }
+            } catch {
+                bridgeLog("Consume command \(command.command.rawValue) rejected code=operation_failed \(command.diagnosticMetadata)")
+            }
+        } else {
+            bridgeLog("Bridge payload rejected code=expected_signed_data \(command.diagnosticMetadata)")
+        }
+        let response = BridgeCommand(cmd: Command.response.rawValue, payload: reply, cid: command.cid)
+        guard let bytes = try? JSONEncoder().encode(response), let transport else { return }
+        do { try await transport.sendData(bytes) }
+        catch { bridgeLog("Sending response failed with error: code=operation_failed") }
+    }
+
     //Consume command is processing commands relayed over the websocket
     public func consumeCommand(command: BridgeCommand) async throws {
         var command = command
@@ -1731,6 +1798,9 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
                 } else {
                     bridgeLog("No publisher in add contract")
                 }
+            case .contract, .revocation:
+                await processExternallySignedCommand(command, using: transport)
+
             case .emitter:
                 bridgeLog("BridgeBase consume command emitter")
                 
@@ -2354,7 +2424,7 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
                     reply.promise(.failure(ValueTypeError.unexpectedValueType))
                 }
 
-            case .get:
+            case .get, .contract, .revocation:
                 if let sentPayload = command.payload {
                     takeValuePromise(for: command.cid)?(.success(sentPayload))
                 }

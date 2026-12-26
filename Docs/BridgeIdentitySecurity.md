@@ -265,6 +265,32 @@ Every incoming Apple, Lightweight and Vapor identity descriptor receives a
 of a delegate. It cannot borrow local signing authority. The authenticated Vapor
 path does not add pre-auth descriptors to the global visiting identity registry.
 
+## Owner-signed contracts over the bridge
+
+An owner-signed, cell-bound `Contract` and its `ContractRevocation` are
+consumed by a remote Cell exactly as by the same Cell in process. Both are
+`Emit` calls (`acceptExternallySignedAgreement(_:for:)` and
+`acceptExternallySignedRevocation(_:requester:)`), so a caller holding a
+`BridgeBase` uses the same API as one holding the Cell itself.
+
+| Request `cmd` | Request payload | Response payload |
+| --- | --- | --- |
+| `contract` | `&string`: the Contract's JSON text | `&agreementState` (`signed` or `rejected`) |
+| `revocation` | `&string`: the ContractRevocation's JSON text | `bool` |
+
+The JSON text keeps the signed document lossless in both wire codecs (the
+legacy codec has no typed `data` key). The host resolves the Cell as for any
+other operation and calls the same method. Nothing is relaxed by the bridge:
+the Cell still verifies the owner signature, domain, target Cell UUID, template
+and conditions, and proves the subject's private key with a
+`checkIdentityOrigin` challenge that travels back over this channel under the
+operation's proof lease (`contract` and `revocation` hold one, like
+`agreement`). Every outcome is answered, so a peer never waits for a timeout,
+and a refusal carries no reason beyond the result. Emitters without an
+authorization store answer `rejected` / `false`.
+Evidence: `Tests/CellBaseTests/BridgedExternalContractTests.swift` runs each
+scenario through `any Emit` both locally and over a paired bridge.
+
 ## Security boundary and evidence
 
 V2 deliberately trusts the TLS terminator and server process after admission.
