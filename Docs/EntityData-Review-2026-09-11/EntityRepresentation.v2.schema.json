@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:haven:entity-representation:review-decisions:2026-09-16",
-  "title": "EntityRepresentation – løpende målmodell etter beslutningene 15. desember 2026",
+  "title": "EntityRepresentation – løpende målmodell etter beslutningene 18. desember 2026",
   "$ref": "#/$defs/EntityRepresentation",
   "$defs": {
     "WeightOfEntityRepresentation": {
@@ -3557,12 +3557,213 @@
         "status": "decided-target",
         "source": "CellProtocol/Sources/CellBase/PurposeAndInterest/Weight.swift"
       }
+    },
+    "WeightedPlacementReference": {
+      "type": "object",
+      "title": "Weighted placement reference",
+      "description": "Weighted i referanseform: weight og reference til cellen som holder familien (endepunkt, for eksempel cell://…). Samme vekt som Weighted. Ingen innebygd value. Besluttet 18.12.2026, ikke implementert i Swift.",
+      "properties": {
+        "weight": {
+          "type": "number"
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Endepunktet til cellen som holder familien."
+        },
+        "value": false
+      },
+      "required": [
+        "weight",
+        "reference"
+      ],
+      "additionalProperties": true,
+      "x-haven": {
+        "status": "decided-target",
+        "source": "CellProtocol/Sources/CellBase/PurposeAndInterest/Protocols.swift"
+      }
+    },
+    "EntityStoragePlacement": {
+      "type": "object",
+      "title": "Storage placement",
+      "description": "Hvor sannhetskilden, replikaene og cachene for én keypath-familie ligger. Nøyaktig én authority. Besluttet 18.12.2026, ikke implementert i Swift.",
+      "properties": {
+        "family": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Keypath-prefikset; første ledd er labelen GeneralCell konsumerer."
+        },
+        "accessLevel": {
+          "enum": [
+            "device-only",
+            "owner-devices",
+            "always-available",
+            "shared-by-agreement"
+          ]
+        },
+        "authority": {
+          "$ref": "#/$defs/WeightedPlacementReference"
+        },
+        "replicas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WeightedPlacementReference"
+          }
+        },
+        "caches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ttlSeconds": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "reference",
+              "ttlSeconds"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Øker ved hver flytting av sannhetskilden."
+        },
+        "headHash": {
+          "type": "string",
+          "description": "Journalhodet ved siste epoch."
+        },
+        "weightLocked": {
+          "type": "boolean",
+          "default": false
+        },
+        "movePolicyRef": {
+          "type": "string",
+          "description": "Nøkkel i storageContract.movePolicies."
+        }
+      },
+      "required": [
+        "family",
+        "accessLevel",
+        "authority",
+        "epoch"
+      ],
+      "additionalProperties": false
+    },
+    "EntityPlacementMoveSignal": {
+      "type": "object",
+      "title": "Placement move signal",
+      "description": "Registreres når sannhetskilden var utilgjengelig og et alternativ med høyere vekt oppfylte accessLevel. Ingen dataverdier. Ett signal per vindu.",
+      "properties": {
+        "family": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "enum": [
+            "source-unavailable"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "windowStart": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "windowEnd": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "family",
+        "from",
+        "to",
+        "reason",
+        "count",
+        "windowStart",
+        "windowEnd"
+      ],
+      "additionalProperties": false
+    },
+    "EntityMovePolicy": {
+      "type": "object",
+      "title": "Move policy",
+      "description": "Eierens flyttepolicy. Standard: første signal gir et spørsmål til eieren med oppfordring om å velge en policy; ingenting flyttes før det.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "enum": [
+            "ask-first",
+            "auto-own-placements",
+            "always-ask"
+          ]
+        },
+        "default": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "EntityStorageContract": {
+      "type": "object",
+      "title": "Storage contract",
+      "description": "Lagringskontrakten i eierens entitet. Leses fra entiteten alene. Besluttet 18.12.2026, ikke implementert i Swift.",
+      "properties": {
+        "placements": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/EntityStoragePlacement"
+          }
+        },
+        "moveSignals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EntityPlacementMoveSignal"
+          }
+        },
+        "movePolicies": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/EntityMovePolicy"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "x-haven": {
+        "status": "decided-target",
+        "decisionSource": "BESLUTNING-LAGRINGSKONTRAKT-2026-12-18.md"
+      }
     }
   },
   "x-haven": {
     "status": "decision-target-draft",
-    "asOf": "2026-12-15",
-    "decisionsAsOf": "2026-12-15",
+    "asOf": "2026-12-22",
+    "decisionsAsOf": "2026-12-18",
     "reviewSource": "GJENNOMGANG_KJETIL_2026-09-16.md",
     "reviewSourceSHA256": "9e9fd80698156642e8db5419e7650c29c0e4f9b8eafde4e98a998edf5ea452e4",
     "runtimeBaseline": "EntityData.review.schema.json",
@@ -3592,7 +3793,6 @@
       "conference.matchConsent": "Besluttet 21.11.2026: ja, hos deltakeren. Innholdet i objektet fastsettes i fase 5.",
       "agreements.membershipProofCondition": "Besluttet 21.11.2026: ja, og konferansen utsteder deltakerbeviset. Betingelsen hører til Agreement-laget og uttrykkes ikke i dette skjemaet. Bevisets supports-innhold er ikke fastsatt.",
       "relations.records.perspectiveEdges": "Besluttet 15.12.2026: vekten kommer fra Weighted. subject.entityRef er en Weighted med weight og reference til entities.<uuid>, uten innebygd value. Fortsatt åpent: at Weight.reference i Swift slås opp på entitets-uuid er ikke kontraktfestet (i dag nodens reference i Perspective), rollen til subject.perspectiveRef er ikke beskrevet, og vektens verdiområde er ikke fastsatt.",
-      "entities.storageContract": "Replikaer på iPhone, iPad, Mac og sky; valg av replika, synk og konflikt. Ikke skrevet.",
       "conference.legacySliceFields": "Posten beholder de tolv eldre feltene (agenda, availability, consentRecords, defaultPublicProfileId, profile, publicProfiles, purposeSnapshot, recommendationPreferences, registration, scheduling, updatedAt, visibilityPolicies) fra 18.11 ved siden av feltene fra 21.11. Overlappet mellom agenda og agendaChoices er løst 15.12.2026: valgte sesjoner ligger i agenda.choices. Migrering av eksisterende data og celler er ikke avklart; ConferenceAgendaCell lagrer i dag savedSessionIDs.",
       "conference.proofRefForm": "Skjemaet ellers bruker bevis-uuid; konferansekontraktens testdata bruker stien proofs.credentials.<id>. Begge godtas til én form er valgt."
     },
@@ -3600,6 +3800,14 @@
     "groupHierarchyImplementation": "partOf og avvikling av relations.bokprosjekt er besluttet i målskjemaet, ikke implementert i Swift. Dekoderen må kontrollere entitetsmedlemmer, gruppeforeldre og sykler, og bygge barnelisten i minnet. Migrering av eksisterende bokprosjektdata gjenstår.",
     "entityRegisterImplementation": "Ett register entities.<uuid> med hele entityRepresentation og kind. relations.entities, entityRepresentation i relasjonsposten og name i groups er tatt ut. Besluttet 18.11.2026, ikke implementert i Swift. Dekoderen må kontrollere at alle entitetsreferanser finnes og har riktig kind. Migrering av eksisterende relations.entities og relations.records gjenstår.",
     "entityRegisterStorage": "Logisk sannhet er eierens EntityData; registeret er der entiteten bor. Fysisk plassering er ikke en enhet: eieren bruker iPhone, iPad, Mac og sky, og det mest tilgjengelige stedet er ikke nødvendigvis telefonen eller den lokale Mac-en. Registeret skal derfor kunne ha replikaer på flere enheter og i sky, og oppslag går til den replikaen som er tilgjengelig. Valg av replika, synk og konflikthåndtering er en egen lagringskontrakt som ikke er skrevet. Indeks (B-tre eller database) for store registre er lagringsimplementasjon og står ikke i skjemaet. Perspective er en avledet visning bygget fra registeret, ikke et eget lager.",
-    "conferenceDecisionSource": "CellProtocolDocuments Book/conference_entity_template_v0.json"
+    "conferenceDecisionSource": "CellProtocolDocuments Book/conference_entity_template_v0.json",
+    "storageContractDecision": {
+      "status": "decided-target",
+      "decided": "2026-12-18",
+      "decisionSource": "BESLUTNING-LAGRINGSKONTRAKT-2026-12-18.md",
+      "replacesDeferredDecision": "entities.storageContract",
+      "schema": "#/$defs/EntityStorageContract",
+      "note": "Rotnøkkelen storageContract i eierens entitet, ikke under entities (der nøklene er entitets-uuid-er). Én sannhetskilde per familie; replikaer og cacher er kopier. Utilgjengelig skilles fra finnes ikke, flyttesignal uten dataverdier, flytting etter eierens policy (standard: spør først). Ikke implementert i Swift."
+    }
   }
 }

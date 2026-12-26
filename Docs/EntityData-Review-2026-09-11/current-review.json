@@ -1,13 +1,13 @@
 {
   "status": "decision-target-draft",
-  "updatedAt": "2026-12-15",
-  "decisionsAsOf": "2026-12-15",
+  "updatedAt": "2026-12-22",
+  "decisionsAsOf": "2026-12-18",
   "schema": "EntityData.v2.schema.json",
   "graphSchema": "EntityRepresentation.v2.schema.json",
   "example": "EntityData.v2.example.json",
   "documentation": "V2-BESLUTTET-FORM.md",
   "decisions": "review-decisions-2026-09-16.json",
-  "latestDecisions": "BESLUTNING-VEKTET-ENTITETSREFERANSE-2026-12-15.md",
+  "latestDecisions": "BESLUTNING-LAGRINGSKONTRAKT-2026-12-18.md",
   "buildSteps": [
     "apply_decisions_2026_09_16.py",
     "apply_decisions_2026_09_22.py",
@@ -17,10 +17,11 @@
     "apply_decisions_2026_11_18_entity_register.py",
     "apply_decisions_2026_11_21_conference.py",
     "apply_decisions_2026_12_15_mentions_agenda.py",
-    "apply_decisions_2026_12_15_weighted_entity_ref.py"
+    "apply_decisions_2026_12_15_weighted_entity_ref.py",
+    "apply_decisions_2026_12_22_storage_contract.py"
   ],
-  "buildCommand": "python -B apply_decisions_2026_12_15_weighted_entity_ref.py",
-  "validationCommand": "python -B validate_decisions_2026_12_15_weighted_entity_ref.py",
+  "buildCommand": "python -B apply_decisions_2026_12_22_storage_contract.py",
+  "validationCommand": "python -B validate_decisions_2026_12_22_storage_contract.py",
   "runtimeBaseline": "EntityData.review.schema.json",
   "runtimeUpdated": false,
   "dataMigrated": false,
