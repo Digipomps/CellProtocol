@@ -208,10 +208,9 @@ final class PerspectiveContextIntegrationTests: XCTestCase {
         defer { feed.cancel() }
         source.send(["home"])
         await fulfillment(of: [home], timeout: 3)
-        // The control delivery is asynchronous; reading state waits behind its transaction.
-        let stateValue = try await filter.get(keypath: "filter.state", requester: owner)
-        let decision = try ContextCodec.decode(stateValue, as: ContextDecision.self)
-        XCTAssertEqual(decision.labels, ["home"])
+        // The control event reaches the filter on its own subscription, so it may
+        // arrive after this test has seen it.
+        try await waitForLabels(["home"], filter: filter, owner: owner)
         news.send([], topic: "news.work")
         news.send([], topic: "news.family")
         await fulfillment(of: [delivered, forbidden], timeout: 1)
