@@ -94,12 +94,15 @@ final class StoredCellOrder {
     }
 
     /// Throws when a newer instance has replaced `cell`. With `onlyIfNewest`, also
-    /// when `cell` was never live and another instance has been.
+    /// when `cell` was read before the latest write, or was never live and
+    /// another instance has been.
     func write(_ cell: Any, uuid: String, onlyIfNewest: Bool, _ body: () throws -> Void) throws {
         let cell = cell as AnyObject
         try withEntry(uuid) { entry in
+            let copy = entry.copy(cell)
+            let isOutdated = copy.map { ($0.includes ?? 0) < entry.lastWrite } ?? false
             let isOther = entry.hasHadLive && entry.live !== cell
-            if entry.isReplaced(cell) || (onlyIfNewest && isOther) {
+            if entry.isReplaced(cell) || (onlyIfNewest && (isOutdated || isOther)) {
                 throw OrderError.replacedByNewerInstance
             }
             let result = Result { try body() }
@@ -108,10 +111,11 @@ final class StoredCellOrder {
                 count += 1
                 return count
             }
-            try result.get()
-            if entry.copy(cell) != nil {
+            // A failed write leaves the newest copy as new as before.
+            if copy != nil, !isOutdated || (try? result.get()) != nil {
                 entry.note(cell, includes: entry.lastWrite)
             }
+            try result.get()
         }
     }
 }

@@ -396,22 +396,7 @@ final class SharedCellRegisterTests: XCTestCase {
         let (name, owner, _, uuid) = try await createCellWithMembers()
         let resolved = try await resolve(uuid, owner)
         let live = try XCTUnwrap(resolved as? GeneralCell)
-        live.agreementTemplate.conditions = []
-        let guest = try await provision("guest")
-        let agreement = Agreement(owner: owner.publicIdentitySnapshot())
-        agreement.state = .signed
-        agreement.signatories = [owner.publicIdentitySnapshot(), guest.publicIdentitySnapshot()]
-        agreement.conditions = []
-        agreement.grants = [Grant(keypath: "shared", permission: "r---")]
-        agreement.duration = 600
-        let contract = try await Contract.signed(
-            agreement: agreement, issuer: owner, subject: guest.publicIdentitySnapshot(),
-            domain: live.identityDomain, issuedAt: Date(), targetCellUUID: uuid)
-        let admission = await live.acceptExternallySignedAgreement(contract, for: guest)
-        XCTAssertEqual(admission, .signed)
-        let admittedIsStored = await resolver.persistCellSnapshot(live)
-        XCTAssertTrue(admittedIsStored)
-        let revocation = try await ContractRevocation.signed(contract: contract, owner: owner)
+        let (guest, revocation) = try await admitGuest(to: live, owner: owner)
 
         useStorage(PlainFileCellStorage(root: root, failsWrites: true))
         let unstored = await live.acceptExternallySignedRevocation(revocation)
@@ -429,6 +414,82 @@ final class SharedCellRegisterTests: XCTestCase {
         await assertRefused { try await self.resolve(uuid, guest) }
     }
 
+    private func admitGuest(to live: GeneralCell, owner: Identity, label: String = "guest") async throws -> (Identity, ContractRevocation) {
+        let guest = try await provision(label)
+        var conditions: [any Condition] = []
+        if ColdLoadProbeCell.hasInvitations {
+            try await live.invite(guest, expiresAt: nil, requester: owner)
+            conditions = [GeneralCell.groupInvitationCondition]
+        }
+        live.agreementTemplate.conditions = conditions
+        let agreement = Agreement(owner: owner.publicIdentitySnapshot())
+        agreement.state = .signed
+        agreement.signatories = [owner.publicIdentitySnapshot(), guest.publicIdentitySnapshot()]
+        agreement.conditions = conditions
+        agreement.grants = [Grant(keypath: "shared", permission: "r---")]
+        agreement.duration = 600
+        let contract = try await Contract.signed(
+            agreement: agreement, issuer: owner, subject: guest.publicIdentitySnapshot(),
+            domain: live.identityDomain, issuedAt: Date(), targetCellUUID: live.uuid)
+        let admission = await live.acceptExternallySignedAgreement(contract, for: guest)
+        XCTAssertEqual(admission, .signed)
+        let admittedIsStored = await resolver.persistCellSnapshot(live)
+        XCTAssertTrue(admittedIsStored)
+        let revocation = try await ContractRevocation.signed(contract: contract, owner: owner)
+        return (guest, revocation)
+    }
+
+    // The save had begun when the owner withdrew access, but had not read the
+    // members yet. It therefore stores the withdrawal.
+    func testSaveThatIncludesALaterRevocationSettlesIt() async throws {
+        let (name, owner, _, uuid) = try await createCellWithMembers()
+        let resolved = try await resolve(uuid, owner)
+        let live = try XCTUnwrap(resolved as? GeneralCell)
+        let (guest, revocation) = try await admitGuest(to: live, owner: owner)
+
+        let storage = OnlyFirstWriteStorage(root: root)
+        ColdLoadProbeCell.membershipChanged = { storage.encodeFirst() }
+        defer { ColdLoadProbeCell.membershipChanged = nil }
+        useStorage(storage)
+        let resolver = self.resolver
+        let save = Task { await resolver.persistCellSnapshot(live) }
+        for await _ in storage.firstHasBegun { break }
+        let isRevoked = await live.acceptExternallySignedRevocation(revocation)
+        let isSaved = await save.value
+        XCTAssertTrue(isSaved)
+        XCTAssertTrue(isRevoked, "it is on disk, although its own write failed")
+        let replay = await live.acceptExternallySignedRevocation(revocation)
+        XCTAssertFalse(replay)
+
+        try await restartOwned(name)
+        await assertRefused { try await self.resolve(uuid, guest) }
+    }
+
+    // Two copies read after a restart, before any of them became live.
+    func testSecondCopyCannotSaveOverTheFirst() async throws {
+        let owner = try await provision(domain)
+        let original = await ColdLoadProbeCell(owner: owner)
+        original.persistancy = .persistant
+        try await registerOwned(uniqueName())
+        resolver.tcUtility?.storeAsTypedCell(cellName: "ColdLoadProbeCell", cell: original, uuid: original.uuid)
+        func read() async throws -> ColdLoadProbeCell {
+            guard case .loaded(let cell) = await resolver.loadTypedEmitCellResult(with: original.uuid) else {
+                throw CellSetupError.persistedCellUnavailable
+            }
+            return try XCTUnwrap(cell as? ColdLoadProbeCell)
+        }
+        let older = try await read(), newer = try await read()
+        newer.note = "new"
+        let isSaved = await resolver.persistCellSnapshot(newer)
+        XCTAssertTrue(isSaved)
+        let overwrote = await resolver.persistCellSnapshot(older)
+        XCTAssertFalse(overwrote)
+        let isSavedAgain = await resolver.persistCellSnapshot(newer)
+        XCTAssertTrue(isSavedAgain)
+        let stored = try await read()
+        XCTAssertEqual(stored.note, "new")
+    }
+
     func testOnlyTheUnstoredInvitationCanBeRevokedAgain() async throws {
         ColdLoadProbeCell.hasInvitations = true
         defer { ColdLoadProbeCell.hasInvitations = false }
@@ -439,16 +500,23 @@ final class SharedCellRegisterTests: XCTestCase {
         let invitation = try await live.invite(guest, expiresAt: nil, requester: owner)
         let invitationIsStored = await resolver.persistCellSnapshot(live)
         XCTAssertTrue(invitationIsStored)
+        let (_, revocation) = try await admitGuest(to: live, owner: owner, label: "other guest")
 
         useStorage(PlainFileCellStorage(root: root, failsWrites: true))
         do {
             try await live.revokeInvitation(id: invitation.id, requester: owner)
             XCTFail("the owner must be told that the withdrawal is not stored")
         } catch CellSetupError.persistedCellUnavailable {}
+        let isRevoked = await live.acceptExternallySignedRevocation(revocation)
+        XCTAssertFalse(isRevoked)
         useStorage(PlainFileCellStorage(root: root))
         do {
             try await live.revokeInvitation(id: UUID().uuidString, requester: owner)
             XCTFail("an unknown invitation is not a retry")
+        } catch FlowError.denied {}
+        do {
+            try await live.revokeInvitation(id: revocation.contractUUID, requester: owner)
+            XCTFail("an unstored contract revocation is not an invitation")
         } catch FlowError.denied {}
         try await live.revokeInvitation(id: invitation.id, requester: owner)
 
@@ -686,6 +754,7 @@ private final class ColdLoadProbeCell: GeneralCell {
 
     static var loads: Loads?
     static var hasInvitations = false
+    static var membershipChanged: (() -> Void)?
 
     private enum CodingKeys: String, CodingKey { case note }
     var note = ""
@@ -703,9 +772,44 @@ private final class ColdLoadProbeCell: GeneralCell {
         try container.encode(note, forKey: .note)
     }
 
+    override func didChangeAuthorizationMembership() async { Self.membershipChanged?() }
+
     override func installCellRuntimeBindingsForAccess() async throws {
         await Self.loads?.arrive()
         if Self.hasInvitations { try await enableGroupInvitations() }
+    }
+}
+
+/// Holds the first write before it is encoded. Every later write fails.
+private final class OnlyFirstWriteStorage: CellStorage {
+    private let files: PlainFileCellStorage
+    private let lock = NSLock()
+    private var writes = 0
+    private let mayEncode = DispatchSemaphore(value: 0)
+    let firstHasBegun: AsyncStream<Void>
+    private let begun: AsyncStream<Void>.Continuation
+
+    init(root: URL) {
+        files = PlainFileCellStorage(root: root)
+        (firstHasBegun, begun) = AsyncStream.makeStream()
+    }
+
+    func encodeFirst() { mayEncode.signal() }
+
+    func loadEmitCell(with uuid: String, decoder: CellJSONCoder) throws -> Emit {
+        try files.loadEmitCell(with: uuid, decoder: decoder)
+    }
+
+    func loadEmitCell(at path: String, decoder: CellJSONCoder) throws -> Emit {
+        try files.loadEmitCell(at: path, decoder: decoder)
+    }
+
+    func storeCell(cellName: String, cell: Codable, uuid: String) throws {
+        let isFirst = lock.withLock { writes += 1; return writes == 1 }
+        guard isFirst else { throw CocoaError(.fileWriteOutOfSpace) }
+        begun.yield()
+        _ = mayEncode.wait(timeout: .now() + 10)
+        try files.storeCell(cellName: cellName, cell: cell, uuid: uuid)
     }
 }
 

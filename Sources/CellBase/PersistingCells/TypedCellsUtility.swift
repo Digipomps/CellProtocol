@@ -134,9 +134,14 @@ public class TypedCellUtility: TypedCellProtocol {
         cellName: String, cell: Codable, uuid: String, options: CellStorageWriteOptions, onlyIfNewest: Bool
     ) throws {
         try StoredCellOrder.shared.write(cell, uuid: uuid, onlyIfNewest: onlyIfNewest) {
-            let withdrawals = (cell as? GeneralCell)?.withdrawalsToStore() ?? []
-            try storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
-            (cell as? GeneralCell)?.withdrawalsAreStored(withdrawals)
+            let write = {
+                try self.storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+            }
+            if let cell = cell as? GeneralCell {
+                try cell.trackingStoredWithdrawals(write)
+            } else {
+                try write()
+            }
         }
     }
 
