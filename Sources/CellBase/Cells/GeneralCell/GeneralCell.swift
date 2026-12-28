@@ -292,6 +292,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     }
     @TaskLocal private static var admissionLookup: AdmissionLookup?
     private let admissionTemplateLock = NSRecursiveLock()
+    /// Guarded by `admissionTemplateLock`.
+    private var withdrawalIsUnstored = false
     private var lapseRevisions: [AdmissionFactScope: UInt64] = [:]
     private var admissionSelectionRevision: UInt64 = 0
     private var admissionHandles: [String: AdmissionFactHandle] = [:]
@@ -1827,6 +1829,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     }
 
     /// Applies a cell-bound owner signature without requiring an owner key on the host.
+    /// False also when the access has ended but could not be stored; presenting
+    /// the same revocation again then retries the write.
     open func acceptExternallySignedRevocation(_ presented: ContractRevocation) async -> Bool {
         guard !CellBase.debugValidateAccessForEverything,
               let data = try? JSONEncoder().encode(presented),
@@ -1835,6 +1839,10 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
               revocation.issuedAt <= authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
               revocation.verify(owner: owner) else { return false }
         let current = await installedAuthorizationSnapshot()
+        if admissionTemplateLock.withLock({ withdrawalIsUnstored }),
+           revocation.issuedAt <= (current.revokedBefore[revocation.subjectUUID] ?? -.infinity) {
+            return (try? await storeWithdrawnAccess()) != nil
+        }
         guard revocation.issuedAt > (current.revokedBefore[revocation.subjectUUID] ?? -.infinity),
               current.contracts.contains(where: {
                   $0.uuid == revocation.contractUUID && $0.agreement.uuid == revocation.agreementUUID &&
@@ -1850,8 +1858,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             }
         }
         await feedAuthorizations.revalidate(subjectUUID: revocation.subjectUUID)
-        await persistWithdrawnAccess()
-        return true
+        await didChangeAuthorizationMembership()
+        return (try? await storeWithdrawnAccess()) != nil
     }
 
     /// Keypaths a requester who is not the owner may contract for without the
@@ -2499,11 +2507,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             var foundKey = false
             switch contextKey {
             case "removeMember":
-                if persistedAuthorizationSnapshot().group != nil {
-                    try await removeMember(uuid: childKeypath, signingKeyFingerprint: nil, requester: requester)
-                } else {
-                    await removeMember(uuid: childKeypath, requester: requester)
-                }
+                try await removeMemberAndStore(uuid: childKeypath, requester: requester)
                 foundKey = true
                 
             case "members":
@@ -2704,15 +2708,21 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         await removeMember(uuid: member.uuid, requester: requester)
     }
 
+    /// Ends the membership. A caller that must know whether the removal is also
+    /// stored uses `set("removeMember.<uuid>")`, which throws when it is not.
     public func removeMember(uuid: String, requester: Identity) async {
+        try? await removeMemberAndStore(uuid: uuid, requester: requester)
+    }
+
+    private func removeMemberAndStore(uuid: String, requester: Identity) async throws {
         do { try await ensureRuntimeReady() } catch { return }
         if persistedAuthorizationSnapshot().group != nil {
-            try? await removeMember(uuid: uuid, signingKeyFingerprint: nil, requester: requester)
+            try await removeMember(uuid: uuid, signingKeyFingerprint: nil, requester: requester)
             return
         }
         guard await validateAccess("-w--", at: "members", for: requester) else { return }
         await removeAuthorization(uuid: uuid, fingerprint: nil, on: auditor)
-        await finishRemoval(uuid: uuid, fingerprint: nil)
+        try await finishRemoval(uuid: uuid, fingerprint: nil)
     }
 
     open func validateAccess(_ requestedAccess: String, at keypath: String, for identity: Identity) async -> Bool {
@@ -3718,8 +3728,12 @@ extension GeneralCell: InvitableGroupProtocol {
 
     public final func revokeInvitation(id: String, requester: Identity) async throws {
         try await requireGroupOwner(requester)
+        let isRetry = admissionTemplateLock.withLock {
+            withdrawalIsUnstored && persistedAuthorizationSnapshot().group?.invitations.contains { $0.id == id } != true
+        }
+        if isRetry { return try await storeWithdrawnAccess() }
         let invitation = try await revokeCurrentInvitation(id: id, on: auditor)
-        await finishRemoval(uuid: invitation.subjectUUID, fingerprint: invitation.signingKeyFingerprint)
+        try await finishRemoval(uuid: invitation.subjectUUID, fingerprint: invitation.signingKeyFingerprint)
     }
 
     private func revokeCurrentInvitation(id: String, on auditor: isolated GeneralAuditor) throws -> GroupInvitation {
@@ -3743,7 +3757,7 @@ extension GeneralCell: InvitableGroupProtocol {
         try await requireGroupOwner(requester)
         guard !uuid.isEmpty, signingKeyFingerprint?.isEmpty != true else { throw FlowError.denied }
         await removeAuthorization(uuid: uuid, fingerprint: signingKeyFingerprint, on: auditor)
-        await finishRemoval(uuid: uuid, fingerprint: signingKeyFingerprint)
+        try await finishRemoval(uuid: uuid, fingerprint: signingKeyFingerprint)
     }
 
     private func removeAuthorization(uuid: String, fingerprint: String?, on auditor: isolated GeneralAuditor) {
@@ -3773,25 +3787,26 @@ extension GeneralCell: InvitableGroupProtocol {
                                  factCutoff: snapshot.factCutoffs[scope])
     }
 
-    private func finishRemoval(uuid: String, fingerprint: String?) async {
+    private func finishRemoval(uuid: String, fingerprint: String?) async throws {
         await didChangeAuthorizationMembership()
         if let fingerprint {
             await feedAuthorizations.revalidate(lapsedSubjects: [.init(uuid: uuid, signingKeyFingerprint: fingerprint)])
         } else {
             await feedAuthorizations.revalidate(subjectUUID: uuid)
         }
-        await persistWithdrawnAccess()
+        try await storeWithdrawnAccess()
     }
 
     /// Access the owner has withdrawn must not come back when the Cell is next
-    /// read from disk. The withdrawal already applies in memory here; a failed
-    /// write is logged, because it would only show after a restart.
-    private func persistWithdrawnAccess() async {
-        guard persistancy == .persistant,
-              let resolver = CellBase.defaultCellResolver as? CellResolver,
-              await resolver.isLiveInstance(self) else { return }
-        if await resolver.persistCellSnapshot(self) == false {
-            CellBase.diagnosticLog("Withdrawn access is not saved for Cell \(uuid)", domain: .lifecycle)
+    /// read from disk. It has already ended in memory when this throws, and
+    /// withdrawing it again tries to store it again.
+    private func storeWithdrawnAccess() async throws {
+        guard let resolver = CellBase.defaultCellResolver as? CellResolver else { return }
+        let stored = await resolver.storeWithdrawnAccess(of: self)
+        admissionTemplateLock.withLock { withdrawalIsUnstored = !stored }
+        guard stored else {
+            CellBase.diagnosticLog("Withdrawn access is not stored for Cell \(uuid)", domain: .lifecycle)
+            throw CellSetupError.persistedCellUnavailable
         }
     }
 

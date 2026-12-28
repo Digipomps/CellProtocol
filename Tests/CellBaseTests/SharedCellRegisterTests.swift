@@ -219,48 +219,56 @@ final class SharedCellRegisterTests: XCTestCase {
 
     func testConcurrentColdOpenGivesOwnerAndMembersTheSameInstance() async throws {
         let (name, owner, members, uuid) = try await createCellWithMembers()
-        let loads = ColdLoadProbeCell.Loads(delay: 100_000_000)
+        let requests = [(name, owner), (uuid, owner), (uuid, members[0]), (uuid, members[1])]
+        let loads = ColdLoadProbeCell.Loads(expected: requests.count)
         ColdLoadProbeCell.loads = loads
         defer { ColdLoadProbeCell.loads = nil }
 
-        let opened = try await withThrowingTaskGroup(of: Emit.self) { group in
-            for _ in 0..<3 {
-                group.addTask { try await self.resolve(name, owner) }
-                for requester in [owner] + members {
-                    group.addTask { try await self.resolve(uuid, requester) }
-                }
-            }
-            return try await group.reduce(into: [Emit]()) { $0.append($1) }
+        let opening = requests.map { reference, requester in
+            Task { try await self.resolve(reference, requester) }
         }
+        await loads.waitUntilAllHaveArrived()
+        await loads.release()
 
-        let started = await loads.started
-        XCTAssertGreaterThan(started, 1, "the loads must overlap, or this test proves nothing")
-        XCTAssertEqual(Set(opened.map(ObjectIdentifier.init)).count, 1, "one stored Cell, one live copy")
-        let live = await resolver.auditor.loadCellInstance(forUUID: uuid)
-        XCTAssertTrue(live === opened[0])
+        let live = try await opening[0].value
+        for other in opening.dropFirst() {
+            let cell = try await other.value
+            XCTAssertTrue(cell === live, "one stored Cell, one live copy")
+        }
     }
 
     // Access is decided by the live Cell. A copy read from disk before the owner
     // removed the member must not let that member in afterwards.
     func testMemberRemovedWhileItsColdLoadIsRunningIsRefused() async throws {
+        try await assertRemovedMemberIsRefused(unloadingBeforeRelease: false)
+    }
+
+    // The owner's Cell is stored and unloaded again before the slow load is done.
+    // The old copy must then not become the live Cell.
+    func testOldCopyIsReadAgainWhenTheCellWasUnloadedMeanwhile() async throws {
+        try await assertRemovedMemberIsRefused(unloadingBeforeRelease: true)
+    }
+
+    private func assertRemovedMemberIsRefused(unloadingBeforeRelease: Bool) async throws {
         let (_, owner, members, uuid) = try await createCellWithMembers()
-        let loads = ColdLoadProbeCell.Loads(holdsFirst: true)
+        let loads = ColdLoadProbeCell.Loads(expected: 1)
         ColdLoadProbeCell.loads = loads
         defer { ColdLoadProbeCell.loads = nil }
 
         let late = Task { try await self.resolve(uuid, members[0]) }
-        while await loads.started == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+        await loads.waitUntilAllHaveArrived()
         let live = try await resolve(uuid, owner)
         await (live as? GeneralCell)?.removeMember(member: members[0], requester: owner)
+        if unloadingBeforeRelease { await resolver.auditor.evictCellInstance(uuid: uuid) }
         await loads.release()
 
-        do {
-            _ = try await late.value
-            XCTFail("a removed member must not get a Cell")
-        } catch CellSetupError.ownerAuthorityUnavailable {}
+        await assertRefused { try await late.value }
+        await assertRefused { try await self.resolve(uuid, members[0]) }
         let other = try await resolve(uuid, members[1])
-        XCTAssertTrue(other === live, "the other member keeps its access")
+        XCTAssertEqual(other.uuid, uuid, "the other member keeps its access")
     }
+
+    // MARK: A removal outlives the process
 
     func testRemovedMemberStaysRemovedAfterRestart() async throws {
         let (name, owner, members, uuid) = try await createCellWithMembers()
@@ -268,12 +276,59 @@ final class SharedCellRegisterTests: XCTestCase {
         await (live as? GeneralCell)?.removeMember(member: members[0], requester: owner)
 
         try await restartOwned(name)
-        do {
-            _ = try await resolve(uuid, members[0])
-            XCTFail("the owner's removal must outlive the process")
-        } catch CellSetupError.ownerAuthorityUnavailable {}
+        await assertRefused { try await self.resolve(uuid, members[0]) }
         let other = try await resolve(uuid, members[1])
         XCTAssertEqual(other.uuid, uuid, "the other member keeps its access")
+    }
+
+    func testOlderSaveCannotUndoARemoval() async throws {
+        let (name, owner, members, uuid) = try await createCellWithMembers()
+        let resolved = try await resolve(uuid, owner)
+        let live = try XCTUnwrap(resolved as? GeneralCell)
+        let storage = LateFirstWriteStorage(root: root)
+        useStorage(storage)
+
+        let olderSave = Task.detached { [resolver] in await resolver.persistCellSnapshot(live) }
+        for await _ in storage.firstIsEncoded {}
+        await live.removeMember(member: members[0], requester: owner)
+        let saved = await olderSave.value
+        XCTAssertTrue(saved)
+
+        try await restartOwned(name)
+        await assertRefused { try await self.resolve(uuid, members[0]) }
+        let other = try await resolve(uuid, members[1])
+        XCTAssertEqual(other.uuid, uuid, "the other member keeps its access")
+    }
+
+    func testOwnerIsToldWhenARemovalIsNotStoredAndCanTryAgain() async throws {
+        let (name, owner, members, uuid) = try await createCellWithMembers()
+        let live = try await resolve(uuid, owner)
+        useStorage(PlainFileCellStorage(root: root, failsWrites: true))
+        let removal = "removeMember.\(members[0].uuid)"
+        do {
+            _ = try await (live as? GeneralCell)?.set(keypath: removal, value: .bool(true), requester: owner)
+            XCTFail("the owner must be told that the removal is not stored")
+        } catch CellSetupError.persistedCellUnavailable {}
+        await assertRefused { try await self.resolve(uuid, members[0]) }
+
+        useStorage(PlainFileCellStorage(root: root))
+        _ = try await (live as? GeneralCell)?.set(keypath: removal, value: .bool(true), requester: owner)
+        try await restartOwned(name)
+        await assertRefused { try await self.resolve(uuid, members[0]) }
+    }
+
+    func testUnloadedCopyDoesNotOverwriteNewerData() async throws {
+        let (_, owner, members, uuid) = try await createCellWithMembers()
+        let resolved = try await resolve(uuid, owner)
+        let old = try XCTUnwrap(resolved as? GeneralCell)
+        await resolver.auditor.evictCellInstance(uuid: uuid)
+        let file = root.appendingPathComponent(uuid).appendingPathComponent("typedCell.json")
+        let before = try Data(contentsOf: file)
+        do {
+            _ = try await old.set(keypath: "removeMember.\(members[0].uuid)", value: .bool(true), requester: owner)
+            XCTFail("a copy that is no longer live cannot store the removal, and must say so")
+        } catch CellSetupError.persistedCellUnavailable {}
+        XCTAssertEqual(try Data(contentsOf: file), before)
     }
 
     // MARK: Removal on request
@@ -438,6 +493,16 @@ final class SharedCellRegisterTests: XCTestCase {
         }
     }
 
+    private func assertRefused(line: UInt = #line, _ open: () async throws -> Emit) async {
+        do {
+            _ = try await open()
+            XCTFail("a removed member must not get the Cell", line: line)
+        } catch CellSetupError.ownerAuthorityUnavailable {
+        } catch {
+            XCTFail("unexpected error \(error)", line: line)
+        }
+    }
+
     private func assertRefusedRemoval(_ name: String, _ requester: Identity, line: UInt = #line) async {
         do {
             try await resolver.removeSharedCellName(name, requester: requester)
@@ -458,26 +523,38 @@ final class SharedCellRegisterTests: XCTestCase {
     }
 }
 
-/// Lets a test overlap cold loads: each load reports itself, then waits.
+/// Holds cold loads until the test lets them go on.
 private final class ColdLoadProbeCell: GeneralCell {
     actor Loads {
-        private(set) var started = 0
-        private let delay: UInt64
-        private var isHolding: Bool
+        private let expected: Int
+        private var arrived = 0
+        private var isReleased = false
+        private var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
+        private var held: [CheckedContinuation<Void, Never>] = []
 
-        init(delay: UInt64 = 0, holdsFirst: Bool = false) {
-            self.delay = delay
-            isHolding = holdsFirst
-        }
+        /// Holds the first `expected` loads. Later loads pass.
+        init(expected: Int) { self.expected = expected }
 
         func arrive() async {
-            started += 1
-            guard started == 1 || delay > 0 else { return }
-            if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
-            while isHolding { try? await Task.sleep(nanoseconds: 5_000_000) }
+            arrived += 1
+            guard arrived <= expected, !isReleased else { return }
+            if arrived == expected {
+                arrivalWaiters.forEach { $0.resume() }
+                arrivalWaiters.removeAll()
+            }
+            await withCheckedContinuation { held.append($0) }
         }
 
-        func release() { isHolding = false }
+        func waitUntilAllHaveArrived() async {
+            guard arrived < expected else { return }
+            await withCheckedContinuation { arrivalWaiters.append($0) }
+        }
+
+        func release() {
+            isReleased = true
+            held.forEach { $0.resume() }
+            held.removeAll()
+        }
     }
 
     static var loads: Loads?
@@ -487,6 +564,41 @@ private final class ColdLoadProbeCell: GeneralCell {
 
     override func installCellRuntimeBindingsForAccess() async throws {
         await Self.loads?.arrive()
+    }
+}
+
+/// Encodes the first Cell, and writes it only when a later write is done or has
+/// had time to be done.
+private final class LateFirstWriteStorage: CellStorage {
+    private let files: PlainFileCellStorage
+    private let lock = NSLock()
+    private var writes = 0
+    private let laterWriteIsDone = DispatchSemaphore(value: 0)
+    let firstIsEncoded: AsyncStream<Void>
+    private let encoded: AsyncStream<Void>.Continuation
+
+    init(root: URL) {
+        files = PlainFileCellStorage(root: root)
+        (firstIsEncoded, encoded) = AsyncStream.makeStream()
+    }
+
+    func loadEmitCell(with uuid: String, decoder: CellJSONCoder) throws -> Emit {
+        try files.loadEmitCell(with: uuid, decoder: decoder)
+    }
+
+    func loadEmitCell(at path: String, decoder: CellJSONCoder) throws -> Emit {
+        try files.loadEmitCell(at: path, decoder: decoder)
+    }
+
+    func storeCell(cellName: String, cell: Codable, uuid: String) throws {
+        let data = try CellJSONCoder.encodeCell(cellClassName: cellName, cell: cell)
+        let isFirst = lock.withLock { writes += 1; return writes == 1 }
+        if isFirst {
+            encoded.finish()
+            _ = laterWriteIsDone.wait(timeout: .now() + 1)
+        }
+        try files.write(data, uuid: uuid)
+        if !isFirst { laterWriteIsDone.signal() }
     }
 }
 
@@ -508,9 +620,12 @@ private struct PlainFileCellStorage: CellStorage {
 
     func storeCell(cellName: String, cell: Codable, uuid: String) throws {
         guard failsWrites == false else { throw StorageError.writeFailed }
+        try write(CellJSONCoder.encodeCell(cellClassName: cellName, cell: cell), uuid: uuid)
+    }
+
+    func write(_ data: Data, uuid: String) throws {
         let directory = root.appendingPathComponent(uuid)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try CellJSONCoder.encodeCell(cellClassName: cellName, cell: cell)
-            .write(to: directory.appendingPathComponent("typedCell.json"), options: [.atomic])
+        try data.write(to: directory.appendingPathComponent("typedCell.json"), options: [.atomic])
     }
 }

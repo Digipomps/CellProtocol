@@ -41,6 +41,8 @@ actor ResolverAuditor {
     private var personalCellReferences = [String: [CellInstanceWrapper]]() // keys are Identity.uuid
     
     private var cellInstanceDict = [String : CellInstanceWrapper]()
+    /// Reads from storage that are still running, by the UUID they read.
+    private var pendingLoads = [UUID: String]()
     private var namedCellsDict = [String: String]() // ["name" : "uuid"]
     private var reversedNamedCellsDict = [String: String]() // ["uuid" : "name"]
     
@@ -355,7 +357,7 @@ actor ResolverAuditor {
         if let uuid = namedCellsDict[name] {
             namedCellsDict[name] = nil
             reversedNamedCellsDict[uuid] = nil
-            cellInstanceDict[uuid] = nil
+            dropInstance(uuid)
         }
     }
 
@@ -412,13 +414,35 @@ actor ResolverAuditor {
         }
     }
 
+    // MARK: Loading from storage
+
+    /// Call before the Cell is read from storage, and `endLoad` when done.
+    func beginLoad(uuid: String) -> UUID {
+        let load = UUID()
+        pendingLoads[load] = uuid
+        return load
+    }
+
+    func endLoad(_ load: UUID) {
+        pendingLoads[load] = nil
+    }
+
     /// Registers a Cell just decoded from storage and returns the one live
     /// instance for its UUID. When another load registered first, that instance
     /// is returned and the decoded one must be dropped: two live copies would
     /// each have their own members, revocations and pending writes.
-    func registerLoadedReference(_ cell: Emit, endpoint: String? = nil) throws -> Emit {
+    ///
+    /// Nil when a live instance has come and gone since `beginLoad`. What it
+    /// stored is newer than what was decoded, so the caller must read again.
+    func registerLoadedReference(_ cell: Emit, endpoint: String? = nil, load: UUID) throws -> Emit? {
+        guard pendingLoads[load] != nil || cellInstanceDict[cell.uuid] != nil else { return nil }
         try registerReference(cell, endpoint: endpoint)
         return cellInstanceDict[cell.uuid]?.emit ?? cell
+    }
+
+    private func dropInstance(_ uuid: String) {
+        cellInstanceDict[uuid] = nil
+        pendingLoads = pendingLoads.filter { $0.value != uuid }
     }
 
     /// Atomically installs a previously validated persisted shared Cell under
@@ -482,7 +506,7 @@ actor ResolverAuditor {
         if let uuid = uuid {
             let refCount = cellInstanceDict[uuid]?.decrement()
             if refCount == 0 {
-                cellInstanceDict[uuid] = nil
+                dropInstance(uuid)
                 // Leaving memory is not removal: a stored Cell keeps its name.
                 if let name = reversedNamedCellsDict[uuid], nameIsHeldByStoredCell(name) == false {
                     namedCellsDict[name] = nil
@@ -496,7 +520,7 @@ actor ResolverAuditor {
     }
 
     func evictCellInstance(uuid: String) {
-        cellInstanceDict[uuid] = nil
+        dropInstance(uuid)
     }
     
     func unregister(name: String) {
@@ -658,7 +682,7 @@ actor ResolverAuditor {
 
         let refCount = cellInstanceDict[registeredUUID]?.decrement()
         if refCount == 0 {
-            cellInstanceDict[registeredUUID] = nil
+            dropInstance(registeredUUID)
         }
 
 //        guard var instances = personalCellReferences[identity.uuid],
@@ -792,6 +816,7 @@ actor ResolverAuditor {
         loadCellFacilitators.removeAll(keepingCapacity: false)
         personalCellReferences.removeAll(keepingCapacity: false)
         cellInstanceDict.removeAll(keepingCapacity: false)
+        pendingLoads.removeAll(keepingCapacity: false)
         namedCellsDict.removeAll(keepingCapacity: false)
         reversedNamedCellsDict.removeAll(keepingCapacity: false)
         personalCellReferenceDict.removeAll(keepingCapacity: false)

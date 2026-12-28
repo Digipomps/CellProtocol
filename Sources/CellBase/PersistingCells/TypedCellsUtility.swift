@@ -100,7 +100,7 @@ public class TypedCellUtility: TypedCellProtocol {
         options: CellStorageWriteOptions
     ) {
         do {
-            try storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+            try store(cellName: cellName, cell: cell, uuid: uuid, options: options)
         } catch {
             CellBase.diagnosticLog(
                 "Persisting typed cell failed for \(uuid) with error: \(error)",
@@ -119,13 +119,25 @@ public class TypedCellUtility: TypedCellProtocol {
         options: CellStorageWriteOptions
     ) throws {
         do {
-            try storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+            try store(cellName: cellName, cell: cell, uuid: uuid, options: options)
         } catch {
             CellBase.diagnosticLog(
                 "Persisting typed cell failed for \(uuid) with error: \(error)",
                 domain: .lifecycle
             )
             throw error
+        }
+    }
+
+    /// A write encodes the Cell and then replaces its file. Two writes of the
+    /// same Cell must not overlap, or the older state could land last and undo,
+    /// for example, a withdrawn membership at the next start.
+    private static let writeLocks = (0..<64).map { _ in NSRecursiveLock() }
+
+    private func store(cellName: String, cell: Codable, uuid: String, options: CellStorageWriteOptions) throws {
+        let lock = Self.writeLocks[Int(UInt(bitPattern: uuid.hashValue) % UInt(Self.writeLocks.count))]
+        try lock.withLock {
+            try storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
         }
     }
 
