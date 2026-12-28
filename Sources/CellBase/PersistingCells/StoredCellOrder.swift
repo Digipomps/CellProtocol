@@ -6,31 +6,46 @@ import Foundation
 /// Keeps older state from landing on top of newer state for one stored Cell.
 ///
 /// - Writes of the same Cell never overlap, from encoding to the finished file.
-/// - A Cell read from storage becomes live only when nothing has been written
-///   since it was read.
+/// - A Cell read from storage can become live only while nothing newer has been
+///   written, whoever read it.
 /// - Once a Cell has become live, an earlier copy of it can no longer write or
 ///   become live again.
 ///
-/// Keeps a few words for each Cell stored or live in this process. Looking up a
-/// UUID that was never stored keeps nothing.
+/// Keeps a few words for each stored Cell this process has read, written or had
+/// live. Looking up a UUID that was never stored keeps nothing.
 final class StoredCellOrder {
     enum OrderError: Error { case replacedByNewerInstance }
 
     static let shared = StoredCellOrder()
 
-    private struct WeakCell {
+    /// An instance that is not live, and the last write it includes.
+    private struct Copy {
         weak var cell: AnyObject?
+        /// Nil once a newer instance has replaced it. It is then outdated for good.
+        var includes: UInt64?
     }
 
     private final class Entry {
-        var writes: UInt64 = 0
+        var lastWrite: UInt64 = 0
         weak var live: AnyObject?
         var hasHadLive = false
-        /// Earlier live instances that someone still holds.
-        var replaced = [WeakCell]()
+        private var copies = [Copy]()
+
+        func note(_ cell: AnyObject, includes: UInt64?) {
+            copies.removeAll { $0.cell == nil || $0.cell === cell }
+            copies.append(Copy(cell: cell, includes: includes))
+        }
+
+        func forget(_ cell: AnyObject) {
+            copies.removeAll { $0.cell == nil || $0.cell === cell }
+        }
+
+        func copy(_ cell: AnyObject) -> Copy? {
+            copies.first { $0.cell === cell }
+        }
 
         func isReplaced(_ cell: AnyObject) -> Bool {
-            replaced.contains { $0.cell === cell }
+            copy(cell).map { $0.includes == nil } ?? false
         }
     }
 
@@ -38,41 +53,39 @@ final class StoredCellOrder {
         // Recursive: encoding a Cell may store another one.
         let lock = NSRecursiveLock()
         var entries = [String: Entry]()
-
-        func entry(_ uuid: String) -> Entry {
-            if let entry = entries[uuid] { return entry }
-            let entry = Entry()
-            entries[uuid] = entry
-            return entry
-        }
     }
 
     private let stripes = (0..<64).map { _ in Stripe() }
-
-    private func stripe(_ uuid: String) -> Stripe {
-        stripes[Int(UInt(bitPattern: uuid.hashValue) % UInt(stripes.count))]
-    }
+    private let countLock = NSLock()
+    private var count: UInt64 = 0
 
     private func withEntry<T>(_ uuid: String, _ body: (Entry) throws -> T) rethrows -> T {
-        let stripe = stripe(uuid)
-        return try stripe.lock.withLock { try body(stripe.entry(uuid)) }
+        let stripe = stripes[Int(UInt(bitPattern: uuid.hashValue) % UInt(stripes.count))]
+        return try stripe.lock.withLock {
+            let entry = stripe.entries[uuid] ?? Entry()
+            stripe.entries[uuid] = entry
+            return try body(entry)
+        }
     }
 
-    /// Ask before reading, and pass the answer to `makeLive`.
-    func writeCount(uuid: String) -> UInt64 {
-        let stripe = stripe(uuid)
-        return stripe.lock.withLock { stripe.entries[uuid]?.writes ?? 0 }
+    /// Reads a Cell and remembers how new it is.
+    func read(_ body: () throws -> Emit) rethrows -> Emit {
+        let before = countLock.withLock { count }
+        let cell = try body()
+        withEntry(cell.uuid) { $0.note(cell, includes: before) }
+        return cell
     }
 
-    /// False when the Cell was read before the latest write, or when a newer
+    /// False when `cell` was read before the latest write, or when a newer
     /// instance has replaced it.
-    func makeLive(_ cell: AnyObject, uuid: String, readAt writeCount: UInt64? = nil) -> Bool {
+    func makeLive(_ cell: AnyObject, uuid: String) -> Bool {
         withEntry(uuid) { entry in
-            if let writeCount, writeCount != entry.writes { return false }
-            if entry.isReplaced(cell) { return false }
+            if let copy = entry.copy(cell) {
+                guard let includes = copy.includes, includes >= entry.lastWrite else { return false }
+                entry.forget(cell)
+            }
             if let previous = entry.live, previous !== cell {
-                entry.replaced.removeAll { $0.cell == nil }
-                entry.replaced.append(WeakCell(cell: previous))
+                entry.note(previous, includes: nil)
             }
             entry.live = cell
             entry.hasHadLive = true
@@ -83,13 +96,22 @@ final class StoredCellOrder {
     /// Throws when a newer instance has replaced `cell`. With `onlyIfNewest`, also
     /// when `cell` was never live and another instance has been.
     func write(_ cell: Any, uuid: String, onlyIfNewest: Bool, _ body: () throws -> Void) throws {
+        let cell = cell as AnyObject
         try withEntry(uuid) { entry in
-            let isOther = entry.hasHadLive && entry.live !== (cell as AnyObject)
-            if entry.isReplaced(cell as AnyObject) || (onlyIfNewest && isOther) {
+            let isOther = entry.hasHadLive && entry.live !== cell
+            if entry.isReplaced(cell) || (onlyIfNewest && isOther) {
                 throw OrderError.replacedByNewerInstance
             }
-            defer { entry.writes += 1 }
-            try body()
+            let result = Result { try body() }
+            // Also after a failure: what is on disk is then unknown.
+            entry.lastWrite = countLock.withLock {
+                count += 1
+                return count
+            }
+            try result.get()
+            if entry.copy(cell) != nil {
+                entry.note(cell, includes: entry.lastWrite)
+            }
         }
     }
 }

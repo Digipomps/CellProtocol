@@ -2315,7 +2315,6 @@ public class CellResolver: CellResolverProtocol {
         requireAccess: (Emit) async throws -> Void
     ) async throws -> Emit? {
         while true {
-            let writeCount = StoredCellOrder.shared.writeCount(uuid: uuid)
             let decoded: Emit
             switch await loadTypedEmitCellResult(with: uuid) {
             case .loaded(let loaded):
@@ -2327,9 +2326,7 @@ public class CellResolver: CellResolverProtocol {
             }
             try await requireAccess(decoded)
             _ = try await prepareCellForRuntime(decoded)
-            guard let live = try await auditor.registerLoadedReference(
-                decoded, endpoint: endpoint, readAt: writeCount
-            ) else { continue }
+            guard let live = try await auditor.registerLoadedReference(decoded, endpoint: endpoint) else { continue }
             if live !== decoded {
                 // The live Cell's members may have changed since this one was read.
                 try await requireAccess(live)
@@ -3110,7 +3107,6 @@ public class CellResolver: CellResolverProtocol {
             return .rejected(.resolveTypeMismatch)
         }
 
-        let writeCount = StoredCellOrder.shared.writeCount(uuid: uuid)
         let emitCell: Emit
         switch await loadTypedEmitCellResult(with: uuid) {
         case .loaded(let loaded):
@@ -3157,7 +3153,7 @@ public class CellResolver: CellResolverProtocol {
             return .rejected(.runtimePreparationFailed)
         }
         do {
-            try await auditor.registerPersistedNamedReference(emitCell, endpoint: endpoint, readAt: writeCount)
+            try await auditor.registerPersistedNamedReference(emitCell, endpoint: endpoint)
         } catch {
             return .rejected(.endpointConflict)
         }
@@ -3438,7 +3434,8 @@ public class CellResolver: CellResolverProtocol {
             do {
                 try await auditor.registerPersonalReference(live, endpoint: reference, identity: key)
                 cell = live
-            } catch ResolverAuditor.AuditorError.personalInstanceAlreadyRegistered {
+            } catch ResolverAuditor.AuditorError.personalInstanceAlreadyRegistered,
+                    ResolverAuditor.AuditorError.outdatedInstance {
                 // Unloaded and replaced while access was checked.
                 guard let newest = try await loadLiveCell(uuid: live.uuid, requireAccess: requireAccess) else {
                     throw CellSetupError.persistedCellUnavailable

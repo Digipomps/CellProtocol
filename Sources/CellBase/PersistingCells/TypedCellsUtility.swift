@@ -48,7 +48,7 @@ public class TypedCellUtility: TypedCellProtocol {
 
     public func loadTypedEmitCellResult(with uuid: String) -> TypedCellLoadResult {
         do {
-            return .loaded(try storage.loadEmitCell(with: uuid, decoder: decoder))
+            return .loaded(try StoredCellOrder.shared.read { try storage.loadEmitCell(with: uuid, decoder: decoder) })
         } catch {
             logLoadFailure(error, location: "uuid:\(uuid)")
             return Self.isMissingStoredCell(error) ? .missing : .unavailable
@@ -64,7 +64,7 @@ public class TypedCellUtility: TypedCellProtocol {
 
     public func loadTypedEmitCellResult(at path: String) -> TypedCellLoadResult {
         do {
-            return .loaded(try storage.loadEmitCell(at: path, decoder: decoder))
+            return .loaded(try StoredCellOrder.shared.read { try storage.loadEmitCell(at: path, decoder: decoder) })
         } catch {
             logLoadFailure(error, location: "path:\(path)")
             return Self.isMissingStoredCell(error) ? .missing : .unavailable
@@ -134,7 +134,9 @@ public class TypedCellUtility: TypedCellProtocol {
         cellName: String, cell: Codable, uuid: String, options: CellStorageWriteOptions, onlyIfNewest: Bool
     ) throws {
         try StoredCellOrder.shared.write(cell, uuid: uuid, onlyIfNewest: onlyIfNewest) {
+            let withdrawals = (cell as? GeneralCell)?.withdrawalsToStore() ?? []
             try storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+            (cell as? GeneralCell)?.withdrawalsAreStored(withdrawals)
         }
     }
 

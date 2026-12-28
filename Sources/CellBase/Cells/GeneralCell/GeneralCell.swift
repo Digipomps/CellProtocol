@@ -1852,6 +1852,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             restoring: persistedAuthorizationSnapshot()) else { return false }
         admissionTemplateLock.withLock {
             applyPersistedAuthorizationSnapshot(snapshot)
+            noteUnstoredWithdrawal(revocation.contractUUID)
             if snapshot.group != nil, persistedAuthorizationSnapshot().revision == snapshot.revision {
                 didWithdrawGroupAccess(uuid: revocation.subjectUUID, fingerprint: nil, invitationID: nil)
             }
@@ -3745,6 +3746,7 @@ extension GeneralCell: InvitableGroupProtocol {
                 revokedAt: authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
                 restoring: persistedAuthorizationSnapshot())
             applyPersistedAuthorizationSnapshot(snapshot)
+            noteUnstoredWithdrawal(id)
             didWithdrawGroupAccess(uuid: invitation.subjectUUID, fingerprint: invitation.signingKeyFingerprint,
                                    invitationID: invitation.id)
             return invitation
@@ -3795,15 +3797,28 @@ extension GeneralCell: InvitableGroupProtocol {
         try await storeWithdrawnAccess(withdrawal)
     }
 
+    /// Call under `admissionTemplateLock`, together with the withdrawal itself.
+    private func noteUnstoredWithdrawal(_ id: String) {
+        if persistancy == .persistant { unstoredWithdrawals.insert(id) }
+    }
+
+    /// The withdrawals a write that starts now will include.
+    func withdrawalsToStore() -> Set<String> {
+        admissionTemplateLock.withLock { unstoredWithdrawals }
+    }
+
+    func withdrawalsAreStored(_ ids: Set<String>) {
+        admissionTemplateLock.withLock { unstoredWithdrawals.subtract(ids) }
+    }
+
     /// Access the owner has withdrawn must not come back when the Cell is next
     /// read from disk. It has already ended in memory when this throws. Pass the
-    /// ID of a withdrawal that can only be made once, so that repeating it tries
-    /// to store it again.
+    /// ID of a withdrawal that can only be made once. It counts as stored as soon
+    /// as any write has included it, and can be repeated until then.
     private func storeWithdrawnAccess(_ withdrawal: String?) async throws {
         guard persistancy == .persistant else { return }
-        // Those already made are part of what is written now. A later one is not.
-        let included = admissionTemplateLock.withLock { unstoredWithdrawals }
-        let isStored: Bool
+        let included = withdrawalsToStore()
+        var isStored: Bool
         if CellBase.typedCellUtility == nil, (CellBase.defaultCellResolver as? CellResolver)?.tcUtility == nil {
             isStored = true // Nothing is ever stored here, so nothing can come back.
         } else if let resolver = CellBase.defaultCellResolver as? CellResolver {
@@ -3813,12 +3828,10 @@ extension GeneralCell: InvitableGroupProtocol {
         } else {
             isStored = false
         }
-        admissionTemplateLock.withLock {
-            if isStored {
-                unstoredWithdrawals.subtract(included)
-            } else if let withdrawal {
-                unstoredWithdrawals.insert(withdrawal)
-            }
+        if isStored {
+            withdrawalsAreStored(included)
+        } else if let withdrawal {
+            isStored = withdrawalsToStore().contains(withdrawal) == false
         }
         guard isStored else {
             CellBase.diagnosticLog("Withdrawn access is not stored for Cell \(uuid)", domain: .lifecycle)

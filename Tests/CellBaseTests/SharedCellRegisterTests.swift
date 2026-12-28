@@ -354,7 +354,7 @@ final class SharedCellRegisterTests: XCTestCase {
         do {
             try await resolver.auditor.registerPersonalReference(first, endpoint: name, identity: owner)
             XCTFail("a replaced instance became live again")
-        } catch ResolverAuditor.AuditorError.personalInstanceAlreadyRegistered {}
+        } catch ResolverAuditor.AuditorError.outdatedInstance {}
 
         try await restartOwned(name)
         let restored = try await resolve(uuid, owner)
@@ -362,24 +362,37 @@ final class SharedCellRegisterTests: XCTestCase {
         await assertRefused { try await self.resolve(uuid, members[0]) }
     }
 
-    func testNamedRestoreRefusesACopyReadBeforeTheLastWrite() async throws {
-        let owner = try await provision(domain)
-        let name = uniqueName()
-        let copy = await ColdLoadProbeCell(owner: owner)
-        copy.persistancy = .persistant
-        let readAt = StoredCellOrder.shared.writeCount(uuid: copy.uuid)
-        try resolver.tcUtility?.storeAsTypedCell(cellName: "ColdLoadProbeCell", cell: copy, uuid: copy.uuid)
+    // A host can read a Cell itself and hand it to the resolver later.
+    func testCopyReadBeforeTheLastWriteCannotBecomeLive() async throws {
+        let (name, owner, members, uuid) = try await createCellWithMembers()
+        guard case .loaded(let old) = await resolver.loadTypedEmitCellResult(with: uuid) else {
+            return XCTFail("the Cell is on disk")
+        }
+        let resolved = try await resolve(uuid, owner)
+        await (resolved as? GeneralCell)?.removeMember(member: members[0], requester: owner)
+        await resolver.auditor.evictCellInstance(uuid: uuid)
+
         do {
-            try await resolver.auditor.registerPersistedNamedReference(copy, endpoint: name, readAt: readAt)
-            XCTFail("the copy is outdated")
-        } catch ResolverAuditor.AuditorError.persistedInstanceAlreadyRegistered {}
-        let live = await resolver.auditor.loadCellInstance(forUUID: copy.uuid)
-        XCTAssertNil(live)
-        try await resolver.auditor.registerPersistedNamedReference(
-            copy, endpoint: name, readAt: StoredCellOrder.shared.writeCount(uuid: copy.uuid))
+            try await resolver.registerNamedEmitCell(
+                name: name, emitCell: old, scope: .identityUnique, identity: owner)
+            XCTFail("an outdated copy became live")
+        } catch ResolverAuditor.AuditorError.outdatedInstance {}
+        do {
+            try await resolver.auditor.registerPersistedNamedReference(old, endpoint: uniqueName())
+            XCTFail("an outdated copy became live")
+        } catch ResolverAuditor.AuditorError.outdatedInstance {}
+        await assertRefused { try await self.resolve(uuid, members[0]) }
     }
 
     func testUnstoredSignedRevocationCanBePresentedAgain() async throws {
+        try await assertSignedRevocationCanBeRepeatedUntilStored(isOrdinarySave: false)
+    }
+
+    func testOrdinarySaveSettlesAnUnstoredRevocation() async throws {
+        try await assertSignedRevocationCanBeRepeatedUntilStored(isOrdinarySave: true)
+    }
+
+    private func assertSignedRevocationCanBeRepeatedUntilStored(isOrdinarySave: Bool) async throws {
         let (name, owner, _, uuid) = try await createCellWithMembers()
         let resolved = try await resolve(uuid, owner)
         let live = try XCTUnwrap(resolved as? GeneralCell)
@@ -406,7 +419,9 @@ final class SharedCellRegisterTests: XCTestCase {
         await assertRefused { try await self.resolve(uuid, guest) }
 
         useStorage(PlainFileCellStorage(root: root))
-        let stored = await live.acceptExternallySignedRevocation(revocation)
+        let stored = await (isOrdinarySave
+            ? resolver.persistCellSnapshot(live)
+            : live.acceptExternallySignedRevocation(revocation))
         XCTAssertTrue(stored)
         let replay = await live.acceptExternallySignedRevocation(revocation)
         XCTAssertFalse(replay)
@@ -422,6 +437,8 @@ final class SharedCellRegisterTests: XCTestCase {
         let live = try XCTUnwrap(resolved as? GeneralCell)
         let guest = try await provision("guest")
         let invitation = try await live.invite(guest, expiresAt: nil, requester: owner)
+        let invitationIsStored = await resolver.persistCellSnapshot(live)
+        XCTAssertTrue(invitationIsStored)
 
         useStorage(PlainFileCellStorage(root: root, failsWrites: true))
         do {
