@@ -412,6 +412,15 @@ actor ResolverAuditor {
         }
     }
 
+    /// Registers a Cell just decoded from storage and returns the one live
+    /// instance for its UUID. When another load registered first, that instance
+    /// is returned and the decoded one must be dropped: two live copies would
+    /// each have their own members, revocations and pending writes.
+    func registerLoadedReference(_ cell: Emit, endpoint: String? = nil) throws -> Emit {
+        try registerReference(cell, endpoint: endpoint)
+        return cellInstanceDict[cell.uuid]?.emit ?? cell
+    }
+
     /// Atomically installs a previously validated persisted shared Cell under
     /// its manifest endpoint. Unlike the legacy `registerReference`, this also
     /// repairs the name mapping when the UUID is already known, and it never

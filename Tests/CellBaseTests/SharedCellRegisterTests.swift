@@ -215,6 +215,53 @@ final class SharedCellRegisterTests: XCTestCase {
         XCTAssertEqual(again.uuid, first.uuid)
     }
 
+    // MARK: One live Cell when an owner and its members open it at the same time
+
+    func testConcurrentColdOpenGivesOwnerAndMembersTheSameInstance() async throws {
+        let (name, owner, members, uuid) = try await createCellWithMembers()
+        let loads = ColdLoadProbeCell.Loads(delay: 100_000_000)
+        ColdLoadProbeCell.loads = loads
+        defer { ColdLoadProbeCell.loads = nil }
+
+        let opened = try await withThrowingTaskGroup(of: Emit.self) { group in
+            for _ in 0..<3 {
+                group.addTask { try await self.resolve(name, owner) }
+                for requester in [owner] + members {
+                    group.addTask { try await self.resolve(uuid, requester) }
+                }
+            }
+            return try await group.reduce(into: [Emit]()) { $0.append($1) }
+        }
+
+        let started = await loads.started
+        XCTAssertGreaterThan(started, 1, "the loads must overlap, or this test proves nothing")
+        XCTAssertEqual(Set(opened.map(ObjectIdentifier.init)).count, 1, "one stored Cell, one live copy")
+        let live = await resolver.auditor.loadCellInstance(forUUID: uuid)
+        XCTAssertTrue(live === opened[0])
+    }
+
+    // Access is decided by the live Cell. A copy read from disk before the owner
+    // removed the member must not let that member in afterwards.
+    func testMemberRemovedWhileItsColdLoadIsRunningIsRefused() async throws {
+        let (_, owner, members, uuid) = try await createCellWithMembers()
+        let loads = ColdLoadProbeCell.Loads(holdsFirst: true)
+        ColdLoadProbeCell.loads = loads
+        defer { ColdLoadProbeCell.loads = nil }
+
+        let late = Task { try await self.resolve(uuid, members[0]) }
+        while await loads.started == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+        let live = try await resolve(uuid, owner)
+        await (live as? GeneralCell)?.removeMember(member: members[0], requester: owner)
+        await loads.release()
+
+        do {
+            _ = try await late.value
+            XCTFail("a removed member must not get a Cell")
+        } catch CellSetupError.ownerAuthorityUnavailable {}
+        let other = try await resolve(uuid, members[1])
+        XCTAssertTrue(other === live, "the other member keeps its access")
+    }
+
     // MARK: Removal on request
 
     func testOnlyCellOwnerOrScaffoldOwnerCanRemoveAName() async throws {
@@ -315,6 +362,33 @@ final class SharedCellRegisterTests: XCTestCase {
         return (name, owner, try await resolve(name, owner))
     }
 
+    /// A stored Cell with an owner and two members, and nothing left in memory.
+    private func createCellWithMembers() async throws -> (String, Identity, [Identity], String) {
+        let owner = try await provision(domain)
+        let members = [try await provision("member-a"), try await provision("member-b")]
+        let name = uniqueName()
+        func registerOwned() async throws {
+            try await resolver.addCellResolve(name: name, cellScope: .identityUnique, persistency: .persistant,
+                                              identityDomain: domain, type: ColdLoadProbeCell.self)
+        }
+        try await registerOwned()
+        let resolved = try await resolve(name, owner)
+        let cell = try XCTUnwrap(resolved as? ColdLoadProbeCell)
+        cell.agreementTemplate.addGrant("r---", for: "shared")
+        for member in members {
+            let agreement = Agreement(owner: owner)
+            agreement.addGrant("r---", for: "shared")
+            let admission = await cell.addAgreement(agreement, for: member, authorizedBy: owner)
+            XCTAssertEqual(admission, .signed)
+        }
+        let stored = await resolver.persistCellSnapshot(cell)
+        XCTAssertTrue(stored)
+        await resolver.resetRuntimeStateForTesting()
+        useStorage(PlainFileCellStorage(root: root))
+        try await registerOwned()
+        return (name, owner, members, cell.uuid)
+    }
+
     /// Memory is gone and the host restores nothing. Only the disk remains.
     private func restart(_ name: String) async throws {
         await resolver.resetRuntimeStateForTesting()
@@ -362,6 +436,38 @@ final class SharedCellRegisterTests: XCTestCase {
     private func storedCellCount() throws -> Int {
         try FileManager.default.contentsOfDirectory(atPath: root.path)
             .filter { UUID(uuidString: $0) != nil }.count
+    }
+}
+
+/// Lets a test overlap cold loads: each load reports itself, then waits.
+private final class ColdLoadProbeCell: GeneralCell {
+    actor Loads {
+        private(set) var started = 0
+        private let delay: UInt64
+        private var isHolding: Bool
+
+        init(delay: UInt64 = 0, holdsFirst: Bool = false) {
+            self.delay = delay
+            isHolding = holdsFirst
+        }
+
+        func arrive() async {
+            started += 1
+            guard started == 1 || delay > 0 else { return }
+            if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+            while isHolding { try? await Task.sleep(nanoseconds: 5_000_000) }
+        }
+
+        func release() { isHolding = false }
+    }
+
+    static var loads: Loads?
+
+    required init(owner: Identity) async { await super.init(owner: owner) }
+    required init(from decoder: Decoder) throws { try super.init(from: decoder) }
+
+    override func installCellRuntimeBindingsForAccess() async throws {
+        await Self.loads?.arrive()
     }
 }
 
