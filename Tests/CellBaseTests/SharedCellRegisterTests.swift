@@ -331,6 +331,103 @@ final class SharedCellRegisterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), before)
     }
 
+    // The Cell was unloaded while someone still held it, and then read again.
+    // The old instance must not write over what the owner did in the new one.
+    func testReplacedInstanceCannotOverwriteTheOwnersLastChange() async throws {
+        let (name, owner, members, uuid) = try await createCellWithMembers()
+        let firstResolved = try await resolve(uuid, owner)
+        let first = try XCTUnwrap(firstResolved as? ColdLoadProbeCell)
+        await resolver.auditor.evictCellInstance(uuid: uuid)
+        let secondResolved = try await resolve(uuid, owner)
+        let second = try XCTUnwrap(secondResolved as? ColdLoadProbeCell)
+        XCTAssertFalse(first === second)
+        second.note = "the owner's last change"
+        await second.removeMember(member: members[0], requester: owner)
+
+        first.note = "old"
+        let overwrote = await resolver.persistCellSnapshot(first)
+        XCTAssertFalse(overwrote)
+
+        try await restartOwned(name)
+        let restored = try await resolve(uuid, owner)
+        XCTAssertEqual((restored as? ColdLoadProbeCell)?.note, "the owner's last change")
+        await assertRefused { try await self.resolve(uuid, members[0]) }
+    }
+
+    func testNamedRestoreRefusesACopyReadBeforeTheLastWrite() async throws {
+        let owner = try await provision(domain)
+        let name = uniqueName()
+        let copy = await ColdLoadProbeCell(owner: owner)
+        copy.persistancy = .persistant
+        let readAt = StoredCellOrder.shared.writeCount(uuid: copy.uuid)
+        try resolver.tcUtility?.storeAsTypedCell(cellName: "ColdLoadProbeCell", cell: copy, uuid: copy.uuid)
+        do {
+            try await resolver.auditor.registerPersistedNamedReference(copy, endpoint: name, readAt: readAt)
+            XCTFail("the copy is outdated")
+        } catch ResolverAuditor.AuditorError.persistedInstanceAlreadyRegistered {}
+        let live = await resolver.auditor.loadCellInstance(forUUID: copy.uuid)
+        XCTAssertNil(live)
+        try await resolver.auditor.registerPersistedNamedReference(
+            copy, endpoint: name, readAt: StoredCellOrder.shared.writeCount(uuid: copy.uuid))
+    }
+
+    func testUnstoredSignedRevocationCanBePresentedAgain() async throws {
+        let (name, owner, _, uuid) = try await createCellWithMembers()
+        let resolved = try await resolve(uuid, owner)
+        let live = try XCTUnwrap(resolved as? GeneralCell)
+        live.agreementTemplate.conditions = []
+        let guest = try await provision("guest")
+        let agreement = Agreement(owner: owner.publicIdentitySnapshot())
+        agreement.state = .signed
+        agreement.signatories = [owner.publicIdentitySnapshot(), guest.publicIdentitySnapshot()]
+        agreement.conditions = []
+        agreement.grants = [Grant(keypath: "shared", permission: "r---")]
+        agreement.duration = 600
+        let contract = try await Contract.signed(
+            agreement: agreement, issuer: owner, subject: guest.publicIdentitySnapshot(),
+            domain: live.identityDomain, issuedAt: Date(), targetCellUUID: uuid)
+        let admission = await live.acceptExternallySignedAgreement(contract, for: guest)
+        XCTAssertEqual(admission, .signed)
+        let admittedIsStored = await resolver.persistCellSnapshot(live)
+        XCTAssertTrue(admittedIsStored)
+        let revocation = try await ContractRevocation.signed(contract: contract, owner: owner)
+
+        useStorage(PlainFileCellStorage(root: root, failsWrites: true))
+        let unstored = await live.acceptExternallySignedRevocation(revocation)
+        XCTAssertFalse(unstored, "a revocation that is not stored must not be confirmed")
+        await assertRefused { try await self.resolve(uuid, guest) }
+
+        useStorage(PlainFileCellStorage(root: root))
+        let stored = await live.acceptExternallySignedRevocation(revocation)
+        XCTAssertTrue(stored)
+        let replay = await live.acceptExternallySignedRevocation(revocation)
+        XCTAssertFalse(replay)
+        try await restartOwned(name)
+        await assertRefused { try await self.resolve(uuid, guest) }
+    }
+
+    func testOnlyTheUnstoredInvitationCanBeRevokedAgain() async throws {
+        ColdLoadProbeCell.hasInvitations = true
+        defer { ColdLoadProbeCell.hasInvitations = false }
+        let (_, owner, _, uuid) = try await createCellWithMembers()
+        let resolved = try await resolve(uuid, owner)
+        let live = try XCTUnwrap(resolved as? GeneralCell)
+        let guest = try await provision("guest")
+        let invitation = try await live.invite(guest, expiresAt: nil, requester: owner)
+
+        useStorage(PlainFileCellStorage(root: root, failsWrites: true))
+        do {
+            try await live.revokeInvitation(id: invitation.id, requester: owner)
+            XCTFail("the owner must be told that the withdrawal is not stored")
+        } catch CellSetupError.persistedCellUnavailable {}
+        useStorage(PlainFileCellStorage(root: root))
+        do {
+            try await live.revokeInvitation(id: UUID().uuidString, requester: owner)
+            XCTFail("an unknown invitation is not a retry")
+        } catch FlowError.denied {}
+        try await live.revokeInvitation(id: invitation.id, requester: owner)
+    }
+
     // MARK: Removal on request
 
     func testOnlyCellOwnerOrScaffoldOwnerCanRemoveAName() async throws {
@@ -558,12 +655,27 @@ private final class ColdLoadProbeCell: GeneralCell {
     }
 
     static var loads: Loads?
+    static var hasInvitations = false
+
+    private enum CodingKeys: String, CodingKey { case note }
+    var note = ""
 
     required init(owner: Identity) async { await super.init(owner: owner) }
-    required init(from decoder: Decoder) throws { try super.init(from: decoder) }
+
+    required init(from decoder: Decoder) throws {
+        note = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .note)
+        try super.init(from: decoder)
+    }
+
+    override func encode(to encoder: Encoder) throws {
+        try super.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(note, forKey: .note)
+    }
 
     override func installCellRuntimeBindingsForAccess() async throws {
         await Self.loads?.arrive()
+        if Self.hasInvitations { try await enableGroupInvitations() }
     }
 }
 

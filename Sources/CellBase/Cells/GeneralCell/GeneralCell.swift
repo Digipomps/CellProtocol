@@ -293,7 +293,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
     @TaskLocal private static var admissionLookup: AdmissionLookup?
     private let admissionTemplateLock = NSRecursiveLock()
     /// Guarded by `admissionTemplateLock`.
-    private var withdrawalIsUnstored = false
+    private var unstoredWithdrawals = Set<String>()
     private var lapseRevisions: [AdmissionFactScope: UInt64] = [:]
     private var admissionSelectionRevision: UInt64 = 0
     private var admissionHandles: [String: AdmissionFactHandle] = [:]
@@ -1839,9 +1839,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
               revocation.issuedAt <= authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
               revocation.verify(owner: owner) else { return false }
         let current = await installedAuthorizationSnapshot()
-        if admissionTemplateLock.withLock({ withdrawalIsUnstored }),
-           revocation.issuedAt <= (current.revokedBefore[revocation.subjectUUID] ?? -.infinity) {
-            return (try? await storeWithdrawnAccess()) != nil
+        if admissionTemplateLock.withLock({ unstoredWithdrawals.contains(revocation.contractUUID) }) {
+            return (try? await storeWithdrawnAccess(revocation.contractUUID)) != nil
         }
         guard revocation.issuedAt > (current.revokedBefore[revocation.subjectUUID] ?? -.infinity),
               current.contracts.contains(where: {
@@ -1859,7 +1858,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         }
         await feedAuthorizations.revalidate(subjectUUID: revocation.subjectUUID)
         await didChangeAuthorizationMembership()
-        return (try? await storeWithdrawnAccess()) != nil
+        return (try? await storeWithdrawnAccess(revocation.contractUUID)) != nil
     }
 
     /// Keypaths a requester who is not the owner may contract for without the
@@ -3728,12 +3727,11 @@ extension GeneralCell: InvitableGroupProtocol {
 
     public final func revokeInvitation(id: String, requester: Identity) async throws {
         try await requireGroupOwner(requester)
-        let isRetry = admissionTemplateLock.withLock {
-            withdrawalIsUnstored && persistedAuthorizationSnapshot().group?.invitations.contains { $0.id == id } != true
+        if admissionTemplateLock.withLock({ unstoredWithdrawals.contains(id) }) {
+            return try await storeWithdrawnAccess(id)
         }
-        if isRetry { return try await storeWithdrawnAccess() }
         let invitation = try await revokeCurrentInvitation(id: id, on: auditor)
-        try await finishRemoval(uuid: invitation.subjectUUID, fingerprint: invitation.signingKeyFingerprint)
+        try await finishRemoval(uuid: invitation.subjectUUID, fingerprint: invitation.signingKeyFingerprint, withdrawal: id)
     }
 
     private func revokeCurrentInvitation(id: String, on auditor: isolated GeneralAuditor) throws -> GroupInvitation {
@@ -3787,24 +3785,40 @@ extension GeneralCell: InvitableGroupProtocol {
                                  factCutoff: snapshot.factCutoffs[scope])
     }
 
-    private func finishRemoval(uuid: String, fingerprint: String?) async throws {
+    private func finishRemoval(uuid: String, fingerprint: String?, withdrawal: String? = nil) async throws {
         await didChangeAuthorizationMembership()
         if let fingerprint {
             await feedAuthorizations.revalidate(lapsedSubjects: [.init(uuid: uuid, signingKeyFingerprint: fingerprint)])
         } else {
             await feedAuthorizations.revalidate(subjectUUID: uuid)
         }
-        try await storeWithdrawnAccess()
+        try await storeWithdrawnAccess(withdrawal)
     }
 
     /// Access the owner has withdrawn must not come back when the Cell is next
-    /// read from disk. It has already ended in memory when this throws, and
-    /// withdrawing it again tries to store it again.
-    private func storeWithdrawnAccess() async throws {
-        guard let resolver = CellBase.defaultCellResolver as? CellResolver else { return }
-        let stored = await resolver.storeWithdrawnAccess(of: self)
-        admissionTemplateLock.withLock { withdrawalIsUnstored = !stored }
-        guard stored else {
+    /// read from disk. It has already ended in memory when this throws. Pass the
+    /// ID of a withdrawal that can only be made once, so that repeating it tries
+    /// to store it again.
+    private func storeWithdrawnAccess(_ withdrawal: String?) async throws {
+        guard persistancy == .persistant else { return }
+        let isStored: Bool
+        if CellBase.typedCellUtility == nil, (CellBase.defaultCellResolver as? CellResolver)?.tcUtility == nil {
+            isStored = true // Nothing is ever stored here, so nothing can come back.
+        } else if let resolver = CellBase.defaultCellResolver as? CellResolver {
+            isStored = await resolver.storeWithdrawnAccess(of: self)
+        } else if case .missing? = CellBase.typedCellUtility?.loadTypedEmitCellResult(with: uuid) {
+            isStored = true
+        } else {
+            isStored = false
+        }
+        admissionTemplateLock.withLock {
+            if isStored {
+                unstoredWithdrawals.removeAll()
+            } else if let withdrawal {
+                unstoredWithdrawals.insert(withdrawal)
+            }
+        }
+        guard isStored else {
             CellBase.diagnosticLog("Withdrawn access is not stored for Cell \(uuid)", domain: .lifecycle)
             throw CellSetupError.persistedCellUnavailable
         }

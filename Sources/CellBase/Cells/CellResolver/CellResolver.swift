@@ -721,10 +721,7 @@ public class CellResolver: CellResolverProtocol {
     }
 
     /// False when a restart could bring back access the owner has withdrawn.
-    /// Only the live instance may store itself: an older copy would overwrite
-    /// newer data.
     func storeWithdrawnAccess(of cell: Emit) async -> Bool {
-        guard cell.persistancy == .persistant, tcUtility != nil else { return true }
         if await auditor.loadCellInstance(forUUID: cell.uuid) === cell {
             return await persistCellIfPossible(cell)
         }
@@ -2318,33 +2315,26 @@ public class CellResolver: CellResolverProtocol {
         requireAccess: (Emit) async throws -> Void
     ) async throws -> Emit? {
         while true {
-            let load = await auditor.beginLoad(uuid: uuid)
-            do {
-                let decoded: Emit
-                switch await loadTypedEmitCellResult(with: uuid) {
-                case .loaded(let loaded):
-                    decoded = loaded
-                case .missing:
-                    await auditor.endLoad(load)
-                    return nil
-                case .unavailable:
-                    throw unavailable
-                }
-                try await requireAccess(decoded)
-                _ = try await prepareCellForRuntime(decoded)
-                let registered = try await auditor.registerLoadedReference(decoded, endpoint: endpoint, load: load)
-                await auditor.endLoad(load)
-                // Nil: the Cell was live, stored and unloaded meanwhile. Read the newer data.
-                guard let live = registered else { continue }
-                if live !== decoded {
-                    // The live Cell's members may have changed since this one was read.
-                    try await requireAccess(live)
-                }
-                return live
-            } catch {
-                await auditor.endLoad(load)
-                throw error
+            let writeCount = StoredCellOrder.shared.writeCount(uuid: uuid)
+            let decoded: Emit
+            switch await loadTypedEmitCellResult(with: uuid) {
+            case .loaded(let loaded):
+                decoded = loaded
+            case .missing:
+                return nil
+            case .unavailable:
+                throw unavailable
             }
+            try await requireAccess(decoded)
+            _ = try await prepareCellForRuntime(decoded)
+            guard let live = try await auditor.registerLoadedReference(
+                decoded, endpoint: endpoint, readAt: writeCount
+            ) else { continue }
+            if live !== decoded {
+                // The live Cell's members may have changed since this one was read.
+                try await requireAccess(live)
+            }
+            return live
         }
     }
 
@@ -3120,6 +3110,7 @@ public class CellResolver: CellResolverProtocol {
             return .rejected(.resolveTypeMismatch)
         }
 
+        let writeCount = StoredCellOrder.shared.writeCount(uuid: uuid)
         let emitCell: Emit
         switch await loadTypedEmitCellResult(with: uuid) {
         case .loaded(let loaded):
@@ -3166,7 +3157,7 @@ public class CellResolver: CellResolverProtocol {
             return .rejected(.runtimePreparationFailed)
         }
         do {
-            try await auditor.registerPersistedNamedReference(emitCell, endpoint: endpoint)
+            try await auditor.registerPersistedNamedReference(emitCell, endpoint: endpoint, readAt: writeCount)
         } catch {
             return .rejected(.endpointConflict)
         }
