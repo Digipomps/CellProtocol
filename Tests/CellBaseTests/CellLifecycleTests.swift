@@ -157,9 +157,11 @@ final class CellLifecycleTests: XCTestCase {
         let responder = LifecycleResponder()
         resolver.setCellLifecycleEventResponder(responder)
 
+        // A Cell first swept after its expiry gets no warning, so the warning
+        // window must be longer than a stall on a busy test machine.
         let policy = CellLifecyclePolicy(
-            memoryTTL: 0.25,
-            warningLeadTime: 0.15,
+            memoryTTL: 3.0,
+            warningLeadTime: 2.9,
             persistedDataTTL: nil,
             memoryExpiryAction: .notifyOnly
         )
@@ -176,10 +178,10 @@ final class CellLifecycleTests: XCTestCase {
         let identity = await CellBase.defaultIdentityVault?.identity(for: "private", makeNewIfNotFound: true)
         let cell = try await resolver.cellAtEndpoint(endpoint: "cell:///\(name)", requester: identity!)
 
-        let gotWarning = await waitUntil(timeout: 2.0) {
+        let gotWarning = await waitUntil(timeout: 10.0) {
             await responder.recorder.hasEvent(type: .memoryTTLWarning, uuid: cell.uuid)
         }
-        let gotExpiry = await waitUntil(timeout: 2.0) {
+        let gotExpiry = await waitUntil(timeout: 10.0) {
             await responder.recorder.hasEvent(type: .memoryTTLExpired, uuid: cell.uuid)
         }
 
