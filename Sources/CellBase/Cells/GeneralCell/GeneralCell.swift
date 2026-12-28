@@ -1850,6 +1850,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             }
         }
         await feedAuthorizations.revalidate(subjectUUID: revocation.subjectUUID)
+        await persistWithdrawnAccess()
         return true
     }
 
@@ -3778,6 +3779,19 @@ extension GeneralCell: InvitableGroupProtocol {
             await feedAuthorizations.revalidate(lapsedSubjects: [.init(uuid: uuid, signingKeyFingerprint: fingerprint)])
         } else {
             await feedAuthorizations.revalidate(subjectUUID: uuid)
+        }
+        await persistWithdrawnAccess()
+    }
+
+    /// Access the owner has withdrawn must not come back when the Cell is next
+    /// read from disk. The withdrawal already applies in memory here; a failed
+    /// write is logged, because it would only show after a restart.
+    private func persistWithdrawnAccess() async {
+        guard persistancy == .persistant,
+              let resolver = CellBase.defaultCellResolver as? CellResolver,
+              await resolver.isLiveInstance(self) else { return }
+        if await resolver.persistCellSnapshot(self) == false {
+            CellBase.diagnosticLog("Withdrawn access is not saved for Cell \(uuid)", domain: .lifecycle)
         }
     }
 

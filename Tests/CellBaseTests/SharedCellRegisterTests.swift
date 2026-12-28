@@ -262,6 +262,20 @@ final class SharedCellRegisterTests: XCTestCase {
         XCTAssertTrue(other === live, "the other member keeps its access")
     }
 
+    func testRemovedMemberStaysRemovedAfterRestart() async throws {
+        let (name, owner, members, uuid) = try await createCellWithMembers()
+        let live = try await resolve(uuid, owner)
+        await (live as? GeneralCell)?.removeMember(member: members[0], requester: owner)
+
+        try await restartOwned(name)
+        do {
+            _ = try await resolve(uuid, members[0])
+            XCTFail("the owner's removal must outlive the process")
+        } catch CellSetupError.ownerAuthorityUnavailable {}
+        let other = try await resolve(uuid, members[1])
+        XCTAssertEqual(other.uuid, uuid, "the other member keeps its access")
+    }
+
     // MARK: Removal on request
 
     func testOnlyCellOwnerOrScaffoldOwnerCanRemoveAName() async throws {
@@ -367,11 +381,7 @@ final class SharedCellRegisterTests: XCTestCase {
         let owner = try await provision(domain)
         let members = [try await provision("member-a"), try await provision("member-b")]
         let name = uniqueName()
-        func registerOwned() async throws {
-            try await resolver.addCellResolve(name: name, cellScope: .identityUnique, persistency: .persistant,
-                                              identityDomain: domain, type: ColdLoadProbeCell.self)
-        }
-        try await registerOwned()
+        try await registerOwned(name)
         let resolved = try await resolve(name, owner)
         let cell = try XCTUnwrap(resolved as? ColdLoadProbeCell)
         cell.agreementTemplate.addGrant("r---", for: "shared")
@@ -383,10 +393,19 @@ final class SharedCellRegisterTests: XCTestCase {
         }
         let stored = await resolver.persistCellSnapshot(cell)
         XCTAssertTrue(stored)
+        try await restartOwned(name)
+        return (name, owner, members, cell.uuid)
+    }
+
+    private func registerOwned(_ name: String) async throws {
+        try await resolver.addCellResolve(name: name, cellScope: .identityUnique, persistency: .persistant,
+                                          identityDomain: domain, type: ColdLoadProbeCell.self)
+    }
+
+    private func restartOwned(_ name: String) async throws {
         await resolver.resetRuntimeStateForTesting()
         useStorage(PlainFileCellStorage(root: root))
-        try await registerOwned()
-        return (name, owner, members, cell.uuid)
+        try await registerOwned(name)
     }
 
     /// Memory is gone and the host restores nothing. Only the disk remains.

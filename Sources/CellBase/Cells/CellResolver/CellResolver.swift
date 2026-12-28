@@ -720,6 +720,11 @@ public class CellResolver: CellResolverProtocol {
         return await persistCellIfPossible(cell)
     }
 
+    /// A copy read from disk and not registered must never overwrite the live Cell.
+    func isLiveInstance(_ cell: Emit) async -> Bool {
+        await auditor.loadCellInstance(forUUID: cell.uuid) === cell
+    }
+
     private enum PersistOutcome: Equatable {
         case written
         case notPersisted
