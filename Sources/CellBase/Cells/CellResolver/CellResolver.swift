@@ -3435,8 +3435,16 @@ public class CellResolver: CellResolverProtocol {
         if let live = await auditor.loadIdentityCellInstance(name: reference, identity: key) {
             try await requireAccess(to: live)
             _ = try await prepareCellForRuntime(live)
-            try await auditor.registerPersonalReference(live, endpoint: reference, identity: key)
-            cell = live
+            do {
+                try await auditor.registerPersonalReference(live, endpoint: reference, identity: key)
+                cell = live
+            } catch ResolverAuditor.AuditorError.personalInstanceAlreadyRegistered {
+                // Unloaded and replaced while access was checked.
+                guard let newest = try await loadLiveCell(uuid: live.uuid, requireAccess: requireAccess) else {
+                    throw CellSetupError.persistedCellUnavailable
+                }
+                cell = newest
+            }
         } else if let uuid = await auditor.loadIdentityCellUuid(name: reference, identity: key) {
             guard let loaded = try await loadLiveCell(uuid: uuid, requireAccess: requireAccess) else {
                 throw CellSetupError.persistedCellUnavailable

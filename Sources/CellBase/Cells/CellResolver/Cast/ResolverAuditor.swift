@@ -405,7 +405,7 @@ actor ResolverAuditor {
         }
         let refCount = cellInstanceDict[cell.uuid]?.increment()
         if refCount == nil {
-            makeLive(cell)
+            try makeLive(cell)
             if let endpoint = endpoint {
                 try register(name: endpoint, for: cell.uuid)
             }
@@ -428,10 +428,11 @@ actor ResolverAuditor {
         return cellInstanceDict[cell.uuid]?.emit ?? cell
     }
 
-    /// The only way into `cellInstanceDict`.
-    private func makeLive(_ cell: Emit) {
-        if cell.persistancy == .persistant {
-            _ = StoredCellOrder.shared.makeLive(cell, uuid: cell.uuid)
+    /// The only way into `cellInstanceDict`. Throws for an instance that was
+    /// unloaded and has since been replaced by a newer one.
+    private func makeLive(_ cell: Emit) throws {
+        if cell.persistancy == .persistant, StoredCellOrder.shared.makeLive(cell, uuid: cell.uuid) == false {
+            throw AuditorError.personalInstanceAlreadyRegistered
         }
         cellInstanceDict[cell.uuid] = CellInstanceWrapper(emit: cell)
     }
@@ -460,7 +461,7 @@ actor ResolverAuditor {
         }
         try recordStoredSharedCell(uuid: cell.uuid, name: endpoint)
         if cellInstanceDict[cell.uuid] == nil {
-            makeLive(cell)
+            try makeLive(cell)
         }
         namedCellsDict[endpoint] = cell.uuid
         reversedNamedCellsDict[cell.uuid] = endpoint
@@ -568,7 +569,7 @@ actor ResolverAuditor {
                 // The identity/endpoint mapping is the already elected winner.
                 // Reattach its decoded instance only after the live object has
                 // been evicted; never replace a live object claiming that UUID.
-                makeLive(cell)
+                try makeLive(cell)
             }
             return
         }
@@ -577,7 +578,7 @@ actor ResolverAuditor {
             guard cellInstanceDict[cell.uuid] == nil else {
                 throw AuditorError.personalInstanceAlreadyRegistered
             }
-            makeLive(cell)
+            try makeLive(cell)
             personalCellReferenceDict[identity.uuid] = [endpoint: cell.uuid]
             return
         }
@@ -588,7 +589,7 @@ actor ResolverAuditor {
             }
             _ = cellInstanceDict[cell.uuid]?.increment()
         } else {
-            makeLive(cell)
+            try makeLive(cell)
         }
 
         personalCellReferenceDict[identity.uuid]?[endpoint] = cell.uuid

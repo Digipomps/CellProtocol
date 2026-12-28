@@ -3801,6 +3801,8 @@ extension GeneralCell: InvitableGroupProtocol {
     /// to store it again.
     private func storeWithdrawnAccess(_ withdrawal: String?) async throws {
         guard persistancy == .persistant else { return }
+        // Those already made are part of what is written now. A later one is not.
+        let included = admissionTemplateLock.withLock { unstoredWithdrawals }
         let isStored: Bool
         if CellBase.typedCellUtility == nil, (CellBase.defaultCellResolver as? CellResolver)?.tcUtility == nil {
             isStored = true // Nothing is ever stored here, so nothing can come back.
@@ -3813,7 +3815,7 @@ extension GeneralCell: InvitableGroupProtocol {
         }
         admissionTemplateLock.withLock {
             if isStored {
-                unstoredWithdrawals.removeAll()
+                unstoredWithdrawals.subtract(included)
             } else if let withdrawal {
                 unstoredWithdrawals.insert(withdrawal)
             }

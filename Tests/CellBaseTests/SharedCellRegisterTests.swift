@@ -347,6 +347,14 @@ final class SharedCellRegisterTests: XCTestCase {
         first.note = "old"
         let overwrote = await resolver.persistCellSnapshot(first)
         XCTAssertFalse(overwrote)
+        resolver.tcUtility?.storeAsTypedCell(cellName: "ColdLoadProbeCell", cell: first, uuid: uuid)
+
+        // Nor may it become live again once the new one is unloaded too.
+        await resolver.auditor.evictCellInstance(uuid: uuid)
+        do {
+            try await resolver.auditor.registerPersonalReference(first, endpoint: name, identity: owner)
+            XCTFail("a replaced instance became live again")
+        } catch ResolverAuditor.AuditorError.personalInstanceAlreadyRegistered {}
 
         try await restartOwned(name)
         let restored = try await resolve(uuid, owner)
@@ -409,7 +417,7 @@ final class SharedCellRegisterTests: XCTestCase {
     func testOnlyTheUnstoredInvitationCanBeRevokedAgain() async throws {
         ColdLoadProbeCell.hasInvitations = true
         defer { ColdLoadProbeCell.hasInvitations = false }
-        let (_, owner, _, uuid) = try await createCellWithMembers()
+        let (name, owner, _, uuid) = try await createCellWithMembers()
         let resolved = try await resolve(uuid, owner)
         let live = try XCTUnwrap(resolved as? GeneralCell)
         let guest = try await provision("guest")
@@ -426,6 +434,11 @@ final class SharedCellRegisterTests: XCTestCase {
             XCTFail("an unknown invitation is not a retry")
         } catch FlowError.denied {}
         try await live.revokeInvitation(id: invitation.id, requester: owner)
+
+        try await restartOwned(name)
+        let restored = try await resolve(uuid, owner)
+        let invitations = await (restored as? GeneralCell)?.currentAuthorizationSnapshot().group?.invitations
+        XCTAssertEqual(invitations?.count, 0)
     }
 
     // MARK: Removal on request
