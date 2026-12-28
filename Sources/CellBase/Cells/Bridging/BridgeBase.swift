@@ -1230,34 +1230,25 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
             }
 
             let resolvingIdentity = try inboundPublisherResolvingIdentity(for: requester)
-            let cacheKey = [channelSession?.generation ?? "host", resolvingIdentity.uuid, resolvingIdentity.signingPublicKeyFingerprint ?? ""].joined(separator: ":")
-            if let cached = try withCallbackStateLock({ () throws -> Emit? in
-                inboundCacheAccessObserver?()
-                guard !retired else { throw BridgeError.transportUnavailable }
-                return inboundEmitCellCache[cacheKey]
-            }) {
-                return cached
-            }
-
-            let resolved = try await resolver.cellAtEndpoint(
-                endpoint: "cell:///\(publisherUuid)",
-                requester: resolvingIdentity
-            )
-            await inboundResolutionObserver?()
-            return try withCallbackStateLock { () throws -> Emit in
-                inboundCacheAccessObserver?()
-                // A late resolution must not repopulate a retired or replaced generation.
-                guard !retired else { throw BridgeError.transportUnavailable }
-                guard currentSession === channelSessionValue else { throw BridgeChannelAuthentication.Failure.staleGeneration }
-                try currentSession.check(identity: requester, requiresIdentity: true)
-                if let cached = inboundEmitCellCache[cacheKey] { return cached }
-                let cost = cacheKey.utf8.count
-                if inboundEmitCellCache.count < inboundCacheMaximumCount,
-                   cost <= inboundCacheMaximumBytes - inboundCacheBytes {
-                    inboundEmitCellCache[cacheKey] = resolved
-                    inboundCacheBytes += cost
+            do {
+                return try await resolvedInboundPublisher(publisherUuid, resolver: resolver, as: resolvingIdentity,
+                    requester: requester, session: currentSession)
+            } catch CellSetupError.ownerAuthorityUnavailable {
+                // The host's lookup identity neither owns this concrete Cell nor
+                // holds a Contract in it. The authenticated peer may: ask the
+                // resolver again on the peer's own behalf. Its rule is unchanged
+                // (proven owner, or subject of an active signed Contract), and it
+                // demands the peer's key proof. Names stay with the host's lookup,
+                // because resolving a name can select or create a Cell.
+                guard let requester, inboundPublisherLookupIdentity != nil,
+                      !requester.referencesSameSigningIdentity(as: resolvingIdentity),
+                      UUID(uuidString: publisherUuid) != nil else {
+                    throw CellSetupError.ownerAuthorityUnavailable
                 }
-                return resolved
+                // Not kept: a revoked Contract must stop the next command, also
+                // one that only asks for the Cell's description.
+                return try await resolvedInboundPublisher(publisherUuid, resolver: resolver, as: requester,
+                    requester: requester, session: currentSession, keepsResult: false)
             }
         }
 
@@ -1266,6 +1257,42 @@ public class BridgeBase: BridgeProtocol, Emit, BridgeDelegateProtocol {
         }
 
         throw BridgeError.emitterUnavailable
+    }
+
+    private func resolvedInboundPublisher(_ publisherUuid: String, resolver: CellResolverProtocol,
+                                          as resolvingIdentity: Identity, requester: Identity?,
+                                          session currentSession: BridgeChannelSession,
+                                          keepsResult: Bool = true) async throws -> Emit {
+        let cacheKey = [channelSession?.generation ?? "host", resolvingIdentity.uuid, resolvingIdentity.signingPublicKeyFingerprint ?? ""].joined(separator: ":")
+        if let cached = try withCallbackStateLock({ () throws -> Emit? in
+            inboundCacheAccessObserver?()
+            guard !retired else { throw BridgeError.transportUnavailable }
+            return keepsResult ? inboundEmitCellCache[cacheKey] : nil
+        }) {
+            return cached
+        }
+
+        let resolved = try await resolver.cellAtEndpoint(
+            endpoint: "cell:///\(publisherUuid)",
+            requester: resolvingIdentity
+        )
+        await inboundResolutionObserver?()
+        return try withCallbackStateLock { () throws -> Emit in
+            inboundCacheAccessObserver?()
+            // A late resolution must not repopulate a retired or replaced generation.
+            guard !retired else { throw BridgeError.transportUnavailable }
+            guard currentSession === channelSessionValue else { throw BridgeChannelAuthentication.Failure.staleGeneration }
+            try currentSession.check(identity: requester, requiresIdentity: true)
+            guard keepsResult else { return resolved }
+            if let cached = inboundEmitCellCache[cacheKey] { return cached }
+            let cost = cacheKey.utf8.count
+            if inboundEmitCellCache.count < inboundCacheMaximumCount,
+               cost <= inboundCacheMaximumBytes - inboundCacheBytes {
+                inboundEmitCellCache[cacheKey] = resolved
+                inboundCacheBytes += cost
+            }
+            return resolved
+        }
     }
 
     private func inboundPublisherResolvingIdentity(for requester: Identity?) throws -> Identity {

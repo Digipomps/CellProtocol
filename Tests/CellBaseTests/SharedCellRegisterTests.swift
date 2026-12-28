@@ -267,6 +267,10 @@ final class SharedCellRegisterTests: XCTestCase {
         let first = try await resolve(name, owner)
         try await Task.sleep(nanoseconds: 400_000_000)
         await resolver.performLifecycleSweepNow()
+        // The resolver's own periodic sweep may have taken the expiry just before
+        // this one and still be deleting. Exactly one of them deletes; wait for it.
+        let deadline = Date().addingTimeInterval(10)
+        while try !storedNames().isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(first.uuid).path))
         XCTAssertEqual(try storedNames(), [:])
         let next = try await resolve(name, owner)

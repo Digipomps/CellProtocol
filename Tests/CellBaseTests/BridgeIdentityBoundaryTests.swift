@@ -312,6 +312,82 @@ final class BridgeIdentityBoundaryTests: XCTestCase {
                 transport.snapshot().filter { $0.command == .sign })
     }
 
+    private final class SharedSurface: GeneralCell {
+        required init(owner: Identity) async {
+            await super.init(owner: owner)
+            for key in ["shared", "private"] {
+                await addInterceptForGet(requester: owner, key: key) { _, _ in .string("\(key)-value") }
+            }
+        }
+        required init(from decoder: Decoder) throws { try super.init(from: decoder) }
+    }
+
+    // Function: a scaffold's bridge route looks Cells up as the scaffold. A
+    // member of a Cell someone else owns must still reach it by UUID, with its
+    // own key proof, for the keypaths its Contract names and nothing more.
+    func testContractSubjectReachesAnotherOwnersConcreteCellThroughHostLookup() async throws {
+        let clientVault = EphemeralIdentityVault()
+        let member = await clientVault.identity(for: "member", makeNewIfNotFound: true)!
+        let stranger = await clientVault.identity(for: "stranger", makeNewIfNotFound: true)!
+        let serverVault = EphemeralIdentityVault()
+        CellBase.defaultIdentityVault = serverVault
+        let house = await serverVault.identity(for: "house", makeNewIfNotFound: true)!
+        let resident = await serverVault.identity(for: "resident", makeNewIfNotFound: true)!
+        let resolver = CellResolver.sharedInstance
+        CellBase.defaultCellResolver = resolver
+        let name = "SharedSurface-\(UUID().uuidString)"
+        try await resolver.addCellResolve(name: name, cellScope: .identityUnique,
+            identityDomain: "shared-surface", type: SharedSurface.self)
+        let resolved = try await resolver.cellAtEndpoint(endpoint: "cell:///\(name)", requester: resident)
+        let cell = try XCTUnwrap(resolved as? SharedSurface)
+        cell.agreementTemplate.addGrant("r---", for: "shared")
+        let agreement = Agreement(owner: resident)
+        agreement.addGrant("r---", for: "shared")
+        let admission = await cell.addAgreement(agreement, for: member, authorizedBy: resident)
+        XCTAssertEqual(admission, .signed)
+
+        func open(as identity: Identity, scopes: [BridgeIdentityProofScope]) async throws
+            -> (client: BridgeBase, server: BridgeBase, incoming: PairedTransport) {
+            let outgoing = PairedTransport(), incoming = PairedTransport()
+            let client = try await BridgeBase(BridgeBase.Config(owner: identity, transport: outgoing,
+                connection: .outbound, identityProofScopes: scopes))
+            let server = try await BridgeBase(BridgeBase.Config(owner: house, transport: incoming,
+                connection: .inbound(publisherUuid: cell.uuid), inboundPublisherLookupIdentity: house))
+            try await client.setTransport(outgoing, connection: .outbound)
+            try await server.setTransport(incoming, connection: .inbound(publisherUuid: cell.uuid))
+            outgoing.peer = server
+            incoming.peer = client
+            for endpoint in [client, server] { try await authenticateBridgeFixture(endpoint, principal: identity) }
+            return (client, server, incoming)
+        }
+        func read(_ key: String, as identity: Identity,
+                  on bridge: (client: BridgeBase, server: BridgeBase, incoming: PairedTransport)) async -> ValueType? {
+            await bridge.client.sendCommand(command: .get, identity: identity, payload: .string(key))
+            return bridge.incoming.snapshot().last { $0.command == .response }?.payload
+        }
+        func isRefused(_ value: ValueType?) -> Bool {
+            guard case let .string(reason)? = value else { return false }
+            return reason.contains("ownerAuthorityUnavailable")
+        }
+        let scope = BridgeIdentityProofScope(domain: cell.identityDomain, resource: cell.uuid)
+
+        let bridge = try await open(as: member, scopes: [scope])
+        let shared = await read("shared", as: member, on: bridge)
+        XCTAssertEqual(shared, .string("shared-value"))
+        let unlisted = await read("private", as: member, on: bridge)
+        XCTAssertNotEqual(unlisted, .string("private-value"), "reaching the Cell must not grant an unlisted keypath")
+        let unproven = await read("shared", as: member, on: try await open(as: member, scopes: []))
+        XCTAssertTrue(isRefused(unproven), "no key proof, no Cell: \(String(describing: unproven))")
+        let foreign = await read("shared", as: stranger, on: try await open(as: stranger, scopes: [scope]))
+        XCTAssertTrue(isRefused(foreign), "no Contract, no Cell: \(String(describing: foreign))")
+
+        await cell.removeMember(member: member, requester: resident)
+        let revoked = await read("shared", as: member, on: bridge)
+        XCTAssertTrue(isRefused(revoked), "the open bridge must not keep the Cell: \(String(describing: revoked))")
+        let reopened = await read("shared", as: member, on: try await open(as: member, scopes: [scope]))
+        XCTAssertTrue(isRefused(reopened), "a removed member must be refused: \(String(describing: reopened))")
+    }
+
     func testCopiedPublicOwnerCannotUseServerVaultForProtectedRead() async throws {
         let result = try await readThroughBridge(peerControlsOwnerKey: false)
         XCTAssertNotEqual(result.response.payload, .string("protected-value"))
