@@ -157,9 +157,11 @@ final class CellLifecycleTests: XCTestCase {
         let responder = LifecycleResponder()
         resolver.setCellLifecycleEventResponder(responder)
 
+        // A Cell first swept after its expiry gets no warning, so the warning
+        // window must be longer than a stall on a busy test machine.
         let policy = CellLifecyclePolicy(
-            memoryTTL: 0.25,
-            warningLeadTime: 0.15,
+            memoryTTL: 3.0,
+            warningLeadTime: 2.9,
             persistedDataTTL: nil,
             memoryExpiryAction: .notifyOnly
         )
@@ -176,15 +178,48 @@ final class CellLifecycleTests: XCTestCase {
         let identity = await CellBase.defaultIdentityVault?.identity(for: "private", makeNewIfNotFound: true)
         let cell = try await resolver.cellAtEndpoint(endpoint: "cell:///\(name)", requester: identity!)
 
-        let gotWarning = await waitUntil(timeout: 2.0) {
+        let gotWarning = await waitUntil(timeout: 10.0) {
             await responder.recorder.hasEvent(type: .memoryTTLWarning, uuid: cell.uuid)
         }
-        let gotExpiry = await waitUntil(timeout: 2.0) {
+        let gotExpiry = await waitUntil(timeout: 10.0) {
             await responder.recorder.hasEvent(type: .memoryTTLExpired, uuid: cell.uuid)
         }
 
         XCTAssertTrue(gotWarning)
         XCTAssertTrue(gotExpiry)
+    }
+
+    /// The short warning window, with a controlled clock.
+    func testMemoryWarningComesInsideItsWindowAndNotAfterExpiry() async {
+        let start = Date(timeIntervalSince1970: 1_000)
+        func tracker() async -> ResolverLifecycleTracker {
+            let tracker = ResolverLifecycleTracker()
+            await tracker.trackCell(
+                uuid: "cell", endpoint: nil, identityUUID: nil, persistancy: .ephemeral, cellTypeName: "GeneralCell",
+                alertRecipientIdentityUUIDs: [], deleteIfUnfunded: false, fundedUntilTick: nil, fundingEnforced: false,
+                policy: CellLifecyclePolicy(memoryTTL: 0.25, warningLeadTime: 0.15, persistedDataTTL: nil,
+                                            memoryExpiryAction: .notifyOnly),
+                now: start
+            )
+            return tracker
+        }
+        func due(_ tracker: ResolverLifecycleTracker, after seconds: TimeInterval) async -> [String] {
+            await tracker.dueEvents(now: start.addingTimeInterval(seconds)).map {
+                switch $0 {
+                case .memoryWarning: return "warning"
+                case .memoryExpired: return "expired"
+                default: return "other"
+                }
+            }
+        }
+        let swept = await tracker()
+        for (seconds, expected) in [(0.05, []), (0.15, ["warning"]), (0.2, []), (0.25, ["expired"]), (0.3, [])] {
+            let events = await due(swept, after: seconds)
+            XCTAssertEqual(events, expected, "after \(seconds) s")
+        }
+        let sweptLate = await tracker()
+        let events = await due(sweptLate, after: 0.3)
+        XCTAssertEqual(events, ["expired"])
     }
 
     func testMemoryTTLCanBeExtendedFromLifecycleResponse() async throws {

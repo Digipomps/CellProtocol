@@ -720,6 +720,16 @@ public class CellResolver: CellResolverProtocol {
         return await persistCellIfPossible(cell)
     }
 
+    /// False when a restart could bring back access the owner has withdrawn.
+    func storeWithdrawnAccess(of cell: Emit) async -> Bool {
+        if await auditor.loadCellInstance(forUUID: cell.uuid) === cell {
+            return await persistCellIfPossible(cell)
+        }
+        // Hosts that keep their own storage work on Cells this resolver never stored.
+        if case .missing = await loadTypedEmitCellResult(with: cell.uuid) { return true }
+        return false
+    }
+
     private enum PersistOutcome: Equatable {
         case written
         case notPersisted
@@ -2294,52 +2304,71 @@ public class CellResolver: CellResolverProtocol {
     private func loadCellFromPersistance(uuid: String, requester: Identity) async throws -> Emit? {
         try await loadTypedEmitCell(with: uuid, requester: requester)
     }
+    /// Reads a Cell from storage and returns the one live instance of it, or nil
+    /// when nothing is stored. `requireAccess` must decide on the Cell it is
+    /// given: it is asked about the decoded Cell before anything is installed on
+    /// it, and about the live one when another load came first.
+    private func loadLiveCell(
+        uuid: String,
+        endpoint: String? = nil,
+        unavailable: Error = CellSetupError.persistedCellUnavailable,
+        requireAccess: (Emit) async throws -> Void
+    ) async throws -> Emit? {
+        while true {
+            let decoded: Emit
+            switch await loadTypedEmitCellResult(with: uuid) {
+            case .loaded(let loaded):
+                decoded = loaded
+            case .missing:
+                return nil
+            case .unavailable:
+                throw unavailable
+            }
+            try await requireAccess(decoded)
+            _ = try await prepareCellForRuntime(decoded)
+            guard let live = try await auditor.registerLoadedReference(decoded, endpoint: endpoint) else { continue }
+            if live !== decoded {
+                // The live Cell's members may have changed since this one was read.
+                try await requireAccess(live)
+            }
+            return live
+        }
+    }
+
     private func loadPersonalCellFromPersistance(name: String, identity: Identity,
                                                  namedRequest: BridgeIdentityProofScope? = nil) async throws -> Emit {
         guard let uuid = await auditor.loadIdentityCellUuid(name: name, identity: identity),
               tcUtility != nil || CellBase.typedCellUtility != nil else {
             throw PersonalCellPersistenceLoadError.unavailable
         }
-        let emitCell: Emit
-        switch await loadTypedEmitCellResult(with: uuid) {
-        case .loaded(let loaded):
-            emitCell = loaded
-        case .missing:
-            throw PersonalCellPersistenceLoadError.missing
-        case .unavailable:
-            throw PersonalCellPersistenceLoadError.unavailable
-        }
-
         // A persisted identity-unique mapping is metadata, not proof that
-        // the active requester owns the decoded Cell. Validate the stored
-        // signing identity before runtime readiness, because readiness may
+        // the active requester owns the decoded Cell. The stored signing
+        // identity is validated before runtime readiness, because readiness may
         // restore resolver mappings or install other process-wide state.
-        switch try await validateIdentityUniqueOwner(emitCell, requester: identity, namedRequest: namedRequest) {
-        case .valid:
-            break
-        case .mismatchedReference:
-            throw PersonalCellPersistenceLoadError.ownerReferenceMismatch
-        case .authorityUnproven:
-            CellBase.diagnosticLog(
-                "Refusing persisted identity-unique cell without owner key proof endpoint=\(name) cell=\(uuid)",
-                domain: .resolver
-            )
-            throw CellSetupError.ownerAuthorityUnavailable
+        let cell = try await loadLiveCell(uuid: uuid, unavailable: PersonalCellPersistenceLoadError.unavailable) { cell in
+            switch try await validateIdentityUniqueOwner(cell, requester: identity, namedRequest: namedRequest) {
+            case .valid:
+                break
+            case .mismatchedReference:
+                throw PersonalCellPersistenceLoadError.ownerReferenceMismatch
+            case .authorityUnproven:
+                CellBase.diagnosticLog(
+                    "Refusing persisted identity-unique cell without owner key proof endpoint=\(name) cell=\(uuid)",
+                    domain: .resolver
+                )
+                throw CellSetupError.ownerAuthorityUnavailable
+            }
         }
-
-        _ = try await prepareCellForRuntime(emitCell)
-        try await auditor.registerReference(emitCell)
+        guard let cell else { throw PersonalCellPersistenceLoadError.missing }
         await lifecycleTracker.touchPersistedCell(uuid: uuid)
-        return emitCell
+        return cell
     }
     /// Nil only when the name has never had a Cell. A name whose Cell is missing
     /// is an error: a new, empty Cell beside it would hide the loss.
     private func loadStoredSharedCell(name: String) async throws -> Emit? {
         guard let uuid = await auditor.celluuid(for: name) else { return nil }
         if let cell = try await loadTypedEmitCell(with: name) {
-            // Two requesters may load at the same time. Both get the instance
-            // that was registered first, so there is one live copy to store.
-            return await auditor.loadCellInstance(forUUID: uuid) ?? cell
+            return cell
         }
         CellBase.diagnosticLog(
             "Refusing shared endpoint=\(name): its stored cell \(uuid) is missing",
@@ -3142,39 +3171,30 @@ public class CellResolver: CellResolverProtocol {
         guard let uuid = isUUID(reference) ? reference : await auditor.celluuid(for: reference) else {
             return nil
         }
-        let emitCell: Emit
-        switch await loadTypedEmitCellResult(with: uuid) {
-        case .loaded(let loaded):
-            emitCell = loaded
-        case .missing:
-            return nil
-        case .unavailable:
-            throw CellSetupError.persistedCellUnavailable
-        }
-        await adoptEntityUniqueScopeIfRegistered(emitCell)
-        if emitCell.cellScope.isOwnerBound {
+        // A UUID is an address, not a name: it must not enter the name table.
+        let loaded = try await loadLiveCell(uuid: uuid, endpoint: isUUID(reference) ? nil : reference) { cell in
+            await adoptEntityUniqueScopeIfRegistered(cell)
+            guard cell.cellScope.isOwnerBound else { return }
             guard let requester else {
                 throw CellSetupError.ownerAuthorityUnavailable
             }
             if isUUID(reference) {
                 guard try await validatesIdentityUniqueDirectReferenceAccess(
-                    emitCell,
+                    cell,
                     requester: requester
                 ) else {
                     throw CellSetupError.ownerAuthorityUnavailable
                 }
             } else {
                 guard case .valid = try await validateIdentityUniqueOwner(
-                    emitCell,
+                    cell,
                     requester: requester
                 ) else {
                     throw CellSetupError.ownerAuthorityUnavailable
                 }
             }
         }
-        _ = try await prepareCellForRuntime(emitCell)
-        // A UUID is an address, not a name: it must not enter the name table.
-        try await auditor.registerReference(emitCell, endpoint: isUUID(reference) ? nil : reference)
+        guard let loaded else { return nil }
         let endpoint = isUUID(reference) ? await auditor.cellname(for: uuid) : reference
         if let endpoint,
            let policy = (await auditor.loadNamedResolve(endpoint))?.lifecyclePolicy,
@@ -3187,7 +3207,7 @@ public class CellResolver: CellResolverProtocol {
             )
         }
         await lifecycleTracker.touchPersistedCell(uuid: uuid)
-        return emitCell
+        return loaded
     }
 
     /// `namedRequest` is set only for a lookup by name in this scaffold's own
@@ -3399,25 +3419,37 @@ public class CellResolver: CellResolverProtocol {
             throw CellSetupError.ownerAuthorityUnavailable
         }
         guard key.uuid != identity.uuid else { return nil }
-        let cell: Emit
-        if let loaded = await auditor.loadIdentityCellInstance(name: reference, identity: key) {
-            cell = loaded
-        } else if let uuid = await auditor.loadIdentityCellUuid(name: reference, identity: key) {
-            switch await loadTypedEmitCellResult(with: uuid) {
-            case .loaded(let loaded): cell = loaded
-            case .missing, .unavailable: throw CellSetupError.persistedCellUnavailable
+        func requireAccess(to cell: Emit) async throws {
+            if cell.cellScope == .identityUnique, resolve?.cellScope == .entityUnique {
+                cell.cellScope = .entityUnique
             }
+            guard try await validatesEntityUniqueAccess(cell, requester: identity) else {
+                throw CellSetupError.ownerAuthorityUnavailable
+            }
+        }
+        let cell: Emit
+        if let live = await auditor.loadIdentityCellInstance(name: reference, identity: key) {
+            try await requireAccess(to: live)
+            _ = try await prepareCellForRuntime(live)
+            do {
+                try await auditor.registerPersonalReference(live, endpoint: reference, identity: key)
+                cell = live
+            } catch ResolverAuditor.AuditorError.personalInstanceAlreadyRegistered,
+                    ResolverAuditor.AuditorError.outdatedInstance {
+                // Unloaded and replaced while access was checked.
+                guard let newest = try await loadLiveCell(uuid: live.uuid, requireAccess: requireAccess) else {
+                    throw CellSetupError.persistedCellUnavailable
+                }
+                cell = newest
+            }
+        } else if let uuid = await auditor.loadIdentityCellUuid(name: reference, identity: key) {
+            guard let loaded = try await loadLiveCell(uuid: uuid, requireAccess: requireAccess) else {
+                throw CellSetupError.persistedCellUnavailable
+            }
+            cell = loaded
         } else {
             throw CellResolverError.cellNotFound
         }
-        if cell.cellScope == .identityUnique, resolve?.cellScope == .entityUnique {
-            cell.cellScope = .entityUnique
-        }
-        guard try await validatesEntityUniqueAccess(cell, requester: identity) else {
-            throw CellSetupError.ownerAuthorityUnavailable
-        }
-        _ = try await prepareCellForRuntime(cell)
-        try await auditor.registerPersonalReference(cell, endpoint: reference, identity: key)
         await applyLifecycleTrackingIfNeeded(cell: cell, resolve: resolve, endpoint: reference, identity: identity)
         return cell
     }
@@ -3465,20 +3497,12 @@ public class CellResolver: CellResolverProtocol {
         guard let uuid = await auditor.celluuid(for: name) else {
             return nil
         }
-        let emitCell: Emit
-        switch await loadTypedEmitCellResult(with: uuid) {
-        case .loaded(let loaded):
-            emitCell = loaded
-        case .missing:
-            return nil
-        case .unavailable:
-            throw CellSetupError.persistedCellUnavailable
+        let loaded = try await loadLiveCell(uuid: uuid, endpoint: name) { cell in
+            if cell.cellScope.isOwnerBound {
+                throw CellSetupError.ownerAuthorityUnavailable
+            }
         }
-        if emitCell.cellScope.isOwnerBound {
-            throw CellSetupError.ownerAuthorityUnavailable
-        }
-        _ = try await prepareCellForRuntime(emitCell)
-        try await auditor.registerReference(emitCell, endpoint: name)
+        guard let loaded else { return nil }
         if let policy = (await auditor.loadNamedResolve(name))?.lifecyclePolicy,
            let persistedTTL = policy.persistedDataTTL,
            persistedTTL > 0 {
@@ -3489,7 +3513,7 @@ public class CellResolver: CellResolverProtocol {
             )
         }
         await lifecycleTracker.touchPersistedCell(uuid: uuid)
-        return emitCell
+        return loaded
     }
 
     private func prepareCellForRuntime(_ cell: Emit) async throws -> Emit {

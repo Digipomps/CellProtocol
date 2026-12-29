@@ -16,6 +16,7 @@ actor ResolverAuditor {
         case duplicatedEndpointName
         case personalInstanceAlreadyRegistered
         case persistedInstanceAlreadyRegistered
+        case outdatedInstance
         /// The name belongs to a stored shared Cell. Nothing may take it over.
         case nameHeldByStoredCell
     }
@@ -405,11 +406,36 @@ actor ResolverAuditor {
         }
         let refCount = cellInstanceDict[cell.uuid]?.increment()
         if refCount == nil {
-            cellInstanceDict[cell.uuid] = CellInstanceWrapper( emit: cell)
+            try makeLive(cell)
             if let endpoint = endpoint {
                 try register(name: endpoint, for: cell.uuid)
             }
         }
+    }
+
+    /// Registers a Cell just decoded from storage and returns the one live
+    /// instance for its UUID. When another load registered first, that instance
+    /// is returned and the decoded one must be dropped: two live copies would
+    /// each have their own members, revocations and pending writes.
+    ///
+    /// Nil when the Cell has been stored since it was read. The decoded one is
+    /// then outdated, and the caller must read again.
+    func registerLoadedReference(_ cell: Emit, endpoint: String? = nil) throws -> Emit? {
+        do {
+            try registerReference(cell, endpoint: endpoint)
+        } catch AuditorError.outdatedInstance {
+            return nil
+        }
+        return cellInstanceDict[cell.uuid]?.emit ?? cell
+    }
+
+    /// The only way into `cellInstanceDict`. Throws for an instance that was
+    /// read before the latest write, or unloaded and replaced by a newer one.
+    private func makeLive(_ cell: Emit) throws {
+        if cell.persistancy == .persistant, StoredCellOrder.shared.makeLive(cell, uuid: cell.uuid) == false {
+            throw AuditorError.outdatedInstance
+        }
+        cellInstanceDict[cell.uuid] = CellInstanceWrapper(emit: cell)
     }
 
     /// Atomically installs a previously validated persisted shared Cell under
@@ -429,9 +455,14 @@ actor ResolverAuditor {
         if let existing = cellInstanceDict[cell.uuid], existing.emit !== cell {
             throw AuditorError.persistedInstanceAlreadyRegistered
         }
-        try recordStoredSharedCell(uuid: cell.uuid, name: endpoint)
-        if cellInstanceDict[cell.uuid] == nil {
-            cellInstanceDict[cell.uuid] = CellInstanceWrapper(emit: cell)
+        // An outdated candidate must not reach the stored register.
+        let isNew = cellInstanceDict[cell.uuid] == nil
+        if isNew { try makeLive(cell) }
+        do {
+            try recordStoredSharedCell(uuid: cell.uuid, name: endpoint)
+        } catch {
+            if isNew { cellInstanceDict[cell.uuid] = nil }
+            throw error
         }
         namedCellsDict[endpoint] = cell.uuid
         reversedNamedCellsDict[cell.uuid] = endpoint
@@ -539,7 +570,7 @@ actor ResolverAuditor {
                 // The identity/endpoint mapping is the already elected winner.
                 // Reattach its decoded instance only after the live object has
                 // been evicted; never replace a live object claiming that UUID.
-                cellInstanceDict[cell.uuid] = CellInstanceWrapper(emit: cell)
+                try makeLive(cell)
             }
             return
         }
@@ -548,7 +579,7 @@ actor ResolverAuditor {
             guard cellInstanceDict[cell.uuid] == nil else {
                 throw AuditorError.personalInstanceAlreadyRegistered
             }
-            cellInstanceDict[cell.uuid] = CellInstanceWrapper(emit: cell)
+            try makeLive(cell)
             personalCellReferenceDict[identity.uuid] = [endpoint: cell.uuid]
             return
         }
@@ -559,7 +590,7 @@ actor ResolverAuditor {
             }
             _ = cellInstanceDict[cell.uuid]?.increment()
         } else {
-            cellInstanceDict[cell.uuid] = CellInstanceWrapper(emit: cell)
+            try makeLive(cell)
         }
 
         personalCellReferenceDict[identity.uuid]?[endpoint] = cell.uuid

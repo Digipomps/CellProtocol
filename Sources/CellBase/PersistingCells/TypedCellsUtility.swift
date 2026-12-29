@@ -48,7 +48,7 @@ public class TypedCellUtility: TypedCellProtocol {
 
     public func loadTypedEmitCellResult(with uuid: String) -> TypedCellLoadResult {
         do {
-            return .loaded(try storage.loadEmitCell(with: uuid, decoder: decoder))
+            return .loaded(try StoredCellOrder.shared.read { try storage.loadEmitCell(with: uuid, decoder: decoder) })
         } catch {
             logLoadFailure(error, location: "uuid:\(uuid)")
             return Self.isMissingStoredCell(error) ? .missing : .unavailable
@@ -64,7 +64,7 @@ public class TypedCellUtility: TypedCellProtocol {
 
     public func loadTypedEmitCellResult(at path: String) -> TypedCellLoadResult {
         do {
-            return .loaded(try storage.loadEmitCell(at: path, decoder: decoder))
+            return .loaded(try StoredCellOrder.shared.read { try storage.loadEmitCell(at: path, decoder: decoder) })
         } catch {
             logLoadFailure(error, location: "path:\(path)")
             return Self.isMissingStoredCell(error) ? .missing : .unavailable
@@ -100,7 +100,7 @@ public class TypedCellUtility: TypedCellProtocol {
         options: CellStorageWriteOptions
     ) {
         do {
-            try storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+            try store(cellName: cellName, cell: cell, uuid: uuid, options: options, onlyIfNewest: false)
         } catch {
             CellBase.diagnosticLog(
                 "Persisting typed cell failed for \(uuid) with error: \(error)",
@@ -111,7 +111,8 @@ public class TypedCellUtility: TypedCellProtocol {
 
     /// Same write as `storeAsTypedCell`, but the failure reaches the caller.
     /// The resolver uses it wherever a lost write would otherwise turn into a
-    /// silently missing Cell at the next start.
+    /// silently missing Cell at the next start. An instance that a newer one has
+    /// replaced is refused, so it cannot overwrite what the newer one stored.
     public func storeAsTypedCellChecked(
         cellName: String,
         cell: Codable,
@@ -119,13 +120,28 @@ public class TypedCellUtility: TypedCellProtocol {
         options: CellStorageWriteOptions
     ) throws {
         do {
-            try storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+            try store(cellName: cellName, cell: cell, uuid: uuid, options: options, onlyIfNewest: true)
         } catch {
             CellBase.diagnosticLog(
                 "Persisting typed cell failed for \(uuid) with error: \(error)",
                 domain: .lifecycle
             )
             throw error
+        }
+    }
+
+    private func store(
+        cellName: String, cell: Codable, uuid: String, options: CellStorageWriteOptions, onlyIfNewest: Bool
+    ) throws {
+        try StoredCellOrder.shared.write(cell, uuid: uuid, onlyIfNewest: onlyIfNewest) {
+            let write = {
+                try self.storage.storeCell(cellName: cellName, cell: cell, uuid: uuid, options: options)
+            }
+            if let cell = cell as? GeneralCell {
+                try cell.trackingStoredWithdrawals(write)
+            } else {
+                try write()
+            }
         }
     }
 
