@@ -40,10 +40,18 @@ sent again on the next edit, Flow element, connection or activation.
 There is no heartbeat. Whether a marked passage still counts for writing help
 after 90 seconds is decided by the document cell, not by this client.
 
-## Dependency
+## Dependency that is not met yet
 
-Live updates need Flow to reach Porthole. When the bridge channel ends, Flow must
-be subscribed again by the bridge or Porthole; the editor does not do this. See
-`RichDocumentFlowOverBridgeTests`.
+Live updates need Flow to reach Porthole for as long as the document is open.
+Measured 2026-12-29 in `RichDocumentFlowOverBridgeTests`:
+
+- While the bridge channel lives, `document.change` reaches the host.
+- After the channel is replaced, a cell that subscribed earlier hears nothing and
+  is not told. A cell that subscribes on the new channel does hear.
+
+A channel lives 300 seconds. Until the bridge resumes subscriptions, an open
+editor shows other people's changes only when one of the other read events above
+happens. The fix belongs to the bridge; the editor has no timed fallback. Do not
+release this editor before that fix.
 
 Tests: `RichDocumentWithoutPollingTests` (steered clock), `RichDocumentSessionTests`.
