@@ -103,7 +103,7 @@ final class BridgeIdentityProofAuthorization {
             return
         }
         switch command.command {
-        case .description, .admit, .agreement, .feed, .get, .set, .connectEmitter,
+        case .description, .admit, .agreement, .contract, .revocation, .feed, .get, .set, .connectEmitter,
              .absorbFlow, .removeConnecion, .dropFlow, .disconnectAll, .unsubscribeAll:
             break
         default:

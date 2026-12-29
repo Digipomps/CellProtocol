@@ -10,6 +10,10 @@ public enum Command: String, CaseIterable {
     //Emit protocol
     case admit
     case agreement
+    /// Owner-signed Contract (`&string` = its JSON), answered with `&agreementState`.
+    case contract
+    /// Owner-signed ContractRevocation (`&string` = its JSON), answered with `bool`.
+    case revocation
     case feed
     case stopFeed
     case openChannel

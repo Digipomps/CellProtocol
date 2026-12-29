@@ -30,6 +30,12 @@ public protocol Emit: AnyObject {
     func admit(context: ConnectContext) async -> ConnectState 
     func close(requester: Identity)
     func addAgreement(_ contract: Agreement, for identity: Identity) async throws -> AgreementState
+    /// Presents an owner-signed, cell-bound Contract for its proven subject.
+    /// Local and remote (bridged) cells consume it through this same call.
+    func acceptExternallySignedAgreement(_ contract: Contract, for identity: Identity) async throws -> AgreementState
+    /// Presents an owner-signed, cell-bound revocation. The owner signature is
+    /// the authority; `requester` only identifies who delivered it.
+    func acceptExternallySignedRevocation(_ revocation: ContractRevocation, requester: Identity) async throws -> Bool
     func advertise(for requester: Identity) async throws -> AnyCell
     func state(requester: Identity) async throws -> ValueType
     var uuid: String { get }
@@ -40,6 +46,17 @@ public protocol Emit: AnyObject {
     func getOwner(requester: Identity) async throws -> Identity
     func getEmitterWithUUID(_ uuid: String, requester: Identity) async -> Emit?
     
+}
+
+public extension Emit {
+    /// Emitters without an authorization store cannot install a contract.
+    func acceptExternallySignedAgreement(_ contract: Contract, for identity: Identity) async throws -> AgreementState {
+        .rejected
+    }
+
+    func acceptExternallySignedRevocation(_ revocation: ContractRevocation, requester: Identity) async throws -> Bool {
+        false
+    }
 }
 
 //public protocol Lookupable {

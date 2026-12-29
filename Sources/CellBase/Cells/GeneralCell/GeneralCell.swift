@@ -1830,6 +1830,13 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         return .signed
     }
 
+    /// `Emit` entry point (local or bridged). The owner signature is the
+    /// authority; the requester only delivers it, so this forwards unchanged.
+    public func acceptExternallySignedRevocation(_ presented: ContractRevocation, requester: Identity) async -> Bool {
+        _ = requester
+        return await acceptExternallySignedRevocation(presented)
+    }
+
     /// Applies a cell-bound owner signature without requiring an owner key on the host.
     /// False also when the access has ended but could not be stored; presenting
     /// the same revocation again then retries the write.
