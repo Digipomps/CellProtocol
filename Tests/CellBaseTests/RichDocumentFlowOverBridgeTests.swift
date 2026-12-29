@@ -117,16 +117,36 @@ final class RichDocumentFlowOverBridgeTests: XCTestCase {
     // test.native.flow-etter-brudd, part 2: the channel ends exactly as when its
     // 300 s are over, and a new authenticated channel is put on the same bridges.
     func testDocumentChangeReachesTheHostAfterTheChannelWasReplaced() async throws {
+        let begun = Date()
+        func step(_ name: String) { print("MAALING \(name): \(String(format: "%.2f", Date().timeIntervalSince(begun))) s") }
         let route = try await route()
+        step("satt opp")
         let before = await arrives("before", on: route, within: 5)
         XCTAssertTrue(before)
+        step("foer bytte")
         for end in [route.client, route.server] {
             let session = try XCTUnwrap(end.transport?.channelSession)
             await end.channelDidClose(session)
         }
         for end in [route.client, route.server] { try await authenticateBridgeFixture(end, principal: route.owner) }
+        step("ny kanal")
         let after = await arrives("after", on: route, within: 5)
-        print("MAALING flow-etter-brudd: etter=\(after) porthole-flow-avsluttet=\(route.ended.isSet)")
+        step("etter bytte")
+
+        // Control: the new channel itself carries Flow to someone who subscribes now.
+        let newcomer = await GeneralCell(owner: route.owner)
+        _ = try await newcomer.attach(emitter: route.client, label: "document", requester: route.owner)
+        try await newcomer.absorbFlow(label: "document", requester: route.owner)
+        let heard = XCTestExpectation(description: "control")
+        heard.assertForOverFulfill = false
+        let watch = try await newcomer.flow(requester: route.owner)
+            .sink(receiveCompletion: { _ in }, receiveValue: { if $0.id == "control" { heard.fulfill() } })
+        announce("control", on: route)
+        let control = await XCTWaiter().fulfillment(of: [heard], timeout: 5) == .completed
+        watch.cancel()
+        step("kontroll")
+        print("MAALING flow-etter-brudd: etter=\(after) kontroll=\(control) porthole-flow-avsluttet=\(route.ended.isSet)")
+        XCTAssertTrue(control, "the new channel must work, or this test says nothing about the old subscription")
         XCTAssertTrue(after, "Flow must continue without the user doing anything (B2)")
     }
 }
