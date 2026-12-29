@@ -60,15 +60,11 @@ final class RichDocumentFlowOverBridgeTests: XCTestCase {
         let resolver = MockCellResolver()
         CellBase.defaultCellResolver = resolver
         try await resolver.registerNamedEmitCell(name: "Document", emitCell: document, scope: .template, identity: owner)
-        let outgoing = PairedTransport(), incoming = PairedTransport()
-        let client = try await BridgeBase(.init(owner: owner, transport: outgoing, connection: .outbound,
+        let client = try await BridgeBase(.init(owner: owner, transport: PairedTransport(), connection: .outbound,
             identityProofScopes: [.init(domain: document.identityDomain, resource: document.uuid)]))
-        let server = try await BridgeBase(.init(owner: owner, transport: incoming,
+        let server = try await BridgeBase(.init(owner: owner, transport: PairedTransport(),
             connection: .inbound(publisherUuid: "Document"), inboundPublisherLookupIdentity: owner))
-        try await client.setTransport(outgoing, connection: .outbound)
-        try await server.setTransport(incoming, connection: .inbound(publisherUuid: "Document"))
-        outgoing.peer = server; incoming.peer = client
-        for end in [client, server] { try await authenticateBridgeFixture(end, principal: owner) }
+        try await openChannel(from: client, to: server, principal: owner)
 
         let porthole = await GeneralCell(owner: owner)
         let state = try await porthole.attach(emitter: client, label: "document", requester: owner)
@@ -83,6 +79,16 @@ final class RichDocumentFlowOverBridgeTests: XCTestCase {
             })
         return Route(owner: owner, document: document, client: client, server: server, porthole: porthole,
                      viewModel: viewModel, subscription: subscription, ended: ended)
+    }
+
+    /// New transports each time: the fixture wraps the bridge's current transport,
+    /// so reusing it would send the new channel through the closed one.
+    private func openChannel(from client: BridgeBase, to server: BridgeBase, principal: Identity) async throws {
+        let outgoing = PairedTransport(), incoming = PairedTransport()
+        outgoing.peer = server; incoming.peer = client
+        try await client.setTransport(outgoing, connection: .outbound)
+        try await server.setTransport(incoming, connection: .inbound(publisherUuid: "Document"))
+        for end in [client, server] { try await authenticateBridgeFixture(end, principal: principal) }
     }
 
     private func announce(_ id: String, on route: Route) {
@@ -128,14 +134,15 @@ final class RichDocumentFlowOverBridgeTests: XCTestCase {
             let session = try XCTUnwrap(end.transport?.channelSession)
             await end.channelDidClose(session)
         }
-        for end in [route.client, route.server] { try await authenticateBridgeFixture(end, principal: route.owner) }
+        try await openChannel(from: route.client, to: route.server, principal: route.owner)
         step("ny kanal")
         let after = await arrives("after", on: route, within: 5)
         step("etter bytte")
 
         // Control: the new channel itself carries Flow to someone who subscribes now.
         let newcomer = await GeneralCell(owner: route.owner)
-        _ = try await newcomer.attach(emitter: route.client, label: "document", requester: route.owner)
+        let attached = try await newcomer.attach(emitter: route.client, label: "document", requester: route.owner)
+        XCTAssertEqual(attached, .connected)
         try await newcomer.absorbFlow(label: "document", requester: route.owner)
         let heard = XCTestExpectation(description: "control")
         heard.assertForOverFulfill = false
