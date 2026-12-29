@@ -556,7 +556,8 @@ private struct RichDocumentHostView: View {
                 ?? FileManager.default.temporaryDirectory).appendingPathComponent("HAVEN/DocumentDrafts", isDirectory: true)
             let session = RichDocumentSession(transport: transport, drafts: RichDocumentFileDraftStore(directory: directory))
             let model = RichDocumentEditorModel(session: session)
-            model.start(flow: viewModel.$flowElements.compactMap(\.first).setFailureType(to: Error.self).eraseToAnyPublisher())
+            model.start(flow: RichDocumentHostSignals.newest(in: viewModel.$flowElements.eraseToAnyPublisher()),
+                        wake: RichDocumentHostSignals.wake())
             return model
         }
         switch kind {

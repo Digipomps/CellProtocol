@@ -160,6 +160,8 @@ extension RichDocumentTextView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: RichDocumentUITextView, coordinator: Coordinator) {
+        // A replacement view may already show the same model.
+        guard coordinator.model.surface == nil || coordinator.model.surface === view else { return }
         coordinator.model.stop()
     }
 
@@ -248,6 +250,8 @@ extension RichDocumentTextView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        // A replacement view may already show the same model.
+        guard coordinator.model.surface == nil || coordinator.model.surface === scroll.documentView else { return }
         coordinator.model.stop()
     }
 

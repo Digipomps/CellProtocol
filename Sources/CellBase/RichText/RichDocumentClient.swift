@@ -213,7 +213,7 @@ public enum RichDocumentStatus: Equatable, Sendable {
         case .saving: return "Lagrer endringer …"
         case .saved: return "Alle endringer er lagret i dokumentcellen"
         case .offline(let pending): return pending == 1 ? "Venter på nett · 1 endring lagret på enheten" : "Venter på nett · \(pending) endringer lagret på enheten"
-        case .waitingForSafeStorage: return "Venter på sikker lagring. Utkastet beholdes; prøver igjen …"
+        case .waitingForSafeStorage: return "Venter på sikker lagring. Utkastet er beholdt og sendes ved neste endring."
         case .denied: return "Du har ikke tilgang til å skrive i dette dokumentet."
         case .historyGap: return "Endringshistorikken er ufullstendig. Eksporter utkastet før du åpner dokumentet på nytt."
         case .rejected(let status): return "Endringen ble avvist (\(status)). Utkastet er beholdt; eksporter en kopi."
@@ -238,6 +238,20 @@ public enum RichDocumentMetaResult: Equatable, Sendable {
     case failed(String)
 }
 
+/// Time as the document client sees it, so tests can steer it. `wait` is only
+/// used for one-shot deadlines: the next retry while the cell is out of reach,
+/// the pause after the cursor moved, and the next expiry of another caret.
+public struct RichDocumentClock: Sendable {
+    public var now: @Sendable () -> Date
+    public var wait: @Sendable (TimeInterval) async throws -> Void
+    public init(now: @escaping @Sendable () -> Date, wait: @escaping @Sendable (TimeInterval) async throws -> Void) {
+        self.now = now; self.wait = wait
+    }
+    public static let system = RichDocumentClock(
+        now: { Date() },
+        wait: { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) })
+}
+
 /// Runs on the main actor, like the web adapter on its one thread: a local
 /// edit, a remote change and the editor's view of the document are always
 /// applied in the order they happen. Network calls suspend without blocking.
@@ -246,7 +260,11 @@ public final class RichDocumentSession {
     public nonisolated let clientId: String
     private let transport: RichDocumentTransport
     private let drafts: RichDocumentDraftStore?
-    private let retryDelay: UInt64
+    public nonisolated let clock: RichDocumentClock
+    private let retryDelay: TimeInterval
+    private let maximumRetryDelay: TimeInterval
+    private var failedAttempts = 0
+    private var wantsReads = true
     private var listener: ((RichDocumentSessionUpdate) -> Void)?
 
     private var latest: RichDocumentSnapshot?
@@ -263,12 +281,15 @@ public final class RichDocumentSession {
     public private(set) var status: RichDocumentStatus = .opening
 
     nonisolated public init(transport: RichDocumentTransport, drafts: RichDocumentDraftStore? = nil,
-                clientId: String = UUID().uuidString, retryDelay: Double = 2.5) {
+                clientId: String = UUID().uuidString, retryDelay: Double = 1,
+                maximumRetryDelay: Double = 60, clock: RichDocumentClock = .system) {
         self.transport = transport
         self.drafts = drafts
         self.clientId = clientId
         self.effectiveClientId = clientId
-        self.retryDelay = UInt64(max(0, retryDelay) * 1_000_000_000)
+        self.retryDelay = max(0, retryDelay)
+        self.maximumRetryDelay = max(self.retryDelay, maximumRetryDelay)
+        self.clock = clock
     }
 
     public func setListener(_ listener: ((RichDocumentSessionUpdate) -> Void)?) { self.listener = listener }
@@ -292,21 +313,41 @@ public final class RichDocumentSession {
         setStatus(queue.isEmpty ? .saved : .saving(pending: queue.count))
     }
 
-    /// Reads `document.current` and folds it in.
+    /// Reads `document.current` and folds it in. When the cell cannot be
+    /// reached the read is retried with growing delay until it can.
     @discardableResult
     public func refresh() async -> Bool {
         do {
             guard let value = try await transport.current() else { return false }
-            if case .string(let text) = value, text == "denied" {
-                readOnly = true; stopped = true; setStatus(.denied); return false
-            }
+            if case .string(let text) = value, text == "denied" { accessDenied(); return false }
             guard let snapshot = RichDocumentSnapshot(value: value) else { return false }
             accept(snapshot)
             return true
         } catch {
+            if Self.isDenial(error) { accessDenied(); return false }
             if confirmedDocumentId != nil { setStatus(.offline(pending: queue.count)) }
+            scheduleRetry()
             return false
         }
+    }
+
+    /// False while no surface shows the document: an unreachable cell is then
+    /// only retried for text that is not delivered yet.
+    public func setWantsReads(_ value: Bool) {
+        wantsReads = value
+        if !value, queue.isEmpty { cancelRetry(); failedAttempts = 0 }
+    }
+
+    private func accessDenied() { cellWasReached(); readOnly = true; stopped = true; setStatus(.denied) }
+
+    /// A refusal is an answer: the cell was reached, and asking again on a
+    /// timer would not change it.
+    nonisolated static func isDenial(_ error: Error) -> Bool {
+        if case CellAuthorizationError.denied = error { return true }
+        if case StreamState.denied = error { return true }
+        if case FlowError.denied = error { return true }
+        if case GeneralCell.KeyValueErrors.denied = error { return true }
+        return false
     }
 
     /// Marks the session read-only (requester lacks write access); nothing is sent.
@@ -314,6 +355,7 @@ public final class RichDocumentSession {
 
     public func accept(_ snapshot: RichDocumentSnapshot) {
         if let latest, latest.documentId == snapshot.documentId, snapshot.sequence < latest.sequence { return }
+        cellWasReached()
         let previous = latest
         latest = snapshot
         if confirmedDocumentId != snapshot.documentId {
@@ -365,6 +407,9 @@ public final class RichDocumentSession {
             queue.append(.init(operationId: UUID().uuidString, ops: change.ops, sent: nil))
         }
         saveDraft()
+        // While the cell is out of reach the armed retry sends the queue, so
+        // each keystroke does not become an attempt of its own.
+        guard retryTask == nil else { setStatus(.offline(pending: queue.count)); return }
         settledStatus()
         Task { [weak self] in await self?.pump() }
     }
@@ -381,6 +426,7 @@ public final class RichDocumentSession {
             outcome = try await transport.send(payload.valueType)
         } catch {
             busy = false
+            if Self.isDenial(error) { accessDenied(); return }
             guard queue.contains(where: { $0.operationId == item.operationId }) else { settledStatus(); await pump(); return }
             setStatus(.offline(pending: queue.count))
             scheduleRetry()
@@ -388,17 +434,23 @@ public final class RichDocumentSession {
         }
         busy = false
         let (answer, current) = Self.unwrap(outcome)
-        switch answer ?? "" {
+        let understood = answer != nil && (current != nil || !["accepted", "duplicate", "conflict"].contains(answer))
+        if understood { cellWasReached() }
+        switch understood ? answer ?? "" : "" {
         case "conflict":
             if let index = queue.firstIndex(where: { $0.operationId == item.operationId }) { queue[index].sent = nil }
             if let current { accept(current) }
         case "accepted", "duplicate":
             if let current { accept(current) }
-        case "persistencePending", "":
-            setStatus(answer == nil ? .offline(pending: queue.count) : .waitingForSafeStorage)
+        case "persistencePending":
+            // The cell answered. The change goes again on the next event: an
+            // edit, a Flow element, or the connection or the app coming back.
+            setStatus(.waitingForSafeStorage); return
+        case "":
+            setStatus(.offline(pending: queue.count))
             scheduleRetry(); return
         case "denied":
-            readOnly = true; stopped = true; setStatus(.denied); return
+            accessDenied(); return
         default:
             stopped = true; setStatus(.rejected(answer ?? "ukjent")); return
         }
@@ -409,17 +461,34 @@ public final class RichDocumentSession {
     /// in the draft store; `refresh()` opens the session again.
     public func close() {
         stopped = true
-        retryTask?.cancel()
-        retryTask = nil
+        cancelRetry()
     }
 
+    private func cancelRetry() { retryTask?.cancel(); retryTask = nil }
+
+    private func cellWasReached() { failedAttempts = 0; cancelRetry() }
+
+    /// One attempt after 1, 2, 4 … at most 60 s, armed only by a failed
+    /// attempt and dropped as soon as the cell answers.
     private func scheduleRetry() {
-        retryTask?.cancel()
-        let delay = retryDelay
+        guard retryTask == nil, !stopped, wantsReads || !queue.isEmpty else { return }
+        let delay = min(maximumRetryDelay, retryDelay * pow(2, Double(min(failedAttempts, 16))))
+        failedAttempts += 1
+        let clock = self.clock
         retryTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: delay)
+            do { try await clock.wait(delay) } catch { return }
             guard !Task.isCancelled else { return }
-            await self?.pump()
+            await self?.retry()
+        }
+    }
+
+    private func retry() async {
+        // Forget the timer first: `cellWasReached` must not cancel this attempt.
+        retryTask = nil
+        if confirmedDocumentId == nil || queue.isEmpty {
+            if wantsReads { await refresh() }
+        } else {
+            await pump()
         }
     }
 
@@ -432,7 +501,7 @@ public final class RichDocumentSession {
         var payload = pendingMeta[key] ?? RichDocumentCommand(clientId: effectiveClientId, baseRevision: latest.revision, kind: kind,
                                                               range: range, text: text, commentId: commentId)
         pendingMeta[key] = payload
-        let textOnly = kind == "help.ask" || kind == "chat.post"
+        let textOnly = kind == "help.ask" || kind == "chat.post" || (kind == "presence" && range == nil)
         let documentId = latest.documentId
         for attempt in 0..<2 {
             let outcome: ValueType?
