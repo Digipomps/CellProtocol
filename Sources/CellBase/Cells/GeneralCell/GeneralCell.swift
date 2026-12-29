@@ -291,11 +291,10 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         }
     }
     @TaskLocal private static var admissionLookup: AdmissionLookup?
-    @TaskLocal private static var authorizationBeingStored: StoredAuthorization?
     private let admissionTemplateLock = NSRecursiveLock()
-    /// Guarded by `admissionTemplateLock`.
-    /// The authorization revision each one is part of.
-    private var unstoredWithdrawals = [Withdrawal: Int]()
+    /// Its own lock, held only for a moment: storage may encode on another thread.
+    private let unstoredWithdrawalsLock = NSLock()
+    private var unstoredWithdrawals = UnstoredWithdrawals()
     private var lapseRevisions: [AdmissionFactScope: UInt64] = [:]
     private var admissionSelectionRevision: UInt64 = 0
     private var admissionHandles: [String: AdmissionFactHandle] = [:]
@@ -764,7 +763,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         try container.encode(cellScopeInternal, forKey: .cellScope)
         try container.encode(persistancy, forKey: .persistancy)
         let authorization = persistedAuthorizationSnapshot()
-        Self.authorizationBeingStored?.note(self, revision: authorization.revision)
+        unstoredWithdrawalsLock.withLock { unstoredWithdrawals.didEncode(revision: authorization.revision) }
         try container.encode(authorization.contracts, forKey: .contracts)
         // Legacy output-only storage index, ignored on restore.
         try container.encode(GeneralAuditor.AuthorizationSnapshot.subjects(of: authorization.contracts), forKey: .members)
@@ -1842,7 +1841,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
               revocation.issuedAt <= authorizationClock().timeIntervalSince1970 + Self.externalAdmissionClockTolerance,
               revocation.verify(owner: owner) else { return false }
         let current = await installedAuthorizationSnapshot()
-        let withdrawal = Withdrawal.contract(revocation.contractUUID)
+        let withdrawal = UnstoredWithdrawals.Withdrawal.contract(revocation.contractUUID)
         if isUnstored(withdrawal) {
             return (try? await storeWithdrawnAccess(withdrawal)) != nil
         }
@@ -3791,7 +3790,7 @@ extension GeneralCell: InvitableGroupProtocol {
                                  factCutoff: snapshot.factCutoffs[scope])
     }
 
-    private func finishRemoval(uuid: String, fingerprint: String?, withdrawal: Withdrawal? = nil) async throws {
+    private func finishRemoval(uuid: String, fingerprint: String?, withdrawal: UnstoredWithdrawals.Withdrawal? = nil) async throws {
         await didChangeAuthorizationMembership()
         if let fingerprint {
             await feedAuthorizations.revalidate(lapsedSubjects: [.init(uuid: uuid, signingKeyFingerprint: fingerprint)])
@@ -3801,53 +3800,30 @@ extension GeneralCell: InvitableGroupProtocol {
         try await storeWithdrawnAccess(withdrawal)
     }
 
-    /// A withdrawal that can only be made once.
-    private enum Withdrawal: Hashable {
-        case contract(String)
-        case invitation(String)
-    }
-
-    /// Learns which authorization revision a write encodes.
-    private final class StoredAuthorization {
-        private let cell: GeneralCell
-        private(set) var revision: Int?
-
-        init(cell: GeneralCell) { self.cell = cell }
-
-        func note(_ encoded: GeneralCell, revision new: Int) {
-            guard encoded === cell else { return }
-            revision = min(revision ?? new, new)
-        }
-    }
-
     /// Runs a write of this Cell. When it succeeds, the withdrawals in what was
-    /// encoded are stored, whoever asked for the write.
-    func trackingStoredWithdrawals(_ write: () throws -> Void) rethrows {
-        let stored = StoredAuthorization(cell: self)
-        try Self.$authorizationBeingStored.withValue(stored, operation: write)
-        if let revision = stored.revision { withdrawalsAreStored(through: revision) }
+    /// encoded are stored, whoever asked for the write. The storage may encode on
+    /// another thread. Writes of the same Cell must not overlap.
+    func trackingStoredWithdrawals(_ write: () throws -> Void) throws {
+        unstoredWithdrawalsLock.withLock { unstoredWithdrawals.writeBegins() }
+        let result = Result { try write() }
+        unstoredWithdrawalsLock.withLock { unstoredWithdrawals.writeEnds(succeeded: (try? result.get()) != nil) }
+        try result.get()
     }
 
-    private func withdrawalsAreStored(through revision: Int) {
-        admissionTemplateLock.withLock {
-            unstoredWithdrawals = unstoredWithdrawals.filter { $0.value > revision }
-        }
-    }
-
-    private func noteUnstored(_ withdrawal: Withdrawal, revision: Int) {
+    private func noteUnstored(_ withdrawal: UnstoredWithdrawals.Withdrawal, revision: Int) {
         guard persistancy == .persistant else { return }
-        admissionTemplateLock.withLock { unstoredWithdrawals[withdrawal] = revision }
+        unstoredWithdrawalsLock.withLock { unstoredWithdrawals.note(withdrawal, revision: revision) }
     }
 
-    private func isUnstored(_ withdrawal: Withdrawal) -> Bool {
-        admissionTemplateLock.withLock { unstoredWithdrawals[withdrawal] != nil }
+    private func isUnstored(_ withdrawal: UnstoredWithdrawals.Withdrawal) -> Bool {
+        unstoredWithdrawalsLock.withLock { unstoredWithdrawals.contains(withdrawal) }
     }
 
     /// Access the owner has withdrawn must not come back when the Cell is next
     /// read from disk. It has already ended in memory when this throws. A
     /// `withdrawal` counts as stored as soon as any write has included it, and
     /// can be repeated until then.
-    private func storeWithdrawnAccess(_ withdrawal: Withdrawal?) async throws {
+    private func storeWithdrawnAccess(_ withdrawal: UnstoredWithdrawals.Withdrawal?) async throws {
         guard persistancy == .persistant else { return }
         let revision = persistedAuthorizationSnapshot().revision
         var isStored: Bool
@@ -3861,7 +3837,7 @@ extension GeneralCell: InvitableGroupProtocol {
             isStored = false
         }
         if isStored {
-            withdrawalsAreStored(through: revision)
+            unstoredWithdrawalsLock.withLock { unstoredWithdrawals.areStored(through: revision) }
         } else if let withdrawal {
             isStored = isUnstored(withdrawal) == false
         }

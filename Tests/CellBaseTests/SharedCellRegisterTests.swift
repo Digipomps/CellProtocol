@@ -465,6 +465,17 @@ final class SharedCellRegisterTests: XCTestCase {
         await assertRefused { try await self.resolve(uuid, guest) }
     }
 
+    func testWithdrawalNotedAfterTheWriteThatIncludedItIsStored() {
+        var unstored = UnstoredWithdrawals()
+        unstored.writeBegins()
+        unstored.didEncode(revision: 2)
+        unstored.writeEnds(succeeded: true)
+        unstored.note(.contract("first"), revision: 1)
+        XCTAssertFalse(unstored.contains(.contract("first")))
+        unstored.note(.contract("later"), revision: 3)
+        XCTAssertTrue(unstored.contains(.contract("later")))
+    }
+
     // Two copies read after a restart, before any of them became live.
     func testSecondCopyCannotSaveOverTheFirst() async throws {
         let owner = try await provision(domain)
@@ -809,7 +820,15 @@ private final class OnlyFirstWriteStorage: CellStorage {
         guard isFirst else { throw CocoaError(.fileWriteOutOfSpace) }
         begun.yield()
         _ = mayEncode.wait(timeout: .now() + 10)
-        try files.storeCell(cellName: cellName, cell: cell, uuid: uuid)
+        // CellScaffold writes on a thread of its own, for a larger stack.
+        var result: Result<Void, Error>?
+        let isDone = DispatchSemaphore(value: 0)
+        Thread {
+            result = Result { try self.files.storeCell(cellName: cellName, cell: cell, uuid: uuid) }
+            isDone.signal()
+        }.start()
+        isDone.wait()
+        try result?.get()
     }
 }
 
