@@ -142,10 +142,11 @@ final class RichDocumentWithoutPollingTests: XCTestCase {
         let time = SteeredClock()
         let flow = PassthroughSubject<FlowElement, Error>()
         let wake = PassthroughSubject<Void, Never>()
-        let surface = Surface()
+        let surface: Surface
         let model: RichDocumentEditorModel
         @MainActor init() {
             let cell = self.cell
+            surface = Surface()
             model = RichDocumentEditorModel(session: RichDocumentSession(
                 transport: RichDocumentClosureTransport(current: { try await cell.current() }, send: { try await cell.send($0) }),
                 clock: time.clock))
