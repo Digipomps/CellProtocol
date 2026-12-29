@@ -200,6 +200,22 @@ final class RichDocumentWithoutPollingTests: XCTestCase {
         XCTAssertEqual(f.surface.richTextStorage.string, "Under bruddet. Hei du\n")
     }
 
+    func testAReadThatBringsTheConnectionUpDoesNotStartAnother() async {
+        let f = Fixture()
+        await f.start()
+        await f.cell.set(offline: true)
+        await f.cell.set(holdReads: true)
+        f.wake.send()
+        await settle()
+        f.wake.send()
+        await settle()
+        await f.cell.set(holdReads: false)
+        await settle()
+        let reads = await f.cell.reads
+        XCTAssertEqual(reads, 2, "the failed read waits for its retry")
+        XCTAssertEqual(f.time.delays, [1])
+    }
+
     func testManyFlowElementsBecomeAtMostOneMoreRead() async {
         let f = Fixture()
         await f.start()

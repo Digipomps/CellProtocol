@@ -139,7 +139,10 @@ public final class RichDocumentEditorModel: ObservableObject {
             Task { @MainActor [weak self] in self?.read() }
         })
         wakeCancellable = wakeSource?.sink { [weak self] in
-            Task { @MainActor [weak self] in self?.read() }
+            // A read may itself bring the connection up. It is then answered
+            // over the new connection, or it failed and has armed its retry; a
+            // second read here could go round without any delay.
+            Task { @MainActor [weak self] in if let self, !self.reading { self.read() } }
         }
         session.setWantsReads(true)
         read()
