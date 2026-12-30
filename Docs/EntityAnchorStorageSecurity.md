@@ -44,3 +44,14 @@ signed commit is refused, because the authority journal keeps every committed
 value. The change trace records keypaths, purpose and model, never the value, so
 keypaths below `memory` must not contain owner data. Backups and old disk blocks
 remain a host responsibility, as above.
+
+## Owner-private root `participants`
+
+Last verified against code: 2026-12-30 (test not yet run, see the branch's PR).
+
+`participants` holds the owner's participant register: name, e-mail, role and
+group for each person the owner imported from a spreadsheet. The rules are the
+same as for `memory`. E-mail must be deletable, so it does not go through the
+signed journal behind `relations.validatedContacts`. Keys below the root are
+hashed relation IDs (`participant-<digest>`), because the change trace records
+keypaths. Deleting a person rewrites the root without that key.

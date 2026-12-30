@@ -52,8 +52,14 @@ public enum EntityTemplateRoots {
     /// - a batch with a signed commit is refused, because the authority journal keeps
     ///   every committed value and cannot forget one.
     ///
-    /// PDD chat-opplysninger-til-entitet 2026-12-24 (Kjetil approved G2 2026-12-25).
-    public static let ownerPrivateRoots: [String] = ["memory"]
+    /// `participants` is the owner's participant register (name, e-mail, role, group per
+    /// imported person). E-mail must be deletable, so it cannot sit in the signed journal
+    /// behind `relations.validatedContacts`. Keys below it are hashed relation IDs, because
+    /// the change trace records keypaths.
+    ///
+    /// PDD chat-opplysninger-til-entitet 2026-12-24 (Kjetil approved G2 2026-12-25);
+    /// `participants`: PDD bokprosjekt-deltakercelle (G2 2026-12-13).
+    public static let ownerPrivateRoots: [String] = ["memory", "participants"]
 
     /// True when the first segment of `keypath` is an owner-private root, however the
     /// rest is written (`memory`, `memory.chat`, `memory[0]`).

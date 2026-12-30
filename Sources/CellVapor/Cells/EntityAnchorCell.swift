@@ -542,7 +542,7 @@ public class EntityAnchorCell: GeneralCell {
             await registerExploreContract(requester: requester, key: root, method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads owner entity data under a root opened by an entity template (EntityTemplateRoots)."))
         }
         for root in EntityTemplateRoots.ownerPrivateRoots {
-            await registerExploreContract(requester: requester, key: root, method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads what the owner has told an assistant. Not covered by an Agreement on person. Written only through batchPersist without a signed commit."))
+            await registerExploreContract(requester: requester, key: root, method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads owner-private data (memory, participants). Not covered by an Agreement on person. Written only through batchPersist without a signed commit."))
         }
         await registerExploreContract(requester: requester, key: "proofs", method: .set, input: storedValue, returns: .null, permissions: ["-w--"], required: false, description: .string("Stores proof data under the configured Agreement policy."))
         await registerExploreContract(requester: requester, key: "proofs", method: .get, input: .null, returns: storedValue, permissions: ["r---"], required: false, description: .string("Reads proof data under the configured Agreement policy."))
