@@ -29,8 +29,9 @@ final class BridgeChannelTransportTests: XCTestCase {
         await MockIdentityVault().identity(for: context, makeNewIfNotFound: true)!
     }
 
-    func testAll29CommandsAndSeparateResponsesFailBeforeLookupOrCellInBothDirections() async throws {
-        XCTAssertEqual(Command.allCases.count, 29)
+    func testEveryCommandAndSeparateResponsesFailBeforeLookupOrCellInBothDirections() async throws {
+        // The loop below covers every command. The count makes a new one a deliberate change here.
+        XCTAssertEqual(Command.allCases.count, 31)
         let owner = await identity(), resolver = MockCellResolver(), calls = ChannelCounter()
         CellBase.defaultCellResolver = resolver
         let cell = await SuspendedChannelReadCell(owner: owner)
