@@ -23,6 +23,7 @@ let package = Package(
         .library(name: "HavenPerspectiveSchemas", targets: ["HavenPerspectiveSchemas"]),
         .library(name: "TaxonomyResolver", targets: ["TaxonomyResolver"]),
         .library(name: "KeyPathResolver", targets: ["KeyPathResolver"]),
+        .library(name: "CellSurfaceEditing", targets: ["CellSurfaceEditing"]),
         .executable(name: "haven-commons", targets: ["HavenCommonsCLI"]),
         .executable(name: "skeleton-check", targets: ["SkeletonCheckCLI"]),
         .executable(name: "CellRuntimeBenchmarks", targets: ["CellRuntimeBenchmarks"]),
@@ -69,6 +70,15 @@ let package = Package(
                 .target(name: "CodableHelpers"),
                 .target(name: "KeyPathResolver"),
             ]),
+        .target(
+            name: "CellSurfaceEditing",
+            dependencies: [
+                .target(name: "CellBase"),
+                .product(name: "Crypto", package: "swift-crypto"),
+            ]),
+        .testTarget(
+            name: "CellSurfaceEditingTests",
+            dependencies: ["CellSurfaceEditing", "CellBase"]),
         .target(name: "CellApple",
                 dependencies: [
                     .target(name: "CellBase"),
