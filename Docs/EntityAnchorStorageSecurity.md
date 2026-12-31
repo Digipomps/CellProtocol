@@ -47,11 +47,15 @@ remain a host responsibility, as above.
 
 ## Owner-private root `participants`
 
-Last verified against code: 2026-12-30 (test not yet run, see the branch's PR).
+Last verified against code: 2026-12-30. `testParticipantsRootIsOwnerOnlyAndForgetsADeletedAddress`
+and the rest of `EntityAnchorOwnerPrivateRootTests` (4/4) passed locally on f40a952,
+before the branch was rebased onto 83551d4; rerun on the rebased head before merge.
 
 `participants` holds the owner's participant register: name, e-mail, role and
 group for each person the owner imported from a spreadsheet. The rules are the
 same as for `memory`. E-mail must be deletable, so it does not go through the
 signed journal behind `relations.validatedContacts`. Keys below the root are
 hashed relation IDs (`participant-<digest>`), because the change trace records
-keypaths. Deleting a person rewrites the root without that key.
+keypaths. CellScaffold's participant register writes the whole root as one
+mutation, so the trace shows only `participants`. Deleting a person rewrites the
+root without that key.
