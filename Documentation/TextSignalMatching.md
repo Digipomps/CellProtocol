@@ -1,7 +1,8 @@
 # Text signal matching, ranking and fulfilled-purpose weights
 
-Last verified against code: 2026-12-07 (`Sources/CellBase/PurposeAndInterest/TextSignalMatcher.swift`,
-`SignalMatchRanker.swift`, `FulfilledPurposeWeightPolicy.swift`).
+Last verified against code: 2026-12-31 (`Sources/CellBase/PurposeAndInterest/TextSignalMatcher.swift`,
+`SignalMatchRanker.swift`, `FulfilledPurposeWeightPolicy.swift`,
+`WordSenseResolver.swift`).
 
 CellBase has one general signal matcher. It turns a piece of text and the
 owner's Perspective context into a decision: act, ask, or admit the gap. It
@@ -11,12 +12,13 @@ its first user and supplies its own lexicon; it has no matcher of its own.
 Nothing here grants access. A match only ranks. The caller still owns the
 action, and every action still passes the cell's own authorization.
 
-## The three parts
+## The parts
 
 | Part | Type | What it does |
 |---|---|---|
 | Text evidence | `TextSignalMatcher` | Normalises text (æ/ø/å folded, punctuation dropped), matches lexicon terms by prefix so Norwegian inflection and compounds hit the same term, guards against negation, and returns ranked `TextSignalMatch` values with the words that produced each score. |
 | Decision | `SignalMatchRanker` | Combines text matches with `ContextSignal` values (known entity, state, active purpose, fulfilled purpose) under a `SignalMatchPolicy` and returns `.act`, `.ask` with options, or `.unknown`. |
+| Meaning | `WordSenseResolver` | Finds words that can mean several things (`AmbiguousWord`, pure data) and decides what they mean here, or what to ask. |
 | Habit | `FulfilledPurposeWeighting` | Keeps a weight per purpose the owner has fulfilled and turns the weights into context signals. |
 
 A target is an opaque string: a purposeRef, a capability id, any stable key
@@ -54,6 +56,37 @@ A target is an opaque string: a purposeRef, a capability id, any stable key
 An observation id makes the update idempotent: the same id never moves the
 weight twice. Time is passed in; nothing reads the clock.
 
+## A word with several meanings
+
+"Gi henne nøkkelen" can be an errand or an access secret. `WordSenseResolver.readings`
+returns one `WordSenseReading` per ambiguous word in the text: `.act` with the
+meaning, or `.ask` with the options. It never returns `.unknown`.
+
+1. The evidence is the other words in the text. A cue in the same sentence counts
+   fully, in another sentence half.
+2. Earlier messages, Perspective and earlier answers are context. They rank the
+   meanings of a word that is in the text and never bring in one that is not.
+   Earlier messages alone change the order of the options, not the outcome.
+3. An answer is kept with `FulfilledPurposeWeighting` under
+   `WordSenseReading.learningRef`: the word, the verb before it and the meaning,
+   never a name or the message. After two equal answers the owner is not asked
+   again for that verb. The weight fades (`WordSenseResolver.learningPolicy`,
+   half-life one year), and a correction forgets it.
+4. A meaning marked `isGuarded` does harm if it is taken for a harmless one.
+   Beside it, the text must be twice as clear before another meaning is taken
+   without asking, and Perspective alone is not enough. As soon as the text or
+   an earlier message speaks for the guarded meaning, context and answers for the
+   others are left out.
+5. Cues shorter than five letters match with a real ending only. Folding makes
+   "lån" and "lang" alike, and a wrong cue here decides what a word means.
+
+Expect it to ask when a sentence uses words the caller has not listed as cues.
+Ask only when something depends on the answer.
+
+The caller stores the answers, asks the question and owns what happens next. A
+reading grants nothing. A hard stop for passwords and codes belongs before this
+step, in the caller.
+
 ## Where the numbers come from
 
 The defaults were chosen by simulation over six usage patterns with real text
@@ -65,4 +98,4 @@ They have not yet been confirmed on real usage.
 ## Tests
 
 `TextSignalMatcherTests`, `SignalMatchRankerTests`,
-`FulfilledPurposeWeightingTests` in `Tests/CellBaseTests`.
+`FulfilledPurposeWeightingTests`, `WordSenseResolverTests` in `Tests/CellBaseTests`.
