@@ -48,8 +48,10 @@ remain a host responsibility, as above.
 ## Owner-private root `participants`
 
 Last verified against code: 2026-12-30. `testParticipantsRootIsOwnerOnlyAndForgetsADeletedAddress`
-and the rest of `EntityAnchorOwnerPrivateRootTests` (4/4) passed locally on f40a952,
-before the branch was rebased onto 83551d4; rerun on the rebased head before merge.
+and the rest of `EntityAnchorOwnerPrivateRootTests` (4/4) passed locally on f40a952
+and again on the rebased head 2a7a312 (main 83551d4), 2026-12-31, together with the other
+CellBase EntityAnchor classes. The Vapor EntityAnchor classes live in another test bundle and were not run.
+CellScaffold's register tests (4/4, 9/9, real anchor 2/2) passed against 2a7a312.
 
 `participants` holds the owner's participant register: name, e-mail, role and
 group for each person the owner imported from a spreadsheet. The rules are the
