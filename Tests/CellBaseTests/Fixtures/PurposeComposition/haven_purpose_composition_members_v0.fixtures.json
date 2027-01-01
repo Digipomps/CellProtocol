@@ -1,6 +1,6 @@
 {
   "schemaRef": "haven_purpose_composition_v0.schema.json",
-  "description": "Felles prøvetilfeller for composition.members (Book 36 §3.7). Leses av purpose_composition.py og av PurposeCompositionDeclaration i CellBase. leafStates gir siste måling per løvformål; expected er samlingens tilstand. Formål uten oppføring har ingen måling.",
+  "description": "Felles prøvetilfeller for composition.members og not (Book 36 §3.6 og §3.7). Leses av purpose_composition.py og av PurposeCompositionDeclaration i CellBase. leafStates gir siste måling per løvformål; expected er samlingens tilstand. Formål uten oppføring har ingen måling.",
   "cases": [
     {
       "name": "allOf over deler i to grener, alle grønne",
@@ -934,6 +934,318 @@
         }
       ],
       "composed": "purpose://fixture.combo",
+      "valid": false
+    },
+    {
+      "name": "not: det skjedde",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.yes",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.no",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.act"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.no",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.act": "green"
+      },
+      "expected": "red"
+    },
+    {
+      "name": "not: vist at det ikke skjedde",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.yes",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.no",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.act"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.no",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.act": "red"
+      },
+      "expected": "green"
+    },
+    {
+      "name": "not: ingen har svart",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.yes",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.no",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.act"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.no",
+      "valid": true,
+      "leafStates": {},
+      "expected": "unverified"
+    },
+    {
+      "name": "ikke handle uten ja: handlet med ja",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.yes",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.no-yes",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.yes"
+            ]
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act-without-yes",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.act",
+              "purpose://fixture.no-yes"
+            ]
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.no",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.act-without-yes"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.no",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.act": "green",
+        "purpose://fixture.yes": "green"
+      },
+      "expected": "green"
+    },
+    {
+      "name": "ikke handle uten ja: handlet uten ja",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.yes",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.no-yes",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.yes"
+            ]
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act-without-yes",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.act",
+              "purpose://fixture.no-yes"
+            ]
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.no",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.act-without-yes"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.no",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.act": "green",
+        "purpose://fixture.yes": "red"
+      },
+      "expected": "red"
+    },
+    {
+      "name": "ikke handle uten ja: handlet, ja er ukjent",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.yes",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.no-yes",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.yes"
+            ]
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act-without-yes",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "allOf",
+            "members": [
+              "purpose://fixture.act",
+              "purpose://fixture.no-yes"
+            ]
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.no",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.act-without-yes"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.no",
+      "valid": true,
+      "leafStates": {
+        "purpose://fixture.act": "green"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "not over to formål",
+      "nodes": [
+        {
+          "purposeRef": "purpose://fixture",
+          "parentRef": null,
+          "composition": {
+            "kind": "allOf"
+          }
+        },
+        {
+          "purposeRef": "purpose://fixture.act",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.yes",
+          "parentRef": "purpose://fixture"
+        },
+        {
+          "purposeRef": "purpose://fixture.no",
+          "parentRef": "purpose://fixture",
+          "composition": {
+            "kind": "not",
+            "members": [
+              "purpose://fixture.act",
+              "purpose://fixture.yes"
+            ]
+          }
+        }
+      ],
+      "composed": "purpose://fixture.no",
       "valid": false
     }
   ]

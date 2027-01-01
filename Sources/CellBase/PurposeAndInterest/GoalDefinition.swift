@@ -113,6 +113,18 @@ public struct GoalPredicate: Codable, Hashable, Sendable {
         self.all = all
         self.any = any
     }
+
+    /// The opposite of `predicate`: «not while …». Holds only when a fresh
+    /// observation shows that `predicate` does not hold; an unknown answer
+    /// stays unknown. Written as kind `not` with the one predicate in `all`, so
+    /// the format has no new field and an older reader matches nothing.
+    public static func not(_ predicate: GoalPredicate) -> GoalPredicate {
+        GoalPredicate(kind: "not", all: [predicate])
+    }
+
+    var containsNegation: Bool {
+        kind == "not" || (all + any).contains(where: \.containsNegation)
+    }
 }
 
 public struct GoalTolerance: Codable, Hashable, Sendable {

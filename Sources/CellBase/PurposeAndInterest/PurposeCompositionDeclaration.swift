@@ -6,7 +6,8 @@ import Foundation
 /// The composition a purpose node declares in the register (Book 36,
 /// `haven_purpose_composition_v0`): `{"kind": "allOf"}`,
 /// `{"kind": "sequence"}`, `{"kind": "anyOf", "min": 2}`,
-/// `{"kind": "firstOf"}` or `{"kind": "invariant", "over": "<purposeRef>"}`.
+/// `{"kind": "firstOf"}`, `{"kind": "not"}` or
+/// `{"kind": "invariant", "over": "<purposeRef>"}`.
 ///
 /// The register is the one place a composition is written. This type reads
 /// that form and turns it into the `PurposeComposition` the runtime evaluates,
@@ -19,7 +20,7 @@ public struct PurposeCompositionDeclaration: Codable, Equatable, Sendable {
     public var min: Int?
     /// `invariant` only: the collection the conditions hold over.
     public var over: String?
-    /// `allOf` and `anyOf` only (Book 36 §3.7): the parts, when they lie
+    /// `allOf`, `anyOf` and `not` only (Book 36 §3.7): the parts, when they lie
     /// elsewhere in the tree. Without it the parts are the node's own children.
     /// Listing a part gives it no new parent and grants nothing.
     public var members: [String]?
@@ -59,6 +60,8 @@ public enum PurposeCompositionDeclarationError: Error, Equatable, Sendable {
     /// `invariant` constrains the steps of a build; it says nothing about
     /// when an owner's purpose is fulfilled, so the runtime does not evaluate it.
     case notEvaluatedAtRuntime(String)
+    /// `not` turns exactly one purpose around.
+    case notRequiresOneMember(Int)
     /// A composition over nothing says nothing.
     case noMembers
     /// `anyOf.min` must be between 1 and the number of members.
@@ -67,7 +70,7 @@ public enum PurposeCompositionDeclarationError: Error, Equatable, Sendable {
     case unexpectedField(kind: String, field: String)
     /// The same member is listed twice.
     case duplicateMember(String)
-    /// `members` belongs to `allOf` and `anyOf`; the ordered kinds follow the
+    /// `members` belongs to `allOf`, `anyOf` and `not`; the ordered kinds follow the
     /// node's own children.
     case membersNotAllowed(kind: String)
     /// A node has either children of its own or `members`, not both.
@@ -128,6 +131,11 @@ public extension PurposeComposition {
             return required == 1 ? .anyOf(parts) : .atLeast(requiredCount: required, children: parts)
         case "firstOf":
             return .anyOf(parts)
+        case "not":
+            guard parts.count == 1, let part = parts.first else {
+                throw PurposeCompositionDeclarationError.notRequiresOneMember(parts.count)
+            }
+            return .not(part)
         case "invariant":
             throw PurposeCompositionDeclarationError.notEvaluatedAtRuntime(declaration.kind)
         default:
@@ -170,7 +178,7 @@ public extension PurposeComposition {
         }
         let parts: [String]
         if let members = declaration.members {
-            guard declaration.kind == "allOf" || declaration.kind == "anyOf" else {
+            guard ["allOf", "anyOf", "not"].contains(declaration.kind) else {
                 throw PurposeCompositionDeclarationError.membersNotAllowed(kind: declaration.kind)
             }
             guard own.isEmpty else { throw PurposeCompositionDeclarationError.membersWithChildren(purposeRef) }
@@ -201,6 +209,6 @@ public extension PurposeComposition {
     /// For a `firstOf`: the first member, in the defined order, that is
     /// fulfilled. Nil when none is.
     func settledMember(in context: PurposeCompositionEvaluationContext) -> String? {
-        leafPurposeRefs.first { context.latestResolution(for: $0) != nil }
+        affirmedLeafPurposeRefs.first { context.latestResolution(for: $0) != nil }
     }
 }

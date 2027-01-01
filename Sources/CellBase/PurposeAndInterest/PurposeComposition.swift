@@ -23,6 +23,13 @@ public enum PurposeCompositionStatus: String, Codable, Equatable, Sendable {
     case unsatisfied
 }
 
+/// Fulfilled, shown not to be fulfilled, or not known.
+public enum PurposeCompositionVerdict: String, Codable, Equatable, Sendable {
+    case fulfilled
+    case refuted
+    case unknown
+}
+
 public struct PurposeCompositionEvaluationContext: Codable, Equatable {
     public var evaluatedAt: TimeInterval
     public var purposeResolutions: [PurposeResolutionRecord]
@@ -105,6 +112,13 @@ public indirect enum PurposeComposition: Codable, Equatable {
     case anyOf([PurposeComposition])
     case sequence([PurposeComposition])
     case atLeast(requiredCount: Int, children: [PurposeComposition])
+    /// The negation node: turns one purpose from positive to negative. «Send
+    /// before yes» becomes «do not send before yes».
+    ///
+    /// It is satisfied only by evidence that the purpose was *not* fulfilled.
+    /// When nothing is known about the purpose, nothing is known about its
+    /// negation either: silence never makes a prohibition count as kept.
+    case not(PurposeComposition)
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -120,6 +134,7 @@ public indirect enum PurposeComposition: Codable, Equatable {
         case anyOf
         case sequence
         case atLeast
+        case not
     }
 
     public static func leaf(_ purposeRef: String, name: String? = nil) -> PurposeComposition {
@@ -148,6 +163,16 @@ public indirect enum PurposeComposition: Codable, Equatable {
                 requiredCount: try container.decode(Int.self, forKey: .requiredCount),
                 children: try container.decode([PurposeComposition].self, forKey: .children)
             )
+        case .not:
+            let children = try container.decode([PurposeComposition].self, forKey: .children)
+            guard children.count == 1, let child = children.first else {
+                throw Swift.DecodingError.dataCorruptedError(
+                    forKey: .children,
+                    in: container,
+                    debugDescription: "not takes exactly one child, found \(children.count)"
+                )
+            }
+            self = .not(child)
         }
     }
 
@@ -171,6 +196,9 @@ public indirect enum PurposeComposition: Codable, Equatable {
             try container.encode(CompositionType.atLeast, forKey: .type)
             try container.encode(requiredCount, forKey: .requiredCount)
             try container.encode(children, forKey: .children)
+        case .not(let child):
+            try container.encode(CompositionType.not, forKey: .type)
+            try container.encode([child], forKey: .children)
         }
     }
 
@@ -186,7 +214,19 @@ public indirect enum PurposeComposition: Codable, Equatable {
             return evaluateSequence(children, in: context)
         case .atLeast(let requiredCount, let children):
             return evaluateAtLeast(requiredCount: requiredCount, children: children, in: context)
+        case .not(let child):
+            return evaluateNot(child, in: context)
         }
+    }
+
+    /// What the evidence says: fulfilled, refuted, or nothing yet.
+    ///
+    /// `evaluate(in:)` reports a purpose without evidence and a purpose shown
+    /// not to be fulfilled alike, as `unsatisfied`. A negation has to tell them
+    /// apart, so the three values are kept here.
+    public func verdict(in context: PurposeCompositionEvaluationContext) -> PurposeCompositionVerdict {
+        if evaluate(in: context).isSatisfied { return .fulfilled }
+        return refutation(in: context) == nil ? .unknown : .refuted
     }
 
     public var leafPurposeRefs: [String] {
@@ -197,8 +237,142 @@ public indirect enum PurposeComposition: Codable, Equatable {
             return PurposeCompositionEvaluation.stableUnique(children.flatMap(\.leafPurposeRefs))
         case .atLeast(_, let children):
             return PurposeCompositionEvaluation.stableUnique(children.flatMap(\.leafPurposeRefs))
+        case .not(let child):
+            return child.leafPurposeRefs
         }
     }
+
+    /// The leaves that stand under an odd number of negations: what must not
+    /// be fulfilled. They are never something to strive for or be rewarded for.
+    public var negatedLeafPurposeRefs: [String] {
+        PurposeCompositionEvaluation.stableUnique(leaves(negated: true, under: false))
+    }
+
+    /// The leaves that are to be fulfilled.
+    public var affirmedLeafPurposeRefs: [String] {
+        PurposeCompositionEvaluation.stableUnique(leaves(negated: false, under: false))
+    }
+
+    private func leaves(negated wanted: Bool, under negated: Bool) -> [String] {
+        switch self {
+        case .purpose(let leaf):
+            return negated == wanted ? [leaf.purposeRef] : []
+        case .allOf(let children), .anyOf(let children), .sequence(let children), .atLeast(_, let children):
+            return children.flatMap { $0.leaves(negated: wanted, under: negated) }
+        case .not(let child):
+            return child.leaves(negated: wanted, under: !negated)
+        }
+    }
+
+    /// Evidence that this is *not* fulfilled, with the time it was settled.
+    /// Nil when it is fulfilled or when nothing is known.
+    private func refutation(in context: PurposeCompositionEvaluationContext) -> Refutation? {
+        switch self {
+        case .purpose(let leaf):
+            // A later failure does not undo what was done: a message that was
+            // sent stays sent. A new attempt reopens the question.
+            guard context.latestResolution(for: leaf.purposeRef) == nil,
+                  let failed = context.latestResolution(for: leaf.purposeRef, status: .failed) else { return nil }
+            if let started = context.latestResolution(for: leaf.purposeRef, status: .started),
+               started.resolvedAt > failed.resolvedAt { return nil }
+            return Refutation(at: failed.resolvedAt)
+        case .allOf(let children):
+            return children.compactMap { $0.refutation(in: context) }.min { $0.sortKey < $1.sortKey }
+        case .sequence(let children):
+            if let refuted = children.compactMap({ $0.refutation(in: context) }).min(by: { $0.sortKey < $1.sortKey }) {
+                return refuted
+            }
+            let result = evaluateSequence(children, in: context)
+            guard result.blockingReason == "outOfOrderResolution",
+                  result.childResults.allSatisfy(\.isSatisfied) else { return nil }
+            return Refutation(at: result.childResults.compactMap(\.completedAt).max())
+        case .anyOf(let children):
+            return Self.refutation(ofAtLeast: 1, children: children, in: context)
+        case .atLeast(let requiredCount, let children):
+            return Self.refutation(ofAtLeast: requiredCount, children: children, in: context)
+        case .not(let child):
+            let result = child.evaluate(in: context)
+            return result.isSatisfied ? Refutation(at: result.completedAt) : nil
+        }
+    }
+
+    /// At least `required` is refuted when too few children are left that can
+    /// still be fulfilled. A count that no evidence could ever meet refutes
+    /// nothing, so its negation is not satisfied for free.
+    private static func refutation(
+        ofAtLeast required: Int,
+        children: [PurposeComposition],
+        in context: PurposeCompositionEvaluationContext
+    ) -> Refutation? {
+        guard required > 0, required <= children.count else { return nil }
+        let refuted = children.compactMap { $0.refutation(in: context) }.sorted { $0.sortKey < $1.sortKey }
+        let enough = children.count - required + 1
+        guard refuted.count >= enough else { return nil }
+        return refuted[enough - 1]
+    }
+
+    private struct Refutation {
+        var at: TimeInterval?
+        var sortKey: TimeInterval { at ?? -.infinity }
+    }
+
+    /// Whether a fulfilled negated part is what settles this as not fulfilled.
+    func isBroken(in context: PurposeCompositionEvaluationContext) -> Bool {
+        verdict(in: context) == .refuted
+            && negatedLeafPurposeRefs.contains { context.latestResolution(for: $0) != nil }
+    }
+
+    private func evaluateNot(
+        _ child: PurposeComposition,
+        in context: PurposeCompositionEvaluationContext
+    ) -> PurposeCompositionEvaluation {
+        let childResult = child.evaluate(in: context)
+        if childResult.isSatisfied {
+            return PurposeCompositionEvaluation(
+                composition: self,
+                status: .unsatisfied,
+                score: 0.0,
+                satisfiedPurposeRefs: [],
+                missingPurposeRefs: [],
+                childResults: [childResult],
+                blockingIndex: 0,
+                blockingReason: Self.negatedPurposeFulfilled
+            )
+        }
+        guard let refutation = child.refutation(in: context) else {
+            return PurposeCompositionEvaluation(
+                composition: self,
+                status: .unsatisfied,
+                score: 0.0,
+                satisfiedPurposeRefs: [],
+                missingPurposeRefs: child.leafPurposeRefs.filter {
+                    PurposeComposition.leaf($0).verdict(in: context) == .unknown
+                },
+                childResults: [childResult],
+                blockingIndex: 0,
+                blockingReason: Self.missingNegationEvidence
+            )
+        }
+        // The negated purpose is not listed as satisfied; only what a double
+        // negation affirms is.
+        let affirmed = Set(affirmedLeafPurposeRefs)
+        return PurposeCompositionEvaluation(
+            composition: self,
+            status: .satisfied,
+            score: 1.0,
+            satisfiedPurposeRefs: affirmed.filter {
+                PurposeComposition.leaf($0).verdict(in: context) == .fulfilled
+            }.sorted(),
+            missingPurposeRefs: [],
+            completedAt: refutation.at,
+            childResults: [childResult]
+        )
+    }
+
+    /// Blocking reason: the purpose that must not happen has happened.
+    public static let negatedPurposeFulfilled = "negatedPurposeFulfilled"
+    /// Blocking reason: nobody has shown whether it happened or not.
+    public static let missingNegationEvidence = "missingNegationEvidence"
 
     private func evaluateLeaf(
         _ leaf: PurposeCompositionLeaf,
