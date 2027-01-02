@@ -36,7 +36,11 @@ public enum ComposedPurposeFulfilment {
     ///   - composed: the composed purposes, with their parts resolved to leaves
     ///     (`PurposeComposition.resolved(for:in:)`).
     ///   - partFulfilments: what was actually carried through. Only succeeded
-    ///     records count.
+    ///     records count, and failed ones as evidence for a negated part.
+    ///
+    /// A negated part that is fulfilled breaks the round: what was done in it
+    /// no longer counts. Something not happening is never a fulfilment by
+    /// itself, so a purpose made only of negations gains no weight.
     public static func fulfilments(
         of composed: [ComposedPurpose],
         from partFulfilments: [PurposeResolutionRecord]
@@ -45,8 +49,12 @@ public enum ComposedPurposeFulfilment {
         for purpose in composed {
             let parts = Set(purpose.composition.leafPurposeRefs)
             guard parts.isEmpty == false, parts.contains(purpose.purposeRef) == false else { continue }
+            let negated = Set(purpose.composition.negatedLeafPurposeRefs)
             let relevant = partFulfilments
-                .filter { $0.status == .succeeded && parts.contains($0.purposeRef) }
+                .filter { record in
+                    guard parts.contains(record.purposeRef) else { return false }
+                    return record.status == .succeeded || negated.contains(record.purposeRef)
+                }
                 .sorted { ($0.resolvedAt, $0.purposeRef) < ($1.resolvedAt, $1.purposeRef) }
             var round: [PurposeResolutionRecord] = []
             var index = 0
@@ -59,7 +67,13 @@ public enum ComposedPurposeFulfilment {
                 let evaluation = purpose.composition.evaluate(
                     in: PurposeCompositionEvaluationContext(evaluatedAt: moment, purposeResolutions: round)
                 )
-                guard evaluation.status == .satisfied else { continue }
+                guard evaluation.status == .satisfied else {
+                    if negated.isEmpty == false, purpose.composition.isBroken(
+                        in: PurposeCompositionEvaluationContext(evaluatedAt: moment, purposeResolutions: round)
+                    ) { round = [] }
+                    continue
+                }
+                guard negated.isEmpty || evaluation.satisfiedPurposeRefs.isEmpty == false else { continue }
                 derived.append(
                     PurposeResolutionRecord(
                         purposeRef: purpose.purposeRef,

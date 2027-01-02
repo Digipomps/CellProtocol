@@ -137,7 +137,7 @@ public enum GoalEvaluationEngine {
             )
         }
 
-        if definition.evaluatorKind == .networkPing {
+        if definition.evaluatorKind == .networkPing, definition.predicate?.containsNegation != true {
             return evaluateNetworkGoal(
                 definition: definition,
                 observations: observations,
@@ -147,7 +147,22 @@ public enum GoalEvaluationEngine {
             )
         }
 
-        let matched = definition.predicate.map { predicateMatches($0, observationsBySource: observationsBySource) } ?? false
+        let answer = definition.predicate.flatMap { predicateHolds($0, observationsBySource: observationsBySource) }
+        if answer == nil, definition.predicate?.containsNegation == true {
+            return GoalEvaluation(
+                goalID: definition.goalID,
+                purposeRef: definition.purposeRef,
+                status: .unknown,
+                progress: 0,
+                confidence: 0,
+                evaluatedAt: evaluatedAt,
+                evidence: evidence,
+                missing: ["predicate-evidence"],
+                nextCheckAt: nextCheckAt,
+                emittedEvents: ["goal.evaluation.updated"]
+            )
+        }
+        let matched = answer == true
         let status: GoalStatus = matched ? .satisfied : .active
         let progress = matched ? 1.0 : 0.0
         var emitted = ["goal.evaluation.updated"]
@@ -211,64 +226,57 @@ public enum GoalEvaluationEngine {
         )
     }
 
-    private static func predicateMatches(
+    /// True, false, or nil when the observations do not tell. Only a fresh
+    /// observation can say that something is not so; anything else is nil, so a
+    /// negation never turns silence into an answer.
+    private static func predicateHolds(
         _ predicate: GoalPredicate,
         observationsBySource: [String: GoalObservation]
-    ) -> Bool {
+    ) -> Bool? {
+        func observed(_ holds: (GoalObservation, String) -> Bool?) -> Bool? {
+            guard let expected = predicate.expected,
+                  let sourceID = predicate.sourceID,
+                  let observation = observationsBySource[sourceID],
+                  let answer = holds(observation, expected) else { return nil }
+            return answer || observation.status == .fresh ? answer : nil
+        }
         switch predicate.kind {
         case "all":
-            return predicate.all.isEmpty == false
-                && predicate.all.allSatisfy { predicateMatches($0, observationsBySource: observationsBySource) }
+            guard predicate.all.isEmpty == false else { return nil }
+            let parts = predicate.all.map { predicateHolds($0, observationsBySource: observationsBySource) }
+            return parts.contains(false) ? false : (parts.contains(nil) ? nil : true)
         case "any":
-            return predicate.any.contains { predicateMatches($0, observationsBySource: observationsBySource) }
+            guard predicate.any.isEmpty == false else { return nil }
+            let parts = predicate.any.map { predicateHolds($0, observationsBySource: observationsBySource) }
+            return parts.contains(true) ? true : (parts.contains(nil) ? nil : false)
+        case "not":
+            guard predicate.all.count == 1, predicate.any.isEmpty, let negated = predicate.all.first else { return nil }
+            return predicateHolds(negated, observationsBySource: observationsBySource).map { !$0 }
         case "contains-label":
-            guard let expected = predicate.expected,
-                  let sourceID = predicate.sourceID,
-                  let observation = observationsBySource[sourceID] else {
-                return false
-            }
-            let expectedLabel = normalize(expected)
-            return observation.labels.map(normalize).contains(expectedLabel)
+            return observed { $0.labels.map(normalize).contains(normalize($1)) }
         case "event-seen":
-            guard let expected = predicate.expected,
-                  let sourceID = predicate.sourceID,
-                  let observation = observationsBySource[sourceID] else {
-                return false
-            }
-            return observation.eventTypes.contains(expected)
+            return observed { $0.eventTypes.contains($1) }
         case "value":
-            return valuePredicateMatches(predicate, observationsBySource: observationsBySource)
+            return observed { observation, expected in
+                guard let value = observation.value else { return nil }
+                switch predicate.operation {
+                case "equals", "==":
+                    return value == expected
+                case "not-equals", "!=":
+                    return value != expected
+                case "contains":
+                    return value.localizedCaseInsensitiveContains(expected)
+                default:
+                    return nil
+                }
+            }
         case "network-ping":
             guard let sourceID = predicate.sourceID,
-                  let observation = observationsBySource[sourceID] else {
-                return false
-            }
-            return observation.status == .fresh && (observation.consecutiveFailures ?? 0) == 0
+                  let observation = observationsBySource[sourceID],
+                  observation.status == .fresh else { return nil }
+            return (observation.consecutiveFailures ?? 0) == 0
         default:
-            return false
-        }
-    }
-
-    private static func valuePredicateMatches(
-        _ predicate: GoalPredicate,
-        observationsBySource: [String: GoalObservation]
-    ) -> Bool {
-        guard let sourceID = predicate.sourceID,
-              let operation = predicate.operation,
-              let expected = predicate.expected,
-              let observed = observationsBySource[sourceID]?.value else {
-            return false
-        }
-
-        switch operation {
-        case "equals", "==":
-            return observed == expected
-        case "not-equals", "!=":
-            return observed != expected
-        case "contains":
-            return observed.localizedCaseInsensitiveContains(expected)
-        default:
-            return false
+            return nil
         }
     }
 

@@ -131,9 +131,17 @@ final class PurposeCompositionDeclarationTests: XCTestCase {
                 continue
             }
             let composition = try PurposeComposition.resolved(for: fixture.composed, in: fixture.nodes)
-            let green = (fixture.leafStates ?? [:]).filter { $0.value == "green" }.keys.sorted()
-            let status = composition.evaluate(in: context(green.map { ($0, TimeInterval(10)) })).status
-            XCTAssertEqual(status == .satisfied, fixture.expected == "green", fixture.name)
+            // A red measurement is evidence that the purpose was not fulfilled; no entry is no evidence.
+            let records = (fixture.leafStates ?? [:]).sorted { $0.key < $1.key }.compactMap { ref, state in
+                state == "green" || state == "red"
+                    ? PurposeResolutionRecord(purposeRef: ref, status: state == "green" ? .succeeded : .failed, resolvedAt: 10) : nil
+            }
+            let evidence = PurposeCompositionEvaluationContext(evaluatedAt: 100, purposeResolutions: records)
+            XCTAssertEqual(composition.evaluate(in: evidence).status == .satisfied, fixture.expected == "green", fixture.name)
+            if fixture.name.contains("ikke") || fixture.name.hasPrefix("not") {
+                let states: [PurposeCompositionVerdict: String] = [.fulfilled: "green", .refuted: "red", .unknown: "unverified"]
+                XCTAssertEqual(states[composition.verdict(in: evidence)], fixture.expected, fixture.name)
+            }
         }
     }
 
