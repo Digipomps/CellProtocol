@@ -296,7 +296,7 @@ final class IdentityLinkingModelsTests: XCTestCase {
         XCTAssertEqual(ContentCryptoSuite.chatMessageV1.keyAgreementAlgorithm, .x25519HKDFSHA256)
         XCTAssertEqual(ContentCryptoSuite.chatMessageV1.keyWrappingAlgorithm, .x25519SharedSecret)
         XCTAssertTrue(ContentCryptoSuite.chatMessageV1.requiresSenderSignature)
-        XCTAssertTrue(ContentCryptoSuite.chatMessageV1.supportsForwardSecrecy)
+        XCTAssertFalse(ContentCryptoSuite.chatMessageV1.supportsForwardSecrecy)
     }
 
     func testContentCryptoPolicyDefaultsToExplicitSuiteSelection() {

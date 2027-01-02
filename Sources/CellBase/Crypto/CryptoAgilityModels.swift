@@ -104,6 +104,9 @@ public struct ContentCryptoSuite: Codable, Equatable, Sendable {
         supportsForwardSecrecy: false
     )
 
+    /// Each message gets a fresh content key, but that key is wrapped for the
+    /// recipient's long-lived key agreement key. Whoever obtains that key can open
+    /// every earlier message, so this suite must not claim forward secrecy.
     public static let chatMessageV1 = ContentCryptoSuite(
         id: "haven.chat.message.v1",
         version: 1,
@@ -114,7 +117,7 @@ public struct ContentCryptoSuite: Codable, Equatable, Sendable {
         signatureAlgorithm: .EdDSA,
         curveType: .Curve25519,
         requiresSenderSignature: true,
-        supportsForwardSecrecy: true
+        supportsForwardSecrecy: false
     )
 
     /// Owner-controlled backup payloads use a fresh content key per package and

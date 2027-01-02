@@ -905,7 +905,7 @@ final class ChatCellTests: XCTestCase {
         XCTAssertEqual(cryptoObject["bootstrapOnly"], .bool(true))
         XCTAssertEqual(cryptoObject["envelopePreparationAvailable"], .bool(true))
         XCTAssertEqual(cryptoObject["preferredSuiteID"], .string("haven.chat.message.v1"))
-        XCTAssertEqual(cryptoObject["supportsForwardSecrecy"], .bool(true))
+        XCTAssertEqual(cryptoObject["supportsForwardSecrecy"], .bool(false))
         XCTAssertEqual(cryptoObject["requiresSenderSignature"], .bool(true))
 
         guard case let .object(policy)? = cryptoObject["policy"] else {
