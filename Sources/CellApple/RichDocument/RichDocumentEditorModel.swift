@@ -7,6 +7,12 @@ import CellBase
 import Combine
 #endif
 
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
+
 #if os(iOS) || os(macOS)
 
 /// Reaches the document cell with closures, so the host decides how keypaths
@@ -38,6 +44,31 @@ public struct RichDocumentPeerCaret: Equatable, Identifiable {
     public var colorIndex: Int
 }
 
+/// What the host turns into document events.
+public enum RichDocumentHostSignals {
+    /// The newest element each time the host's Flow list grows. The value the
+    /// list already had is old news, and trimming the list is no news.
+    public static func newest(in elements: AnyPublisher<[FlowElement], Never>) -> AnyPublisher<FlowElement, Error> {
+        elements.map(\.first).removeDuplicates { $0?.id == $1?.id }.dropFirst()
+            .compactMap { $0 }.setFailureType(to: Error.self).eraseToAnyPublisher()
+    }
+
+    /// Fires when a bridge connection is established, the app is active again
+    /// or the Mac woke: the moments after which Flow may have been missed.
+    public static func wake(center: NotificationCenter = .default) -> AnyPublisher<Void, Never> {
+        let connected = center.publisher(for: .lightweightBridgeConnectionStatusDidChange)
+            .filter { LightweightBridgeConnectionStatus(notification: $0)?.phase == .connected }
+            .map { _ in () }
+        #if os(macOS)
+        let active = center.publisher(for: NSApplication.didBecomeActiveNotification)
+            .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification))
+        #else
+        let active = center.publisher(for: UIApplication.didBecomeActiveNotification)
+        #endif
+        return connected.merge(with: active.map { _ in () }).eraseToAnyPublisher()
+    }
+}
+
 @MainActor
 public final class RichDocumentEditorModel: ObservableObject {
     @Published public private(set) var status: RichDocumentStatus = .opening
@@ -62,11 +93,21 @@ public final class RichDocumentEditorModel: ObservableObject {
     private var deferredRemote: [RichTextDelta] = []
     private var applyingProgrammatic = false
     private var presenceTask: Task<Void, Never>?
-    private var heartbeatTask: Task<Void, Never>?
-    private var refreshTask: Task<Void, Never>?
+    private var peerExpiryTask: Task<Void, Never>?
+    private var flowSource: AnyPublisher<FlowElement, Error>?
+    private var wakeSource: AnyPublisher<Void, Never>?
     private var flowCancellable: AnyCancellable?
-    private var lastFlowRefresh = Date.distantPast
+    private var wakeCancellable: AnyCancellable?
     private var started = false
+    private var reading = false
+    private var readAgain = false
+    /// The cursor position to tell the cell when no text is on its way.
+    private var waitingPresence: RichDocumentRange?
+    /// What the cell last heard; nil when it holds no position for this editor.
+    private var sentPresence: RichDocumentRange?
+    private var editedSincePresence = false
+    private var leaving = false
+    private var sendingPresence = false
     /// Characters typed next take these inline formats (toolbar toggles with no selection).
     public private(set) var typingAttributes: RichTextAttributes = [:]
 
@@ -77,45 +118,60 @@ public final class RichDocumentEditorModel: ObservableObject {
     }
 
     deinit {
-        presenceTask?.cancel(); heartbeatTask?.cancel(); refreshTask?.cancel()
+        presenceTask?.cancel(); peerExpiryTask?.cancel()
     }
 
     // MARK: Lifecycle
 
-    /// Opens the document, then keeps it current: on each `document.change`
-    /// Flow the host forwards, and by reading `current` every `pollInterval`
-    /// seconds while the editor is on screen and idle.
-    public func start(flow: AnyPublisher<FlowElement, Error>? = nil, pollInterval: Double = 2) {
+    /// Opens the document, then reads `current` only when something happened:
+    /// a `document.change` Flow element, or a `wake` (the connection or the app
+    /// came back, so Flow may have been missed). Nothing runs on a fixed beat.
+    /// The sources are remembered, so a view that closes and opens the same
+    /// model can call `start()` without them.
+    public func start(flow: AnyPublisher<FlowElement, Error>? = nil, wake: AnyPublisher<Void, Never>? = nil) {
         guard !started else { return }
         started = true
-        if let flow {
-            flowCancellable = flow.sink(receiveCompletion: { _ in }, receiveValue: { [weak self] element in
-                guard element.topic == "document.change" || element.title.hasPrefix("document.") else { return }
-                Task { @MainActor [weak self] in self?.lastFlowRefresh = Date(); await self?.session.refresh() }
-            })
+        leaving = false
+        if let flow { flowSource = flow }
+        if let wake { wakeSource = wake }
+        flowCancellable = flowSource?.sink(receiveCompletion: { _ in }, receiveValue: { [weak self] element in
+            guard element.topic == "document.change" || element.title.hasPrefix("document.") else { return }
+            Task { @MainActor [weak self] in self?.read() }
+        })
+        wakeCancellable = wakeSource?.sink { [weak self] in
+            // A read may itself bring the connection up. It is then answered
+            // over the new connection, or it failed and has armed its retry; a
+            // second read here could go round without any delay.
+            Task { @MainActor [weak self] in if let self, !self.reading { self.read() } }
         }
-        refreshTask = Task { [weak self] in
-            await self?.session.refresh()
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
-                guard let self, !Task.isCancelled else { return }
-                if self.session.pendingCount == 0 { await self.session.refresh() }
-            }
-        }
-        heartbeatTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
-                guard let self, !Task.isCancelled else { return }
-                if self.session.pendingCount == 0, !self.isReadOnly {
-                    _ = await self.session.sendMeta(kind: "presence", range: RichDocumentRange(index: self.selection.location, length: self.selection.length))
-                }
-            }
-        }
+        session.setWantsReads(true)
+        read()
+        schedulePeerExpiry()
     }
 
     public func stop() {
-        refreshTask?.cancel(); heartbeatTask?.cancel(); presenceTask?.cancel(); flowCancellable = nil
+        guard started else { return }
         started = false
+        presenceTask?.cancel(); peerExpiryTask?.cancel()
+        flowCancellable = nil; wakeCancellable = nil
+        readAgain = false
+        session.setWantsReads(false)
+        waitingPresence = nil
+        if sentPresence != nil || sendingPresence { leaving = true; flushPresence() }
+    }
+
+    /// One read at a time, and at most one more for everything that arrived
+    /// meanwhile.
+    private func read() {
+        guard started else { return }
+        guard !reading else { readAgain = true; return }
+        reading = true
+        Task { [weak self, session] in
+            await session.refresh()
+            guard let self else { return }
+            self.reading = false
+            if self.readAgain { self.readAgain = false; self.read() }
+        }
     }
 
     // MARK: Session updates
@@ -126,6 +182,7 @@ public final class RichDocumentEditorModel: ObservableObject {
             shown = document
             self.snapshot = snapshot
             deferredRemote.removeAll()
+            sentPresence = nil
             replaceSurfaceText(with: document)
             refreshDerived()
         case .remote(let change, let snapshot):
@@ -139,6 +196,7 @@ public final class RichDocumentEditorModel: ObservableObject {
         case .status(let status):
             self.status = status
             if status == .denied { isReadOnly = true }
+            if status == .saved { flushPresence() }
         }
     }
 
@@ -161,6 +219,11 @@ public final class RichDocumentEditorModel: ObservableObject {
         RichDocumentTextCodec.apply(change, to: surface.richTextStorage, style: style, embedImage: RichDocumentTextCodec.decodeImage)
         let start = change.transformPosition(before.location, priority: false)
         let end = change.transformPosition(NSMaxRange(before), priority: true)
+        // The cell moves the stored position by the same change.
+        if let sent = sentPresence {
+            let from = change.transformPosition(sent.index, priority: false)
+            sentPresence = RichDocumentRange(index: from, length: max(0, change.transformPosition(sent.index + sent.length, priority: true) - from))
+        }
         let length = surface.richTextStorage.length
         surface.richSelection = NSRange(location: min(start, max(0, length - 1)), length: max(0, min(end, length) - min(start, length)))
         applyingProgrammatic = false
@@ -190,6 +253,7 @@ public final class RichDocumentEditorModel: ObservableObject {
         let change = RichTextDelta.diff(from: shown, to: current, cursor: editLocation)
         shown = current
         guard !change.ops.isEmpty else { return }
+        editedSincePresence = true
         session.localEdit(change)
         refreshDerived()
     }
@@ -376,12 +440,51 @@ public final class RichDocumentEditorModel: ObservableObject {
     public func selectionChanged(_ range: NSRange) {
         selection = range
         typingAttributes = [:]
+        // Text arriving from others moves the caret too; the cell already knows.
+        guard !isReadOnly, !applyingProgrammatic else { return }
         presenceTask?.cancel()
-        guard !isReadOnly else { return }
+        let clock = session.clock
         presenceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            guard let self, !Task.isCancelled, self.session.pendingCount == 0 else { return }
-            _ = await self.session.sendMeta(kind: "presence", range: RichDocumentRange(index: range.location, length: range.length))
+            do { try await clock.wait(Self.presencePause) } catch { return }
+            guard let self, !Task.isCancelled, self.started else { return }
+            self.waitingPresence = RichDocumentRange(index: self.selection.location, length: self.selection.length)
+            self.flushPresence()
+        }
+    }
+
+    static let presencePause: TimeInterval = 0.6
+    static let presenceLifetime: TimeInterval = 90
+
+    /// Sends the latest position, or that the editor was left, once no text is
+    /// waiting. Called when the cursor has rested, when text is delivered and
+    /// when the editor closes; never on a timer of its own.
+    private func flushPresence() {
+        guard !sendingPresence, !isReadOnly, session.pendingCount == 0 else { return }
+        let range: RichDocumentRange?
+        if leaving {
+            leaving = false; range = nil
+        } else if let waiting = waitingPresence {
+            waitingPresence = nil
+            guard waiting != sentPresence || editedSincePresence else { return }
+            range = waiting
+        } else { return }
+        sendingPresence = true
+        editedSincePresence = false
+        let revision = session.snapshot?.revision
+        // Strong on purpose: leaving must reach the cell after the view is gone.
+        Task { [self] in
+            let result = await session.sendMeta(kind: "presence", range: range)
+            sendingPresence = false
+            switch result {
+            case .accepted: sentPresence = range
+            case .waitForText: if range == nil { leaving = !started } else if waitingPresence == nil { waitingPresence = range }
+            case .failed:
+                // Someone's text came first: say where the cursor is now.
+                if started, range != nil, waitingPresence == nil, session.snapshot?.revision != revision {
+                    waitingPresence = RichDocumentRange(index: selection.location, length: selection.length)
+                }
+            }
+            flushPresence()
         }
     }
 
@@ -429,13 +532,33 @@ public final class RichDocumentEditorModel: ObservableObject {
     private func refreshDerived() {
         let text = shown.plainText
         wordCount = text.split(whereSeparator: { $0.isWhitespace || $0 == "\u{FFFC}" }).count
-        let now = Date().timeIntervalSince1970
+        let now = session.clock.now().timeIntervalSince1970
         var carets: [RichDocumentPeerCaret] = []
         for (offset, peer) in (snapshot?.presence ?? []).enumerated() where peer.clientId != session.clientId {
-            guard let range = peer.range, now - (peer.updatedAt ?? now) < 90 else { continue }
+            guard let range = peer.range, now - (peer.updatedAt ?? now) < Self.presenceLifetime else { continue }
             carets.append(RichDocumentPeerCaret(id: peer.clientId, name: displayName(peer.author), location: range.index + range.length, colorIndex: offset))
         }
-        peerCarets = carets
+        if peerCarets != carets { peerCarets = carets }
+        schedulePeerExpiry()
+    }
+
+    /// One wait until the next shown caret expires; none when nobody else is here.
+    private func schedulePeerExpiry() {
+        peerExpiryTask?.cancel(); peerExpiryTask = nil
+        guard started else { return }
+        let now = session.clock.now().timeIntervalSince1970
+        let left = (snapshot?.presence ?? []).compactMap { peer -> TimeInterval? in
+            guard peer.clientId != session.clientId, peer.range != nil, let updated = peer.updatedAt else { return nil }
+            let remaining = updated + Self.presenceLifetime - now
+            return remaining > 0 ? remaining : nil
+        }.min()
+        guard let left else { return }
+        let clock = session.clock
+        peerExpiryTask = Task { [weak self] in
+            do { try await clock.wait(left) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.refreshDerived()
+        }
     }
 
     /// Names of the other people with the document open now.
