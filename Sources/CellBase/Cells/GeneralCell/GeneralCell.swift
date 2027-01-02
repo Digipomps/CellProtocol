@@ -523,6 +523,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         case admission(FlowElement, VerifiedAdmissionSubject)
     }
     private let feedPublisher = PassthroughSubject<Publication, Error>()
+    let originSigning = CellOriginSigningState()
 
     private func sendAdmission(_ element: FlowElement, for identity: Identity?) {
         guard let identity, let subject = VerifiedAdmissionSubject(identity, checkingInstalledContract: false) else { return }
@@ -1335,6 +1336,8 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                 let subscriptionAuditor = auditor
                 let subscriptionIntercepts = intercepts
                 let subscriptionFeedPublisher = feedPublisher
+                let subscriptionOriginSigning = originSigning
+                let subscriptionCellUUID = uuid
                 let emitterUUID = emitCell.uuid
                 let eventProcessor = Task { [weak subscriptionAuditor] in
                     do {
@@ -1371,7 +1374,11 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
                             guard overflowState.didOverflow() == false else {
                                 return
                             }
-                            guard let transformedFlowElement else { continue }
+                            guard var transformedFlowElement else { continue }
+                            // Unchanged elements keep their proof through other
+                            // cells. A cell that changes one becomes its origin.
+                            subscriptionOriginSigning.takeOverIfChanged(
+                                &transformedFlowElement, from: flowElement, cellUUID: subscriptionCellUUID)
                             guard let forwardReservation = await GeneralCell.reserveFlowElementForward(
                                 auditor: subscriptionAuditor,
                                 label: label,
@@ -3172,6 +3179,11 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
         }
     }
     
+    /// Same rule as other runtime bindings: the installing runtime or a proven owner.
+    func isAllowedToManageOriginSigning(requester: Identity) async -> Bool {
+        await isAllowedToSetupIntercepts(requester: requester, key: "*", operation: "enableOriginSigning")
+    }
+
     private func isAllowedToSetupIntercepts(requester: Identity, key: String, operation: String) async -> Bool {
         if admissionPaths.values.contains(key) || admissionSelectionPaths.contains(key) {
             await bindingRefusals.record(key: key, operation: operation, condition: "reservedAdmissionPath", requester: requester.uuid)
@@ -3388,6 +3400,7 @@ open class GeneralCell: CellProtocol, OwnerInstantiable, Codable, CellAuthorizat
             guard let self else { return }
             var ownedElement = flowElement
             ownedElement.origin = self.uuid
+            self.originSigning.signAsOwnFlow(&ownedElement)
             self.feedPublisher.send(.ordinary(ownedElement))
         }
     }
