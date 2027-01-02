@@ -23,6 +23,11 @@ public struct FlowElement : Codable, /*Hashable, */Identifiable {
     /// FlowElement.continuing(from:).
     public var hops: Int = 0
 
+    /// The sending cell's signature, when it signs. Optional and ignored by
+    /// receivers that predate it. Check it with `CellOriginVerifier`; its mere
+    /// presence proves nothing.
+    public var originProof: CellOriginProof?
+
     enum CodingKeys: String, CodingKey {
         case id
         case title
@@ -31,6 +36,7 @@ public struct FlowElement : Codable, /*Hashable, */Identifiable {
         case properties
         case origin
         case hops
+        case originProof
     }
     public struct Properties: Codable, Hashable {
         public var mimetype: String? = nil
@@ -88,6 +94,7 @@ public struct FlowElement : Codable, /*Hashable, */Identifiable {
         origin = try values.decodeIfPresent(String.self, forKey: .origin)
         // Persisterte elementer fra for denne endringen har ingen hops-nokkel.
         hops = try values.decodeIfPresent(Int.self, forKey: .hops) ?? 0
+        originProof = try values.decodeIfPresent(CellOriginProof.self, forKey: .originProof)
         // Preserve legacy absent/null content without hiding a malformed present value.
         guard values.contains(.content), try !values.decodeNil(forKey: .content) else {
             content = .string("Decoding error")
@@ -151,6 +158,8 @@ public struct FlowElement : Codable, /*Hashable, */Identifiable {
         origin = try? values.decodeIfPresent(String.self, forKey: .origin)
         // Persisterte elementer fra for denne endringen har ingen hops-nokkel.
         hops = (try? values.decodeIfPresent(Int.self, forKey: .hops)) as? Int ?? 0
+        // An unreadable proof leaves the element unsigned, never unreadable.
+        originProof = try? values.decodeIfPresent(CellOriginProof.self, forKey: .originProof)
         do {
         switch properties?.contentType {
         case .string:
@@ -223,6 +232,7 @@ public struct FlowElement : Codable, /*Hashable, */Identifiable {
         if hops != 0 {
             try container.encode(hops, forKey: .hops)
         }
+        try container.encodeIfPresent(originProof, forKey: .originProof)
         switch content {
         case let .string(value):
             try container.encode(value, forKey: .content)
